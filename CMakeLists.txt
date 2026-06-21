@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(SaturnFlightSimulation VERSION 1.0.0 LANGUAGES CXX)
+project(SaturnFlightSimulation VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,6 +61,4 @@ install(FILES README.md PROJECT_PLAN.md DESTINATION . COMPONENT Runtime)
 install(FILES ${sfml_SOURCE_DIR}/license.md DESTINATION .
         RENAME SFML_LICENSE.md COMPONENT Runtime)
 install(DIRECTORY assets DESTINATION . COMPONENT Runtime
-        PATTERN "ship_source.png" EXCLUDE
-        PATTERN "homing_missile_source.png" EXCLUDE
-        PATTERN "standard_missile_source.png" EXCLUDE)
+        PATTERN "*_source.png" EXCLUDE)

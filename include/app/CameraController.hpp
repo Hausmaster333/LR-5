@@ -6,7 +6,7 @@
 
 namespace app {
 
-enum class CameraMode { FollowShip, Free, FollowMissile };
+enum class CameraMode { FollowShip, Free, FollowMissile, FollowStation };
 
 struct CameraController {
     CameraMode mode{CameraMode::FollowShip};
@@ -30,11 +30,20 @@ struct CameraController {
         position = missilePosition;
     }
 
+    void followStation(const sim::Vec2& stationPosition) {
+        mode = CameraMode::FollowStation;
+        followedMissile.reset();
+        position = stationPosition;
+    }
+
     // Returns true only when a followed missile has disappeared.
     bool updateTrackedPosition(const sim::Vec2& shipPosition,
-                               const std::optional<sim::Vec2>& missilePosition) {
+                               const std::optional<sim::Vec2>& missilePosition,
+                               const std::optional<sim::Vec2>& stationPosition = std::nullopt) {
         if (mode == CameraMode::FollowShip) {
             position = shipPosition;
+        } else if (mode == CameraMode::FollowStation && stationPosition) {
+            position = *stationPosition;
         } else if (mode == CameraMode::FollowMissile) {
             if (missilePosition) {
                 position = *missilePosition;
