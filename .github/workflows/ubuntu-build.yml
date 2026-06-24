@@ -1,0 +1,31 @@
+name: Ubuntu build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake git \
+            libfreetype6-dev libgl1-mesa-dev libudev-dev \
+            libx11-dev libx11-xcb-dev libxrandr-dev libxcursor-dev libxi-dev \
+            fonts-dejavu-core
+
+      - name: Configure
+        run: cmake -S . -B build-ubuntu -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build-ubuntu --parallel 2
+
+      - name: Test
+        run: ctest --test-dir build-ubuntu --output-on-failure

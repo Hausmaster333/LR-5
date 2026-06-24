@@ -1,0 +1,22 @@
+Use case: stylized-concept
+Asset type: production-ready 2D game sprite for a top-down hard-science-fiction spaceflight simulator
+
+Primary request: create exactly one compact unguided standard space-launched rocket, visibly simpler, shorter, and lighter than a self-guided interceptor, matching a serious industrial spacecraft aesthetic
+
+Scene/backdrop: perfectly flat solid #ff00ff chroma-key background for local background removal; the background must be one uniform color with no shadows, gradients, texture, reflections, floor plane, or lighting variation
+
+Subject: one rugged unguided rocket with a blunt armored guidance-free nose section, cylindrical propellant body, small symmetric stabilizing fins, one clearly visible rear rocket nozzle, restrained amber identification bands, and no seeker windows or sensors
+
+Style/medium: high-detail realistic 2D game sprite, hard-sci-fi industrial engineering, not cartoonish
+
+Composition/framing: exact orthographic top-down view, no perspective and no tilt; rocket centered on a square canvas; nose points exactly to the right and engine points exactly to the left; complete rocket fully visible; silhouette occupies about 76 percent of the canvas width; generous empty padding
+
+Lighting/mood: neutral soft top-down technical lighting contained entirely within the rocket silhouette
+
+Color palette: dark graphite, gunmetal, titanium gray, muted white thermal panels, restrained amber identification markings; do not use magenta anywhere on the rocket
+
+Materials/textures: brushed metal, ceramic thermal tiles, recessed panel seams, subtle operational wear
+
+Constraints: exactly one unguided rocket; crisp continuous silhouette; perfectly horizontal; one rear nozzle; no exhaust; no flame; no smoke; no shadow; no reflection; no floating parts; no text; no logo; no watermark
+
+Avoid: homing sensors, seeker lights, cartoon style, perspective view, isometric view, side view, background scene, stars, planets, motion blur, external glow, firing weapons, extra rockets

@@ -1,0 +1,6 @@
+Use case: stylized-concept
+Asset type: production-ready 2D game sprite for a realistic orbital combat simulator
+
+Create exactly one heavy unguided kinetic missile for an 800-meter battleship. Exact orthographic top-down view, no perspective, nose points exactly right and single engine nozzle points exactly left. Long compact 4:1 silhouette, armored graphite and titanium body, pale ceramic nose, four very small fixed stabilizer fins, visible panel seams, restrained amber identification stripes. Serious hard-science-fiction engineering, no cartoon styling. Complete object centered and fully visible with generous padding. Neutral technical top lighting confined to silhouette.
+
+Perfectly flat solid #ff00ff chroma-key background. No exhaust, no smoke, no shadow, no external glow, no stars, no text, no logo, no watermark, no additional objects, no perspective, no isometric view.

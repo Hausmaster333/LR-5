@@ -1,0 +1,11 @@
+Use case: precise-object-edit
+Asset type: production 2D orthographic game sprite
+Input image: use the original project heavy-cruiser sprite as the design reference.
+
+Redraw one broad armored cruiser. Critical geometry: the opaque silhouette must be a broad wedge about 2.0 times wider than tall; this intentionally compensates for generation bias and must not be an ultra-long needle. The renderer needs a final natural 250 by 100 meter appearance, so prioritize a broad beam, thick stern, and short substantial prow.
+
+Count engine apertures explicitly and preserve EXACTLY SIX: from top to bottom (1) small, (2) small, (3) large main, (4) large main, (5) small, (6) small. All six must be fully visible as six separate rear recesses on the left edge. Also exactly two circular turret bases without barrels and exactly two square central missile hatches.
+
+Exact orthographic top-down, nose right, stern left, no perspective. One complete ship centered and fully visible. High-detail sharp hard-sci-fi graphite/titanium armor, clean large readable modules, no noisy texture.
+
+Perfectly flat uniform #ff00ff background. No exhaust, no smoke, no technical circles, no shadow, no text, no logos, no watermark, no detached parts, no magenta on the ship.

@@ -1,59 +1,67 @@
 #pragma once
 
-#include "sim/Simulation.hpp"
+#include "sim/Vec2.hpp"
 
+#include <cstdint>
 #include <optional>
 
-namespace app {
-
-enum class CameraMode { FollowShip, Free, FollowMissile, FollowStation };
+enum class CameraMode {
+    FollowShip,
+    Free,
+    FollowMissile,
+    FollowStation
+};
 
 struct CameraController {
     CameraMode mode{CameraMode::FollowShip};
     sim::Vec2 position{};
-    std::optional<sim::EntityId> followedMissile;
+    std::optional<std::uint32_t> followed_missile;
 
-    void followShip(const sim::Vec2& shipPosition) {
+    void follow_ship(const sim::Vec2& ship_position) {
         mode = CameraMode::FollowShip;
-        followedMissile.reset();
-        position = shipPosition;
+        followed_missile.reset();
+        position = ship_position;
     }
 
-    void enterFreeMode() {
+    void enter_free_mode() {
         mode = CameraMode::Free;
-        followedMissile.reset();
+        followed_missile.reset();
     }
 
-    void followMissile(sim::EntityId id, const sim::Vec2& missilePosition) {
+    void follow_missile(
+        std::uint32_t missile_id,
+        const sim::Vec2& missile_position
+    ) {
         mode = CameraMode::FollowMissile;
-        followedMissile = id;
-        position = missilePosition;
+        followed_missile = missile_id;
+        position = missile_position;
     }
 
-    void followStation(const sim::Vec2& stationPosition) {
+    void follow_station(const sim::Vec2& station_position) {
         mode = CameraMode::FollowStation;
-        followedMissile.reset();
-        position = stationPosition;
+        followed_missile.reset();
+        position = station_position;
     }
 
-    // Returns true only when a followed missile has disappeared.
-    bool updateTrackedPosition(const sim::Vec2& shipPosition,
-                               const std::optional<sim::Vec2>& missilePosition,
-                               const std::optional<sim::Vec2>& stationPosition = std::nullopt) {
+    // Возвращает true только в момент исчезновения отслеживаемой ракеты.
+    bool update_tracked_position(
+        const sim::Vec2& ship_position,
+        const std::optional<sim::Vec2>& missile_position,
+        const std::optional<sim::Vec2>& station_position = std::nullopt
+    ) {
         if (mode == CameraMode::FollowShip) {
-            position = shipPosition;
-        } else if (mode == CameraMode::FollowStation && stationPosition) {
-            position = *stationPosition;
+            position = ship_position;
+        } else if (mode == CameraMode::FollowStation && station_position) {
+            position = *station_position;
         } else if (mode == CameraMode::FollowMissile) {
-            if (missilePosition) {
-                position = *missilePosition;
+            if (missile_position) {
+                position = *missile_position;
             } else {
-                enterFreeMode();
+                enter_free_mode();
                 return true;
             }
         }
+
         return false;
     }
 };
-
-} // namespace app

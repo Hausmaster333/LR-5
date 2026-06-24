@@ -1,0 +1,22 @@
+Use case: stylized-concept
+Asset type: production-ready 2D game sprite for a top-down spaceflight simulator
+
+Primary request: create a serious hard-science-fiction interceptor spacecraft designed for operations near Saturn's rings
+
+Subject: one compact 30-meter spacecraft with a strong readable silhouette, armored central fuselage, functional maneuvering surfaces, detailed hull panels, thermal shielding, maintenance hatches, one circular missile-launch hatch exactly at the geometric center, and exactly three clearly separated engine mounting recesses at the rear — one large central engine mount and two smaller symmetric side engine mounts
+
+Style/medium: high-detail realistic 2D game sprite, hard-sci-fi industrial design, believable spacecraft engineering, not cartoonish
+
+Composition/framing: exact orthographic top-down view, no perspective and no tilt; spacecraft centered on a square canvas; nose points exactly to the right; rear engines point exactly to the left; horizontal symmetry; complete ship fully visible; silhouette occupies about 78% of the canvas width; generous empty padding
+
+Lighting/mood: neutral soft top-down technical lighting contained within the silhouette
+
+Color palette: dark graphite, gunmetal, titanium gray, muted white thermal panels, restrained pale-cyan identification lights; no magenta on the ship
+
+Materials/textures: brushed metal, ceramic thermal tiles, recessed panel seams, subtle wear, small radiator surfaces
+
+Scene/backdrop: perfectly flat solid #ff00ff chroma-key background
+
+Constraints: exactly one spacecraft; exactly three rear engine mounts; central missile hatch clearly visible; crisp continuous silhouette; no exhaust; no smoke; no shadow; no reflection; no floating parts; no text; no logos; no watermark
+
+Avoid: cartoon style, perspective view, isometric view, side view, background scene, stars, planets, motion blur, external glow, firing weapons, extra engines

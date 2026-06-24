@@ -1,0 +1,22 @@
+Use case: stylized-concept
+Asset type: production-ready 2D game sprite for a top-down hard-science-fiction spaceflight simulator
+
+Primary request: create exactly one compact self-guided interceptor missile matching a serious industrial spacecraft aesthetic, intended to be visually readable at small scale
+
+Scene/backdrop: perfectly flat solid #ff00ff chroma-key background for local background removal; the background must be one uniform color with no shadows, gradients, texture, reflections, floor plane, or lighting variation
+
+Subject: one slender homing missile with a pointed nose, compact armored guidance section, recessed panel seams, small symmetric control surfaces, one clearly visible rear rocket nozzle, and two restrained pale-cyan seeker lights
+
+Style/medium: high-detail realistic 2D game sprite, hard-sci-fi industrial engineering, not cartoonish
+
+Composition/framing: exact orthographic top-down view, no perspective and no tilt; missile centered on a square canvas; nose points exactly to the right and engine points exactly to the left; complete missile fully visible; silhouette occupies about 78 percent of the canvas width; generous empty padding
+
+Lighting/mood: neutral soft top-down technical lighting contained entirely within the missile silhouette
+
+Color palette: dark graphite, gunmetal, titanium gray, muted white thermal panels, pale-cyan identification lights; do not use magenta anywhere on the missile
+
+Materials/textures: brushed metal, ceramic thermal tiles, recessed panel seams, subtle operational wear
+
+Constraints: exactly one missile; crisp continuous silhouette; perfectly horizontal; no exhaust; no flame; no smoke; no shadow; no reflection; no floating parts; no text; no logo; no watermark
+
+Avoid: cartoon style, perspective view, isometric view, side view, background scene, stars, planets, motion blur, external glow, firing weapons, extra missiles

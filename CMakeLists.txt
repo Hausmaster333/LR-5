@@ -24,6 +24,13 @@ FetchContent_MakeAvailable(SFML)
 
 add_library(sim_core STATIC
     src/Simulation.cpp
+    src/SimulationCollisions.cpp
+    src/SimulationDocking.cpp
+    src/SimulationPhysics.cpp
+    src/SimulationScene.cpp
+    src/SimulationSpacecraft.cpp
+    src/SimulationStation.cpp
+    src/SimulationWeapons.cpp
 )
 target_include_directories(sim_core PUBLIC include)
 
@@ -55,9 +62,15 @@ else()
     target_compile_options(sim_tests PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 add_test(NAME physics_tests COMMAND sim_tests)
+add_test(
+    NAME snake_case_identifiers
+    COMMAND ${CMAKE_COMMAND}
+        -DPROJECT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckNaming.cmake
+)
 
 install(TARGETS space_sim RUNTIME DESTINATION . COMPONENT Runtime)
-install(FILES README.md PROJECT_PLAN.md DESTINATION . COMPONENT Runtime)
+install(FILES README.md DESTINATION . COMPONENT Runtime)
 install(FILES ${sfml_SOURCE_DIR}/license.md DESTINATION .
         RENAME SFML_LICENSE.md COMPONENT Runtime)
 install(DIRECTORY assets DESTINATION . COMPONENT Runtime

@@ -1,0 +1,61 @@
+file(GLOB_RECURSE project_files
+    "${PROJECT_ROOT}/include/*.hpp"
+    "${PROJECT_ROOT}/src/*.hpp"
+    "${PROJECT_ROOT}/src/*.cpp"
+    "${PROJECT_ROOT}/tests/*.hpp"
+    "${PROJECT_ROOT}/tests/*.cpp"
+)
+
+# SFML 2.6 использует camelCase API, изменить эти внешние имена проект не может.
+set(allowed_external_identifiers
+    asSeconds
+    fromUtf8
+    getLocalBounds
+    getRadius
+    getSize
+    isKeyPressed
+    isOpen
+    loadFromFile
+    mouseButton
+    mouseMove
+    mouseWheelScroll
+    pollEvent
+    setCharacterSize
+    setColor
+    setFillColor
+    setFont
+    setOrigin
+    setOutlineColor
+    setOutlineThickness
+    setPoint
+    setPosition
+    setRotation
+    setScale
+    setSmooth
+    setString
+    setKeyRepeatEnabled
+    setVerticalSyncEnabled
+    setView
+)
+
+foreach(project_file IN LISTS project_files)
+    file(READ "${project_file}" source_text)
+    string(REGEX MATCHALL
+        "(^|[^A-Za-z0-9_])[a-z][A-Za-z0-9_]*[A-Z][A-Za-z0-9_]*"
+        raw_identifiers
+        "${source_text}"
+    )
+
+    foreach(raw_identifier IN LISTS raw_identifiers)
+        string(REGEX REPLACE "^[^A-Za-z0-9_]" "" identifier "${raw_identifier}")
+        list(FIND allowed_external_identifiers "${identifier}" allowed_index)
+
+        if(allowed_index EQUAL -1)
+            message(FATAL_ERROR
+                "Project camelCase identifier '${identifier}' found in ${project_file}"
+            )
+        endif()
+    endforeach()
+endforeach()
+
+message(STATUS "Project identifiers use snake_case; PascalCase types are preserved")

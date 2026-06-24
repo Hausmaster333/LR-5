@@ -1,0 +1,15 @@
+Use case: precise-object-edit
+Asset type: final production sprite for a C++ SFML top-down space simulator
+Input image: the existing orbital-station sprite is the edit target and design reference.
+
+Primary request: redraw this same modular Saturn orbital complex at substantially higher visual clarity, cleaner engineering detail, and a physically correct wide 7:4 silhouette. Reorganize modules naturally so the visible opaque station bounding box is exactly about 1.75 times wider than it is tall; do not stretch existing pixels. Keep it a complete inhabited industrial station rather than a docking platform.
+
+Preserve: exact orthographic top-down view; horizontal major axis; central command/habitation complex; protected power core; four large blue solar-panel farms; radiators; fuel tanks; ammunition and cargo stores; communication structures; service trusses; a large heavy docking recess at the right edge; serious graphite, titanium, white thermal panels, dark-blue solar cells, cyan and amber details.
+
+Improve: large and medium features must remain crisp and readable when the sprite is displayed at 1400 by 800 meters on a 4K screen. Use clean panel edges and larger coherent modules instead of noisy micro-detail. Remove hair-thin antenna spikes that extend far beyond the main body. The station must look sharp, not pixelated, muddy, oversharpened, or noisy.
+
+Composition: one connected station fully visible, centered, exact zero-perspective top-down view. Opaque station silhouette ratio 7:4 with generous padding. Major axis exactly horizontal. No spacecraft docked.
+
+Background: perfectly flat uniform solid #ff00ff chroma-key background to every canvas edge.
+
+Constraints: no force-field bubble, no exhaust, no shadow, no reflection, no stars, no planets, no rings, no text, no logo, no watermark, no disconnected debris. Crisp antialiased silhouette. Do not use magenta anywhere on the station.

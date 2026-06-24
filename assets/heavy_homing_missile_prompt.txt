@@ -1,0 +1,6 @@
+Use case: stylized-concept
+Asset type: production-ready 2D game sprite for a realistic orbital combat simulator
+
+Create exactly one heavy guided interceptor missile for an 800-meter battleship. Exact orthographic top-down view, no perspective, nose points exactly right and one powerful engine nozzle points exactly left. Sleek but armored 4:1 silhouette, graphite and titanium body, pale ceramic seeker nose, four compact movable control fins, clearly visible cyan seeker apertures and restrained cyan identification bands, fine panel seams. Serious hard-science-fiction engineering, visibly distinct from a simple unguided missile, not cartoonish. Complete object centered and fully visible with generous padding. Neutral technical top lighting confined to silhouette.
+
+Perfectly flat solid #ff00ff chroma-key background. No exhaust, no smoke, no shadow, no external glow, no stars, no text, no logo, no watermark, no additional objects, no perspective, no isometric view.

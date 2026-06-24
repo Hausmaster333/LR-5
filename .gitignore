@@ -1,5 +1,16 @@
 /build/
 /build-release/
+/build-verify/
+/build-ubuntu/
+/dist/
+/output/
+/tmp/
+/.vscode/
+
+*.md
+!/README.md
+
+/assets/*_source.png
+
 *.user
 *.log
-
