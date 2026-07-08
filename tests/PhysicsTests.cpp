@@ -7,6 +7,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -1115,9 +1116,12 @@ void test_celestial_collision_and_camera() {
     undock_active_spacecraft(simulation);
     simulation.asteroids().clear();
     sim::Spacecraft& ship = simulation.active_spacecraft();
-    ship.body.position = {sim::constants::saturn_mean_radius + 0.1, 0.0};
+    const sim::Vec2 saturn_position = simulation.gravity_sources_value()[0].position;
+    const sim::Vec2 saturn_velocity = simulation.gravity_sources_value()[0].velocity;
+    ship.body.position = saturn_position
+        + sim::Vec2{sim::constants::saturn_mean_radius + 0.1, 0.0};
     ship.previous_position = ship.body.position;
-    ship.body.velocity = {-200.0, 0.0};
+    ship.body.velocity = saturn_velocity + sim::Vec2{-200.0, 0.0};
     simulation.step(sim::constants::fixed_time_step, {});
     check(!ship.alive(), "столкновение с поверхностью Сатурна уничтожает корабль");
 
@@ -1163,6 +1167,455 @@ void test_scene_and_names() {
           "средний крейсер и линкор начинают на портах ID 7 и ID 9");
 }
 
+// Проверяет Солнечную систему, граф маяков и базовый варп
+void test_solar_system_navigation_and_warp() {
+    sim::Simulation simulation(42);
+    const sim::StarSystem& system = simulation.solar_system();
+    const sim::Universe& universe = simulation.universe();
+
+    const sim::Galaxy* galaxy = universe.galaxies.empty() ? nullptr : &universe.galaxies.front();
+    const sim::Galaxy* andromeda_galaxy = nullptr;
+
+    for (const sim::Galaxy& item : universe.galaxies) {
+        if (item.name == "Andromeda") {
+            andromeda_galaxy = &item;
+        }
+    }
+    const auto find_system = [&](const std::string& name) -> const sim::StarSystem* {
+        if (!galaxy) {
+            return nullptr;
+        }
+
+        const auto iterator = std::find_if(
+            galaxy->star_systems.begin(),
+            galaxy->star_systems.end(),
+            [&](const sim::StarSystem& star_system) {
+                return star_system.name == name;
+            }
+        );
+
+        return iterator == galaxy->star_systems.end() ? nullptr : &*iterator;
+    };
+
+    const auto find_beacon_by_name = [&](const std::string& name) -> const sim::NavigationBeacon* {
+        for (const sim::Galaxy& current_galaxy : universe.galaxies) {
+            for (const sim::StarSystem& star_system : current_galaxy.star_systems) {
+                const auto iterator = std::find_if(
+                    star_system.navigation_beacons.begin(),
+                    star_system.navigation_beacons.end(),
+                    [&](const sim::NavigationBeacon& beacon) {
+                        return beacon.name == name;
+                    }
+                );
+
+                if (iterator != star_system.navigation_beacons.end()) {
+                    return &*iterator;
+                }
+            }
+        }
+
+        return nullptr;
+    };
+
+    const auto find_body = [&](const std::string& name) -> const sim::CelestialBody* {
+        const auto iterator = std::find_if(
+            system.celestial_bodies.begin(),
+            system.celestial_bodies.end(),
+            [&](const sim::CelestialBody& body) {
+                return body.name == name;
+            }
+        );
+
+        return iterator == system.celestial_bodies.end() ? nullptr : &*iterator;
+    };
+
+    const sim::CelestialBody* sun = find_body("Sun");
+    const sim::CelestialBody* earth = find_body("Earth");
+    const sim::CelestialBody* moon = find_body("Moon");
+    const sim::CelestialBody* saturn = find_body("Saturn");
+    const sim::CelestialBody* pan = find_body("Pan");
+    const sim::StarSystem* trappist_system = find_system("TRAPPIST-1");
+    const sim::StarSystem* andromeda_system = nullptr;
+
+    if (andromeda_galaxy) {
+        const auto iterator = std::find_if(
+            andromeda_galaxy->star_systems.begin(),
+            andromeda_galaxy->star_systems.end(),
+            [](const sim::StarSystem& star_system) {
+                return star_system.name == "Andromeda Gateway";
+            }
+        );
+
+        if (iterator != andromeda_galaxy->star_systems.end()) {
+            andromeda_system = &*iterator;
+        }
+    }
+
+    const auto find_trappist_body = [&](const std::string& name) -> const sim::CelestialBody* {
+        if (!trappist_system) {
+            return nullptr;
+        }
+
+        const auto iterator = std::find_if(
+            trappist_system->celestial_bodies.begin(),
+            trappist_system->celestial_bodies.end(),
+            [&](const sim::CelestialBody& body) {
+                return body.name == name;
+            }
+        );
+
+        return iterator == trappist_system->celestial_bodies.end() ? nullptr : &*iterator;
+    };
+
+    const sim::CelestialBody* trappist_star = find_trappist_body("TRAPPIST-1");
+    const sim::CelestialBody* trappist_b = find_trappist_body("TRAPPIST-1 b");
+    const sim::CelestialBody* trappist_e = find_trappist_body("TRAPPIST-1 e");
+    const sim::CelestialBody* trappist_h = find_trappist_body("TRAPPIST-1 h");
+
+    std::size_t total_beacons = 0;
+
+    for (const sim::Galaxy& current_galaxy : universe.galaxies) {
+        for (const sim::StarSystem& star_system : current_galaxy.star_systems) {
+            total_beacons += star_system.navigation_beacons.size();
+        }
+    }
+
+    check(galaxy && galaxy->star_systems.size() >= 2,
+          "мир содержит Солнечную систему и TRAPPIST-1");
+    check(universe.galaxies.size() >= 2 && andromeda_galaxy,
+          "мир содержит Млечный Путь и Андромеду");
+    check(andromeda_system && andromeda_system->celestial_bodies.size() == 4
+              && andromeda_system->navigation_beacons.size() == 4
+              && near(andromeda_galaxy->universe_position_ly.x, 2.54e6, 1e-6),
+          "Андромеда содержит демонстрационную систему, планеты и межзвездный маяк");
+    check(system.celestial_bodies.size() >= 23,
+          "Солнечная система содержит планеты, выбранные спутники и пояс астероидов");
+    check(sun && !sun->parent_body_id && earth && earth->parent_body_id == sun->id
+              && moon && moon->parent_body_id == earth->id,
+          "Земля и Луна имеют правильную иерархию орбит");
+    check(saturn && pan && pan->parent_body_id == saturn->id,
+          "Пан задан спутником Сатурна в общей модели мира");
+    check(trappist_system && trappist_system->celestial_bodies.size() == 8
+              && trappist_system->navigation_beacons.size() == 8,
+          "TRAPPIST-1 содержит звезду, 7 планет и 8 маяков");
+    check(trappist_system && near(trappist_system->interstellar_position_ly.x, 40.5, 1e-6),
+          "TRAPPIST-1 размещена на межзвездной карте в световых годах");
+    check(trappist_star && !trappist_star->parent_body_id
+              && trappist_b && trappist_b->parent_body_id == trappist_star->id
+              && trappist_h && trappist_h->parent_body_id == trappist_star->id,
+          "планеты TRAPPIST-1 вращаются вокруг своей звезды");
+    check(trappist_star
+              && near(trappist_star->mass, 0.0898 * sim::constants::solar_mass, 1e-6)
+              && near(trappist_star->radius, 0.1192 * sim::constants::solar_radius, 1e-6),
+          "звезда TRAPPIST-1 имеет реальный порядок массы и радиуса");
+    check(trappist_b && trappist_e && trappist_h
+              && near(trappist_b->orbit.semi_major_axis,
+                      0.01154 * sim::constants::astronomical_unit,
+                      1e-4)
+              && near(trappist_e->mass, 0.692 * sim::constants::earth_mass, 1e-4)
+              && near(trappist_h->orbit.semi_major_axis,
+                      0.06189 * sim::constants::astronomical_unit,
+                      1e-4),
+          "орбиты и массы планет TRAPPIST-1 заданы в реальных порядках");
+    check(system.navigation_beacons.size() >= 8
+              && simulation.route_graph().nodes().size() == total_beacons,
+          "каждый маяк всех систем добавлен в граф маршрутов");
+    check(simulation.route_graph().edges().size() == 54,
+          "навигационный граф содержит 27 двусторонних связей");
+
+    sim::RoutePlanner planner;
+    const auto& nodes = simulation.route_graph().nodes();
+    const sim::Route route = planner.find_route(
+        simulation.route_graph(),
+        nodes.front().id,
+        nodes.back().id
+    );
+
+    check(route.success && route.beacon_ids.size() >= 2,
+          "планировщик находит маршрут между дальними маяками");
+
+    sim::Spacecraft& ship = simulation.active_spacecraft();
+
+    undock_active_spacecraft(simulation);
+
+    const sim::NavigationBeacon* saturn_beacon = nullptr;
+    const sim::NavigationBeacon* earth_beacon = nullptr;
+    const sim::NavigationBeacon* mars_beacon = nullptr;
+    const sim::NavigationBeacon* jupiter_beacon = nullptr;
+
+    for (const sim::NavigationBeacon& beacon : system.navigation_beacons) {
+        if (beacon.name.find("Saturn") != std::string::npos) {
+            saturn_beacon = &beacon;
+        }
+
+        if (beacon.name.find("Earth") != std::string::npos) {
+            earth_beacon = &beacon;
+        }
+
+        if (beacon.name.find("Mars") != std::string::npos) {
+            mars_beacon = &beacon;
+        }
+
+        if (beacon.name.find("Jupiter") != std::string::npos) {
+            jupiter_beacon = &beacon;
+        }
+    }
+
+    check(saturn_beacon && earth_beacon && mars_beacon && jupiter_beacon,
+          "у Земли, Марса, Юпитера и Сатурна есть навигационные маяки");
+
+    const sim::NavigationBeacon* solar_interstellar_beacon = find_beacon_by_name(
+        "Solar System: interstellar beacon 1"
+    );
+    const sim::NavigationBeacon* trappist_interstellar_beacon = find_beacon_by_name(
+        "TRAPPIST-1: interstellar beacon 1"
+    );
+    const sim::NavigationBeacon* trappist_e_beacon = find_beacon_by_name(
+        "TRAPPIST-1 e: beacon 1"
+    );
+    const sim::NavigationBeacon* trappist_h_beacon = find_beacon_by_name(
+        "TRAPPIST-1 h: beacon 1"
+    );
+    const sim::NavigationBeacon* andromeda_interstellar_beacon = find_beacon_by_name(
+        "Andromeda Gateway: interstellar beacon 1"
+    );
+
+    check(solar_interstellar_beacon && trappist_interstellar_beacon
+              && trappist_e_beacon && trappist_h_beacon
+              && andromeda_interstellar_beacon,
+          "межзвездные и внутренние маяки TRAPPIST-1 существуют в общей сети");
+
+    if (!saturn_beacon || !earth_beacon || !mars_beacon || !jupiter_beacon
+        || !solar_interstellar_beacon || !trappist_interstellar_beacon
+        || !trappist_e_beacon || !trappist_h_beacon
+        || !andromeda_interstellar_beacon) {
+        return;
+    }
+
+    const sim::RouteNode* earth_node = simulation.route_graph().find_node_by_beacon(
+        earth_beacon->id
+    );
+    const sim::RouteNode* saturn_node = simulation.route_graph().find_node_by_beacon(
+        saturn_beacon->id
+    );
+    const std::vector<sim::Route> earth_to_saturn = earth_node && saturn_node
+        ? planner.find_routes(
+            simulation.route_graph(),
+            earth_node->id,
+            saturn_node->id,
+            sim::RouteCostMode::Balanced,
+            8
+        )
+        : std::vector<sim::Route>{};
+    const auto has_path = [&](const std::vector<std::uint32_t>& path) {
+        return std::any_of(
+            earth_to_saturn.begin(),
+            earth_to_saturn.end(),
+            [&](const sim::Route& route) {
+                return route.beacon_ids == path;
+            }
+        );
+    };
+
+    check(earth_node && saturn_node && earth_to_saturn.size() == 3,
+          "между Землей и Сатурном найдено ровно 3 простых маршрута");
+    check(has_path({earth_beacon->id, saturn_beacon->id}),
+          "прямой маршрут Земля-Сатурн присутствует");
+    check(has_path({earth_beacon->id, mars_beacon->id, saturn_beacon->id}),
+          "маршрут Земля-Марс-Сатурн присутствует");
+    check(has_path({earth_beacon->id, mars_beacon->id,
+                    jupiter_beacon->id, saturn_beacon->id}),
+          "маршрут Земля-Марс-Юпитер-Сатурн присутствует");
+
+    const std::vector<sim::Route> fast_routes = planner.find_routes(
+        simulation.route_graph(),
+        earth_node->id,
+        saturn_node->id,
+        sim::RouteCostMode::Fast,
+        1
+    );
+    const std::vector<sim::Route> safe_routes = planner.find_routes(
+        simulation.route_graph(),
+        earth_node->id,
+        saturn_node->id,
+        sim::RouteCostMode::Safe,
+        1
+    );
+
+    check(!fast_routes.empty() && !safe_routes.empty()
+              && fast_routes.front().beacon_ids != safe_routes.front().beacon_ids,
+          "быстрый и безопасный режимы могут выбирать разные маршруты");
+
+    const sim::RouteNode* solar_interstellar_node = simulation.route_graph().find_node_by_beacon(
+        solar_interstellar_beacon->id
+    );
+    const sim::RouteNode* trappist_interstellar_node = simulation.route_graph().find_node_by_beacon(
+        trappist_interstellar_beacon->id
+    );
+    const sim::RouteNode* trappist_e_node = simulation.route_graph().find_node_by_beacon(
+        trappist_e_beacon->id
+    );
+    const sim::RouteNode* andromeda_interstellar_node = simulation.route_graph().find_node_by_beacon(
+        andromeda_interstellar_beacon->id
+    );
+    const std::vector<sim::Route> saturn_to_trappist = saturn_node && trappist_e_node
+        ? planner.find_routes(
+            simulation.route_graph(),
+            saturn_node->id,
+            trappist_e_node->id,
+            sim::RouteCostMode::Balanced,
+            5
+        )
+        : std::vector<sim::Route>{};
+    const auto route_contains_beacon = [](const sim::Route& route, std::uint32_t beacon_id) {
+        return std::find(
+            route.beacon_ids.begin(),
+            route.beacon_ids.end(),
+            beacon_id
+        ) != route.beacon_ids.end();
+    };
+    const auto is_solar_trappist_edge = [&](const sim::RouteEdge& edge) {
+        if (!solar_interstellar_node || !trappist_interstellar_node) {
+            return false;
+        }
+
+        return (edge.from_node_id == solar_interstellar_node->id
+                && edge.to_node_id == trappist_interstellar_node->id)
+            || (edge.from_node_id == trappist_interstellar_node->id
+                && edge.to_node_id == solar_interstellar_node->id);
+    };
+    const auto interstellar_edge = std::find_if(
+        simulation.route_graph().edges().begin(),
+        simulation.route_graph().edges().end(),
+        is_solar_trappist_edge
+    );
+    const auto is_solar_andromeda_edge = [&](const sim::RouteEdge& edge) {
+        if (!solar_interstellar_node || !andromeda_interstellar_node) {
+            return false;
+        }
+
+        return (edge.from_node_id == solar_interstellar_node->id
+                && edge.to_node_id == andromeda_interstellar_node->id)
+            || (edge.from_node_id == andromeda_interstellar_node->id
+                && edge.to_node_id == solar_interstellar_node->id);
+    };
+    const auto intergalactic_edge = std::find_if(
+        simulation.route_graph().edges().begin(),
+        simulation.route_graph().edges().end(),
+        is_solar_andromeda_edge
+    );
+
+    check(solar_interstellar_node && trappist_interstellar_node && trappist_e_node
+              && interstellar_edge != simulation.route_graph().edges().end()
+              && interstellar_edge->type == sim::RouteEdgeType::Interstellar
+              && near(interstellar_edge->distance_light_years, 40.5, 1e-6),
+          "Солнечная система и TRAPPIST-1 соединены межзвездным ребром 40.5 ly");
+    check(andromeda_interstellar_node
+              && intergalactic_edge != simulation.route_graph().edges().end()
+              && intergalactic_edge->type == sim::RouteEdgeType::Intergalactic
+              && near(intergalactic_edge->distance_light_years, 2.54e6, 1e-6),
+          "Солнечная система и Андромеда соединены межгалактическим ребром 2.54 Mly");
+
+    check(!saturn_to_trappist.empty()
+              && route_contains_beacon(saturn_to_trappist.front(), solar_interstellar_beacon->id)
+              && route_contains_beacon(saturn_to_trappist.front(),
+                                       trappist_interstellar_beacon->id),
+          "маршрут от Сатурна к TRAPPIST-1 проходит через межзвездные маяки");
+
+    sim::Simulation interstellar_simulation(42);
+    undock_active_spacecraft(interstellar_simulation);
+
+    sim::Spacecraft& interstellar_ship = interstellar_simulation.active_spacecraft();
+    const sim::NavigationBeacon* interstellar_saturn = interstellar_simulation.find_beacon(
+        saturn_beacon->id
+    );
+    const sim::NavigationBeacon* interstellar_target = interstellar_simulation.find_beacon(
+        trappist_e_beacon->id
+    );
+    const sim::NavigationBeacon* interstellar_exit = interstellar_simulation.find_beacon(
+        trappist_interstellar_beacon->id
+    );
+
+    if (interstellar_saturn && interstellar_target) {
+        interstellar_ship.body.position = interstellar_saturn->body.position;
+        interstellar_ship.previous_position = interstellar_ship.body.position;
+        interstellar_ship.body.velocity = interstellar_saturn->body.velocity;
+    }
+
+    const sim::RoutePreviewResult interstellar_preview =
+        interstellar_simulation.preview_warp_routes_to_beacon(trappist_e_beacon->id);
+    const sim::WarpCommandResult interstellar_start = interstellar_preview.success
+        && !interstellar_preview.routes.empty()
+        ? interstellar_simulation.start_warp_route(interstellar_preview.routes.front())
+        : sim::WarpCommandResult{};
+
+    for (int step = 0; step < 12'000
+         && interstellar_simulation.active_star_system().name != "TRAPPIST-1"; step++) {
+        interstellar_simulation.step(sim::constants::fixed_time_step, {});
+    }
+
+    check(interstellar_target && interstellar_preview.success && interstellar_start.success
+              && interstellar_simulation.active_star_system().name == "TRAPPIST-1",
+          "варп-прыжок переводит активную область из Солнечной системы в TRAPPIST-1");
+    check(interstellar_exit
+              && (interstellar_ship.body.position - interstellar_exit->body.position).length()
+                  <= interstellar_exit->safe_exit_radius + 100.0,
+          "после межзвездного перехода корабль находится рядом с маяком новой системы");
+
+    ship.body.position = saturn_beacon->body.position;
+    ship.previous_position = ship.body.position;
+    ship.body.velocity = saturn_beacon->body.velocity;
+
+    const sim::Vec2 position_before_preview = ship.body.position;
+    const sim::RoutePreviewResult preview = simulation.preview_warp_routes_to_beacon(
+        earth_beacon->id
+    );
+
+    check(preview.success && !preview.routes.empty()
+              && ship.warp_drive.state == sim::WarpState::Idle
+              && (ship.body.position - position_before_preview).length() < 1e-6,
+          "предпросмотр маршрута не запускает варп и не перемещает корабль");
+
+    const sim::WarpCommandResult start = simulation.start_warp_route(
+        preview.routes.front()
+    );
+
+    check(start.success && ship.warp_drive.state == sim::WarpState::Preparing,
+          "подтвержденный маршрут запускает варп из зоны маяка");
+
+    const std::uint32_t next_beacon_id = preview.routes.front().beacon_ids[1];
+    const sim::NavigationBeacon* next_beacon = simulation.find_beacon(next_beacon_id);
+
+    sim::Simulation legacy_start(42);
+    undock_active_spacecraft(legacy_start);
+    sim::Spacecraft& legacy_ship = legacy_start.active_spacecraft();
+    const sim::NavigationBeacon* legacy_saturn = legacy_start.find_beacon(saturn_beacon->id);
+    const sim::NavigationBeacon* legacy_earth = legacy_start.find_beacon(earth_beacon->id);
+
+    if (legacy_saturn) {
+        legacy_ship.body.position = legacy_saturn->body.position;
+        legacy_ship.previous_position = legacy_ship.body.position;
+        legacy_ship.body.velocity = legacy_saturn->body.velocity;
+    }
+
+    const sim::WarpCommandResult legacy_result = legacy_start.try_start_warp_to_beacon(
+        earth_beacon->id
+    );
+
+    check(legacy_earth && legacy_result.success
+              && legacy_ship.warp_drive.state == sim::WarpState::Preparing,
+          "старый прямой запуск варпа остается совместимым");
+
+    for (int step = 0; step < 2'400 && ship.warp_drive.current_route_index == 0; step++) {
+        simulation.step(sim::constants::fixed_time_step, {});
+    }
+
+    check(next_beacon && ship.warp_drive.current_route_index > 0
+              && (ship.body.position - next_beacon->body.position).length()
+                  <= next_beacon->safe_exit_radius + 100.0,
+          "после фазы Transit корабль появляется у следующего маяка маршрута");
+}
+
 } // namespace
 
 // Запускает все проверки
@@ -1184,6 +1637,7 @@ int main() {
     test_battleship_parameters_and_weapons();
     test_celestial_collision_and_camera();
     test_scene_and_names();
+    test_solar_system_navigation_and_warp();
 
     if (failure_count == 0) {
         std::cout << "All physics tests passed.\n";

@@ -13,6 +13,12 @@ constexpr double pi = 3.14159265358979323846;
 constexpr double gravitational_constant = 6.67430e-11; // м^3/(кг*с^2)
 constexpr double standard_gravity = 9.80665; // м/с^2
 constexpr double fixed_time_step = 1.0 / 120.0; // с
+constexpr double astronomical_unit = 149'597'870'700.0; // м
+constexpr double light_year = 9.4607304725808e15; // м
+constexpr double solar_mass = 1.9885e30; // кг
+constexpr double solar_radius = 695.7e6; // м
+constexpr double earth_mass = 5.97237e24; // кг
+constexpr double earth_radius = 6.371e6; // м
 
 constexpr double saturn_mass = 5.6834e26; // кг
 constexpr double saturn_mean_radius = 58.232e6; // м

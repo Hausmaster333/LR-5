@@ -22,7 +22,12 @@ static double approach(double value, double target, double maximum_delta) {
 void Simulation::update_spacecrafts(double time_step, const ControlState& controls) {
     ship_telemetry = {};
 
+    // Обновляем каждый корабль одним физическим шагом
     for (Spacecraft& ship : spacecraft_list) {
+        if (ship.current_system_id != active_star_system_id) {
+            continue;
+        }
+
         update_spacecraft(ship, time_step, controls);
     }
 }
@@ -34,6 +39,7 @@ void Simulation::update_spacecraft(
     const ControlState& controls
 ) {
     if (ship.docked()) {
+        // У пристыкованного корабля двигатели всегда выключены
         for (Engine& engine : ship.engines) {
             engine.active = false;
             engine.actual_thrust = 0.0;
@@ -43,15 +49,18 @@ void Simulation::update_spacecraft(
         return;
     }
 
+    // Обновляем массу и очищаем силы прошлого шага
     ship.body.mass = ship.total_mass();
     ship.body.inertia = ship.moment_of_inertia();
     ship.body.clear_accumulators();
 
+    // Собираем управляющие силы и поворачиваем башни
     configure_engine_controls(ship, time_step, controls);
     apply_docking_assist(ship);
     apply_engine_forces(ship, time_step);
     update_turrets(time_step, ship);
 
+    // Считаем гравитацию в начале и конце шага
     const sim::Vec2 gravity_before = gravity_acceleration_at_time(
         ship.body.position,
         simulation_time,
@@ -70,6 +79,7 @@ void Simulation::update_spacecraft(
         update_active_telemetry(ship, gravity_before);
     }
 
+    // Сохраняем положение и интегрируем движение
     ship.previous_position = ship.body.position;
     ship.body.integrate_velocity_verlet(time_step, gravity_before, gravity_after);
 
@@ -84,6 +94,7 @@ void Simulation::configure_engine_controls(
 ) {
     const bool controlled = ship.id == active_spacecraft_id && ship.alive();
 
+    // Переводим команды игрока в состояния двигателей
     for (Engine& engine : ship.engines) {
         bool forward_command = false;
 
@@ -104,6 +115,7 @@ void Simulation::configure_engine_controls(
             continue;
         }
 
+        // После отпускания клавиш сопло возвращается в центр
         double target = 0.0;
 
         if (controlled && controls.gimbal_left != controls.gimbal_right) {
@@ -126,6 +138,7 @@ void Simulation::configure_engine_controls(
 void Simulation::apply_engine_forces(Spacecraft& ship, double time_step) {
     double requested_flow = 0.0;
 
+    // Сначала узнаем общий запрос топлива
     for (const Engine& engine : ship.engines) {
         if (engine.active) {
             requested_flow += engine.mass_flow_at_full_thrust()
@@ -133,10 +146,12 @@ void Simulation::apply_engine_forces(Spacecraft& ship, double time_step) {
         }
     }
 
+    // При нехватке топлива одинаково уменьшаем тягу всех двигателей
     const double thrust_scale = requested_flow > 0.0 && ship.fuel_mass > 0.0
         ? std::min(1.0, ship.fuel_mass / (requested_flow * time_step))
         : 0.0;
 
+    // Прикладываем тягу в реальных точках установки
     for (Engine& engine : ship.engines) {
         const double command_factor = engine.reversing
             ? engine.reverse_thrust_factor
@@ -159,6 +174,7 @@ void Simulation::apply_engine_forces(Spacecraft& ship, double time_step) {
         ship.body.apply_force_at_point(force, application_point);
     }
 
+    // Списываем топливо после расчета фактической тяги
     ship.fuel_mass = std::max(
         0.0,
         ship.fuel_mass - requested_flow * thrust_scale * time_step
@@ -170,6 +186,7 @@ void Simulation::update_active_telemetry(
     const Spacecraft& ship,
     const sim::Vec2& gravity_before
 ) {
+    // Складываем тягу двигателей и гравитацию
     ship_telemetry.net_force = ship.body.accumulated_force
         + gravity_before * ship.body.mass;
     ship_telemetry.net_torque = ship.body.accumulated_torque;
@@ -189,12 +206,14 @@ void Simulation::update_active_telemetry(
         true
     );
 
+    // Сравниваем скорость с локальной круговой орбитой
     const sim::Vec2 circular_velocity = circular_orbit_velocity_at(ship.body.position);
     ship_telemetry.circular_speed = circular_velocity.length();
     ship_telemetry.circular_velocity_error = (
         ship.body.velocity - circular_velocity
     ).length();
 
+    // Группируем тягу для панели диагностики
     for (const Engine& engine : ship.engines) {
         if (engine.reversing) {
             ship_telemetry.retro_thrust += engine.actual_thrust;
@@ -212,6 +231,7 @@ void Simulation::update_active_telemetry(
 void Simulation::update_spacecraft_timers(Spacecraft& ship, double time_step) {
     ship.weapon_cooldown = std::max(0.0, ship.weapon_cooldown - time_step);
 
+    // Отдельно обновляем перезарядку каждой башни
     for (GunTurret& turret : ship.turrets) {
         turret.muzzle_flash_timer = std::max(
             0.0,

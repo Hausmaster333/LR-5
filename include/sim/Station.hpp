@@ -32,6 +32,7 @@ struct DockingPort {
 
 struct OrbitalStation {
     std::uint32_t id{0};
+    std::uint32_t current_system_id{0};
     RigidBody2D body;
     Vec2 previous_position{};
     Vec2 center_of_mass_offset{}; // Смещение центра масс от центра конструкции

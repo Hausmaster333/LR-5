@@ -23,6 +23,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(SFML)
 
 add_library(sim_core STATIC
+    src/Navigation.cpp
     src/Simulation.cpp
     src/SimulationCollisions.cpp
     src/SimulationDocking.cpp
@@ -31,6 +32,8 @@ add_library(sim_core STATIC
     src/SimulationSpacecraft.cpp
     src/SimulationStation.cpp
     src/SimulationWeapons.cpp
+    src/SimulationWorld.cpp
+    src/World.cpp
 )
 target_include_directories(sim_core PUBLIC include)
 

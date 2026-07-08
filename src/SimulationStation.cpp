@@ -7,6 +7,7 @@ namespace sim {
 
 // Корректирует орбиту станции
 void Simulation::apply_stationkeeping(double time_step) {
+    // Проверяем текущее состояние орбиты
     station_telemetry.orbit = orbital_elements(station_state.body);
 
     if (!station_state.stationkeeping_enabled || station_state.stationkeeping_fuel_mass <= 0.0) {
@@ -14,6 +15,7 @@ void Simulation::apply_stationkeeping(double time_step) {
         return;
     }
 
+    // Внутри мертвой зоны коррекция не нужна
     const OrbitalElements& orbit = station_telemetry.orbit;
     const bool outside_deadband = std::abs(orbit.semi_major_axis - station_state.target_orbital_radius)
         > 250.0
@@ -25,6 +27,7 @@ void Simulation::apply_stationkeeping(double time_step) {
         return;
     }
 
+    // Строим целевые положение и скорость станции
     const double target_angle = pan_angle_at(simulation_time) + station_state.target_phase_offset;
     const sim::Vec2 relative_target_position = {
         station_state.target_orbital_radius * std::cos(target_angle),
@@ -37,6 +40,7 @@ void Simulation::apply_stationkeeping(double time_step) {
     const sim::Vec2 position_error = target_position - station_state.structural_origin();
     const sim::Vec2 velocity_error = target_velocity - station_state.body.velocity;
 
+    // Отдельно исправляем радиальную и касательную ошибки
     const double radial_command = dot(position_error, radial) * 2.0e-6 + dot(velocity_error, radial) * 2.0e-3;
     const double tangential_command = dot(position_error, tangent) * 1.0e-6 + dot(velocity_error, tangent) * 2.0e-3;
     const sim::Vec2 requested_acceleration = limited(
@@ -44,6 +48,7 @@ void Simulation::apply_stationkeeping(double time_step) {
         0.005
     );
 
+    // Ограничиваем тягу остатком топлива
     const sim::Vec2 requested_force = requested_acceleration * station_state.body.mass;
     const double requested_flow = requested_force.length() / (3'000.0 * constants::standard_gravity);
     const double available_scale = requested_flow > 0.0
@@ -63,21 +68,37 @@ void Simulation::apply_stationkeeping(double time_step) {
 
 // Обновляет движение станции
 void Simulation::update_station(double time_step) {
+    if (station_state.current_system_id != active_star_system_id) {
+        station_telemetry = {};
+        return;
+    }
+
+    // Очищаем силы и диагностику прошлого шага
     station_telemetry = {};
     station_state.body.clear_accumulators();
 
     for (Asteroid& asteroid : asteroid_list) {
+        if (asteroid.current_system_id != 0
+            && asteroid.current_system_id != active_star_system_id) {
+            continue;
+        }
+
         asteroid.body.clear_accumulators();
         asteroid.shield_affected = false;
     }
 
+    // Добавляем коррекцию орбиты и вращения
     apply_stationkeeping(time_step);
     apply_station_attitude_control(time_step);
 
+    // Щит плавно выталкивает подвижные астероиды
     const sim::Vec2 shield_center = station_state.structural_origin();
 
     for (Asteroid& asteroid : asteroid_list) {
-        if (!asteroid.alive || asteroid.motion == AsteroidMotion::Static) {
+        if (!asteroid.alive
+            || (asteroid.current_system_id != 0
+                && asteroid.current_system_id != active_star_system_id)
+            || asteroid.motion == AsteroidMotion::Static) {
             continue;
         }
 
@@ -97,11 +118,13 @@ void Simulation::update_station(double time_step) {
         );
         const sim::Vec2 force = acceleration * asteroid.body.mass;
 
+        // Реакцию щита прикладываем и к станции
         asteroid.body.apply_force(force);
         asteroid.shield_affected = true;
         station_state.body.apply_force_at_point(-force, asteroid.body.position);
     }
 
+    // Считаем гравитацию в начале и конце шага
     station_state.previous_position = station_state.body.position;
 
     const sim::Vec2 gravity_before = gravity_acceleration_at_time(
@@ -131,6 +154,7 @@ void Simulation::apply_station_attitude_control(double time_step) {
         return;
     }
 
+    // Гасим отклонение угла и остаточное вращение
     const double angle_error = sim::normalize_angle(-station_state.body.angle);
     const double requested_angular_acceleration = clamp(
         angle_error * 2.0e-4 - station_state.body.angular_velocity * 2.0e-2,
@@ -142,6 +166,7 @@ void Simulation::apply_station_attitude_control(double time_step) {
         return;
     }
 
+    // Переводим требуемый момент в эквивалентную тягу
     const double requested_torque = requested_angular_acceleration
         * station_state.body.inertia;
     const double effective_lever = station_state.width * 0.5;
@@ -156,6 +181,7 @@ void Simulation::apply_station_attitude_control(double time_step) {
         )
         : 0.0;
 
+    // При нехватке топлива уменьшаем управляющий момент
     station_telemetry.attitude_control_torque = requested_torque * available_scale;
     station_telemetry.attitude_control_mass_flow = requested_flow * available_scale;
     station_state.body.accumulated_torque += station_telemetry.attitude_control_torque;

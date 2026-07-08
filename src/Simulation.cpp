@@ -12,6 +12,7 @@ Simulation::Simulation(std::uint32_t seed) {
 
 // Сбрасывает состояние симуляции
 void Simulation::reset(std::uint32_t seed) {
+    // Сбрасываем счетчики и генератор случайных чисел
     seed_value = seed;
     random_generator.seed(seed_value);
     next_entity_id = 1;
@@ -20,6 +21,7 @@ void Simulation::reset(std::uint32_t seed) {
     score_value = 0;
     last_asteroid_maintenance_time = -1'000.0;
 
+    // Удаляем объекты предыдущей сцены
     spacecraft_list.clear();
     missile_list.clear();
     projectile_list.clear();
@@ -28,7 +30,23 @@ void Simulation::reset(std::uint32_t seed) {
     event_queue.clear();
     ship_telemetry = {};
     station_telemetry = {};
+    universe_state = {};
+    current_route = {};
+    has_current_route = false;
+    solar_system_id = 0;
+    trappist_system_id = 0;
+    active_star_system_id = 0;
+    sun_body_id = 0;
+    saturn_body_id = 0;
+    pan_body_id = 0;
+    saturn_beacon_id = 0;
+    solar_interstellar_beacon_id = 0;
+    trappist_interstellar_beacon_id = 0;
+    andromeda_system_id = 0;
+    andromeda_interstellar_beacon_id = 0;
 
+    // Создаем новую сцену в правильном порядке
+    initialize_universe();
     initialize_gravity_sources();
     initialize_station();
     initialize_spacecrafts();
@@ -40,6 +58,9 @@ void Simulation::step(double time_step, const ControlState& controls) {
         return;
     }
 
+    // Сначала перемещаем все физические объекты
+    update_universe(time_step);
+    update_warp_drives(time_step);
     update_spacecrafts(time_step, controls);
     update_station(time_step);
     resolve_docking_assists();
@@ -47,9 +68,12 @@ void Simulation::step(double time_step, const ControlState& controls) {
     update_projectiles(time_step);
     update_asteroids(time_step);
 
+    // Переводим небесные тела в новый момент времени
     simulation_time += time_step;
+    update_universe(0.0);
     update_gravity_sources();
 
+    // Затем обрабатываем контакты и удаляем разрушенные объекты
     resolve_collisions();
     resolve_station_collisions();
     resolve_celestial_collisions();
@@ -59,6 +83,7 @@ void Simulation::step(double time_step, const ControlState& controls) {
 
 // Удаляет неактивные объекты
 void Simulation::remove_dead_entities() {
+    // Удаляем завершившие полет ракеты
     missile_list.erase(
         std::remove_if(
             missile_list.begin(),
@@ -67,6 +92,7 @@ void Simulation::remove_dead_entities() {
         ),
         missile_list.end()
     );
+    // Удаляем использованные снаряды
     projectile_list.erase(
         std::remove_if(
             projectile_list.begin(),
@@ -75,6 +101,7 @@ void Simulation::remove_dead_entities() {
         ),
         projectile_list.end()
     );
+    // Удаляем уничтоженные астероиды
     asteroid_list.erase(
         std::remove_if(
             asteroid_list.begin(),
@@ -84,6 +111,7 @@ void Simulation::remove_dead_entities() {
         asteroid_list.end()
     );
 
+    // Снимаем захват удаленных целей
     for (Spacecraft& ship : spacecraft_list) {
         if (ship.selected_target && !target_exists(*ship.selected_target)) {
             ship.selected_target.reset();
@@ -98,7 +126,13 @@ TargetSelectionResult Simulation::select_target(
     const Asteroid* best = nullptr;
     double best_distance = radius;
 
+    // Ищем ближайший астероид под курсором
     for (const Asteroid& asteroid : asteroid_list) {
+        if (asteroid.current_system_id != 0
+            && asteroid.current_system_id != active_spacecraft().current_system_id) {
+            continue;
+        }
+
         const double distance = (asteroid.body.position - world_position).length();
 
         if (distance <= best_distance) {
@@ -117,12 +151,14 @@ TargetSelectionResult Simulation::select_target(
 
 // Проверяет цель перед захватом
 TargetSelectionResult Simulation::select_target(std::uint32_t target_id) {
+    // Проверяем существование выбранного астероида
     const Asteroid* asteroid = find_asteroid(target_id);
 
     if (!asteroid) {
         return {TargetSelectionStatus::Empty, {}, 0.0};
     }
 
+    // Проверяем дальность радара активного корабля
     const double distance = (
         asteroid->body.position - active_spacecraft().body.position
     ).length();
@@ -153,6 +189,7 @@ void Simulation::cycle_active_spacecraft() {
         return;
     }
 
+    // Находим текущий корабль в списке
     const auto iterator = std::find_if(
         spacecraft_list.begin(),
         spacecraft_list.end(),
@@ -160,12 +197,14 @@ void Simulation::cycle_active_spacecraft() {
             return ship.id == active_spacecraft_id;
         }
     );
+    // После последнего корабля возвращаемся к первому
     const auto next = iterator == spacecraft_list.end()
         || std::next(iterator) == spacecraft_list.end()
         ? spacecraft_list.begin()
         : std::next(iterator);
 
     active_spacecraft_id = next->id;
+    active_star_system_id = next->current_system_id;
 }
 
 // Возвращает активный корабль для чтения
@@ -224,8 +263,10 @@ const Asteroid* Simulation::find_asteroid(std::uint32_t id) const {
     const auto iterator = std::find_if(
         asteroid_list.begin(),
         asteroid_list.end(),
-        [id](const Asteroid& asteroid) {
-            return asteroid.id == id;
+        [&](const Asteroid& asteroid) {
+            return asteroid.id == id
+                && (asteroid.current_system_id == 0
+                    || asteroid.current_system_id == active_star_system_id);
         }
     );
 
@@ -239,12 +280,14 @@ bool Simulation::target_exists(std::uint32_t id) const {
 
 // Проверяет защиту астероида от удаления
 bool Simulation::asteroid_is_protected(std::uint32_t id) const {
+    // Не удаляем цели кораблей
     for (const Spacecraft& ship : spacecraft_list) {
         if (ship.selected_target == id) {
             return true;
         }
     }
 
+    // Не удаляем цели активных ракет
     return std::any_of(
         missile_list.begin(),
         missile_list.end(),
@@ -287,6 +330,7 @@ void Simulation::push_event(
     const sim::Vec2& velocity,
     std::uint32_t entity_id
 ) {
+    // Ограничиваем очередь, чтобы она не росла бесконечно
     if (event_queue.size() >= 1'024) {
         event_queue.erase(event_queue.begin());
     }

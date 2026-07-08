@@ -2,6 +2,7 @@
 
 #include "sim/Physics.hpp"
 #include "sim/SimulationTypes.hpp"
+#include "sim/Warp.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -67,6 +68,7 @@ struct RailgunSpecification {
 
 struct Spacecraft { // Состояния одного корабля
     std::uint32_t id{0}; // Уникальный ID корабля
+    std::uint32_t current_system_id{0}; // ID системы, где находится корабль
     SpacecraftClass spacecraft_class{SpacecraftClass::Interceptor}; // Класс корабля
     std::string name;
     RigidBody2D body; // Физическое твёрдое тело
@@ -100,6 +102,7 @@ struct Spacecraft { // Состояния одного корабля
     std::optional<std::uint32_t> selected_target; // ID захваченной цели
     std::optional<std::size_t> docked_port; // Текущий порт стыковки
     std::optional<std::size_t> docking_assist_port; // Порт умной стыковки
+    WarpDrive warp_drive;
 
     double total_mass() const;
     double moment_of_inertia() const;
@@ -116,6 +119,7 @@ struct Spacecraft { // Состояния одного корабля
 struct Missile {
     std::uint32_t id{0};
     std::uint32_t owner_ship_id{0};
+    std::uint32_t current_system_id{0};
     MissileType type{MissileType::Standard}; // Тип ракеты
     RigidBody2D body;
     Vec2 previous_position{};
@@ -147,6 +151,7 @@ struct Missile {
 struct Projectile {
     std::uint32_t id{0};
     std::uint32_t owner_ship_id{0};
+    std::uint32_t current_system_id{0};
     RigidBody2D body;
     Vec2 previous_position{};
     double radius{1.0}; // Радиус взрывателя, м
@@ -157,6 +162,7 @@ struct Projectile {
 
 struct Asteroid { // Состояние астероида
     std::uint32_t id{0};
+    std::uint32_t current_system_id{0};
     AsteroidMotion motion{AsteroidMotion::Static}; // Закон движения
     RigidBody2D body;
     Vec2 previous_position{};

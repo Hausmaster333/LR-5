@@ -9,7 +9,8 @@ enum class CameraMode {
     FollowShip,
     Free,
     FollowMissile,
-    FollowStation
+    FollowStation,
+    StrategicMap
 };
 
 struct CameraController {
@@ -41,6 +42,12 @@ struct CameraController {
         mode = CameraMode::FollowStation;
         followed_missile.reset();
         position = station_position;
+    }
+
+    void show_strategic_map(const sim::Vec2& map_center) {
+        mode = CameraMode::StrategicMap;
+        followed_missile.reset();
+        position = map_center;
     }
 
     // Возвращает true только в момент исчезновения отслеживаемой ракеты.

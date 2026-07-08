@@ -13,6 +13,7 @@ static double random_range(std::mt19937& random, double minimum, double maximum)
 
 // Создает Сатурн и Пан
 void Simulation::initialize_gravity_sources() {
+    // Получаем угловую скорость двухтельной системы
     const double gravitational_parameter = constants::gravitational_constant
         * (constants::saturn_mass + constants::pan_mass);
 
@@ -21,6 +22,7 @@ void Simulation::initialize_gravity_sources() {
         / std::pow(constants::pan_orbital_radius, 3.0)
     );
 
+    // Добавляем Сатурн и Пан в список источников
     gravity_sources.push_back({
         "Сатурн",
         saturn_position_at(0.0),
@@ -46,9 +48,11 @@ void Simulation::initialize_gravity_sources() {
 void Simulation::initialize_station() {
     station_state = {};
     station_state.id = next_id();
+    station_state.current_system_id = solar_system_id;
     station_state.target_orbital_radius = constants::pan_orbital_radius;
     station_state.target_phase_offset = 206'000.0 / constants::pan_orbital_radius;
 
+    // Ставим станцию на круговую орбиту со сдвигом от Пана
     const double station_angle = station_state.target_phase_offset;
     const sim::Vec2 relative_position = {
         constants::pan_orbital_radius * std::cos(station_angle),
@@ -66,6 +70,7 @@ void Simulation::initialize_station() {
     ) / 12.0;
     station_state.previous_position = station_state.body.position;
 
+    // Описываем форму станции набором кругов
     station_state.colliders = {
         {{0.0, 0.0}, 260.0},
         {{-330.0, 0.0}, 235.0},
@@ -82,7 +87,8 @@ void Simulation::initialize_station() {
         {{-15.0, 310.0}, 55.0}
     };
 
-    station_state.ports = { // Координаты доков
+    // Задаем координаты и направления доков
+    station_state.ports = {
         {0, "S-1", DockClass::Small, {-680.0, -195.0}, {-1.0, 0.0}, 80.0, 16.0, 120.0, {}},
         {1, "S-2", DockClass::Small, {-680.0, 195.0}, {-1.0, 0.0}, 80.0, 16.0, 120.0, {}},
         {2, "S-3", DockClass::Small, {-140.0, -250.0}, {0.0, -1.0}, 80.0, 16.0, 120.0, {}},
@@ -98,10 +104,12 @@ void Simulation::initialize_station() {
 
 // Создает начальные корабли
 void Simulation::initialize_spacecrafts() {
+    // Создаем корабли в порядке их начальных доков
     initialize_interceptor();
     initialize_medium_cruiser();
     initialize_heavy_battleship();
 
+    // Пересчитываем общую массу и положение системы
     update_station_composite_properties(false);
     update_docked_ships();
 }
@@ -109,7 +117,10 @@ void Simulation::initialize_spacecrafts() {
 // Создает перехватчик
 void Simulation::initialize_interceptor() {
     Spacecraft ship;
+
+    // Задаем корпус, двигатели и начальный док
     ship.id = next_id();
+    ship.current_system_id = solar_system_id;
     ship.name = "INTERCEPTOR";
     ship.bounding_radius = 16.0;
     ship.colliders = {{{-5.0, 0.0}, 9.0}, {{7.0, 0.0}, 7.0}};
@@ -130,7 +141,10 @@ void Simulation::initialize_interceptor() {
 // Создает средний крейсер
 void Simulation::initialize_medium_cruiser() {
     Spacecraft ship;
+
+    // Настраиваем массу, вооружение и коллайдеры крейсера
     ship.id = next_id();
+    ship.current_system_id = solar_system_id;
     ship.spacecraft_class = SpacecraftClass::MediumCruiser;
     ship.name = "MEDIUM CRUISER";
     ship.length = 250.0;
@@ -173,7 +187,10 @@ void Simulation::initialize_medium_cruiser() {
 // Создает тяжелый линкор
 void Simulation::initialize_heavy_battleship() {
     Spacecraft ship;
+
+    // Настраиваем тяжелый линкор и его вооружение
     ship.id = next_id();
+    ship.current_system_id = solar_system_id;
     ship.spacecraft_class = SpacecraftClass::HeavyBattleship;
     ship.name = "HEAVY BATTLESHIP";
     ship.length = 800.0;
@@ -230,8 +247,10 @@ void Simulation::initialize_heavy_battleship() {
     spacecraft_list.push_back(ship);
     station_state.ports[9].occupied_ship = ship.id;
 }
+
 // Создает начальное поле астероидов
 void Simulation::generate_asteroids() {
+    // Создаем поровну астероидов каждого типа
     for (int index = 0; index < 20; index++) {
         spawn_asteroid(
             AsteroidMotion::Static,
@@ -262,12 +281,16 @@ void Simulation::spawn_asteroid(
     double maximum_distance
 ) {
     Asteroid asteroid;
+
+    // Случайно выбираем размер, плотность и внешний вид
     asteroid.id = next_id();
+    asteroid.current_system_id = active_star_system_id;
     asteroid.motion = motion;
     asteroid.radius = random_range(random_generator, 7.0, 22.0);
     asteroid.density = random_range(random_generator, 700.0, 3'000.0);
     asteroid.geometry_seed = random_generator();
 
+    // Ищем свободную точку вне щита станции
     for (int attempt = 0; attempt < 32; attempt++) {
         const double angle = random_range(random_generator, 0.0, 2.0 * constants::pi);
         const double distance = random_range(
@@ -288,6 +311,7 @@ void Simulation::spawn_asteroid(
         }
     }
 
+    // Массу и инерцию получаем из объема каменной глыбы
     const double volume = 4.0 / 3.0 * constants::pi
         * asteroid.radius * asteroid.radius * asteroid.radius;
 
@@ -300,9 +324,11 @@ void Simulation::spawn_asteroid(
         constants::pi
     );
     asteroid.body.angular_velocity = random_range(random_generator, -0.25, 0.25);
+    // Основой служит локальная круговая орбитальная скорость
     asteroid.body.velocity = circular_orbit_velocity_at(asteroid.body.position);
 
     if (motion != AsteroidMotion::Static) {
+        // Подвижным астероидам добавляем случайную относительную скорость
         const double velocity_angle = random_range(
             random_generator,
             0.0,
@@ -327,6 +353,7 @@ void Simulation::maintain_asteroid_field(
     sim::Vec2 camera_position,
     double visible_world_radius
 ) {
+    // На дальнем обзоре поле не пополняем
     if (visible_world_radius > 8'000.0) {
         return;
     }
@@ -337,6 +364,7 @@ void Simulation::maintain_asteroid_field(
 
     last_asteroid_maintenance_time = simulation_time;
 
+    // Удаляем только дальние и незащищенные цели
     asteroid_list.erase(
         std::remove_if(
             asteroid_list.begin(),
@@ -349,6 +377,7 @@ void Simulation::maintain_asteroid_field(
         asteroid_list.end()
     );
 
+    // Считаем астероиды рядом с камерой
     std::size_t local_count = 0;
 
     for (const Asteroid& asteroid : asteroid_list) {
@@ -357,6 +386,7 @@ void Simulation::maintain_asteroid_field(
         }
     }
 
+    // Ограничиваем пополнение плотностью, общим лимитом и четырьмя объектами
     const std::size_t required = local_count < constants::target_asteroid_population
         ? constants::target_asteroid_population - local_count
         : 0;
@@ -366,6 +396,7 @@ void Simulation::maintain_asteroid_field(
     const std::size_t count = std::min<std::size_t>({4, required, available});
     const double minimum = clamp(visible_world_radius + 250.0, 2'200.0, 8'000.0);
 
+    // Чередуем тип движения новых астероидов
     for (std::size_t index = 0; index < count; index++) {
         constexpr std::array asteroid_motions{
             AsteroidMotion::Static,
