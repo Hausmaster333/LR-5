@@ -30,6 +30,62 @@ bool near(double left, double right, double relative_tolerance = 1e-9) {
     return std::abs(left - right) <= relative_tolerance * scale;
 }
 
+// Ищет систему по имени во всей вселенной
+const sim::StarSystem* find_system_by_name(
+    const sim::Simulation& simulation,
+    const std::string& name
+) {
+    for (const sim::Galaxy& galaxy : simulation.universe().galaxies) {
+        for (const sim::StarSystem& system : galaxy.star_systems) {
+            if (system.name == name) {
+                return &system;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+// Ищет маяк по имени во всей вселенной
+const sim::NavigationBeacon* find_beacon_by_name(
+    const sim::Simulation& simulation,
+    const std::string& name
+) {
+    for (const sim::Galaxy& galaxy : simulation.universe().galaxies) {
+        for (const sim::StarSystem& system : galaxy.star_systems) {
+            const auto iterator = std::find_if(
+                system.navigation_beacons.begin(),
+                system.navigation_beacons.end(),
+                [&](const sim::NavigationBeacon& beacon) {
+                    return beacon.name == name;
+                }
+            );
+
+            if (iterator != system.navigation_beacons.end()) {
+                return &*iterator;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+// Ищет небесное тело по имени внутри системы
+const sim::CelestialBody* find_body_by_name(
+    const sim::StarSystem& system,
+    const std::string& name
+) {
+    const auto iterator = std::find_if(
+        system.celestial_bodies.begin(),
+        system.celestial_bodies.end(),
+        [&](const sim::CelestialBody& body) {
+            return body.name == name;
+        }
+    );
+
+    return iterator == system.celestial_bodies.end() ? nullptr : &*iterator;
+}
+
 // Выбирает корабль нужного класса
 sim::Spacecraft& select_spacecraft(
     sim::Simulation& simulation,
@@ -531,6 +587,7 @@ sim::Asteroid make_railgun_target(
 ) {
     sim::Asteroid asteroid;
     asteroid.id = id;
+    asteroid.current_system_id = ship.current_system_id;
     asteroid.motion = sim::AsteroidMotion::Inertial;
     asteroid.radius = 12.0;
     asteroid.density = 1'500.0;
@@ -673,7 +730,8 @@ void test_asteroid_volume_and_shield() {
 
     sim::Asteroid asteroid;
     asteroid.id = 90'001;
-    asteroid.motion = sim::AsteroidMotion::Inertial;
+    asteroid.current_system_id = simulation.station().current_system_id;
+    asteroid.motion = sim::AsteroidMotion::Static;
     asteroid.radius = 20.0;
     asteroid.density = 2'000.0;
     asteroid.body.mass = 4.0 / 3.0 * sim::constants::pi
@@ -700,6 +758,9 @@ void test_asteroid_volume_and_shield() {
 
     check(measured_acceleration <= 15.0 + local_gravity + 0.1,
           "щит ограничивает плавное ускорение астероида значением 15 м/с²");
+
+    check(simulation.asteroids().front().motion == sim::AsteroidMotion::Gravitating,
+          "щит освобождает статический астероид и передаёт его физике");
 
     const sim::Vec2 station_impulse = (
         simulation.station().body.velocity - baseline.station().body.velocity
@@ -728,6 +789,7 @@ sim::Asteroid make_impact_asteroid(
 
     sim::Asteroid asteroid;
     asteroid.id = 80'001;
+    asteroid.current_system_id = ship.current_system_id;
     asteroid.motion = sim::AsteroidMotion::Inertial;
     asteroid.radius = radius;
     asteroid.density = density;
@@ -783,6 +845,46 @@ void test_compound_collision_and_survivability() {
           "одинаковый астероид слабее изменяет скорость тяжёлого линкора");
 }
 
+// Проверяет импульс при пролёте через корпус за один физический шаг
+void test_spacecraft_asteroid_continuous_collision() {
+    sim::Simulation simulation(42);
+    undock_active_spacecraft(simulation);
+    simulation.asteroids().clear();
+
+    sim::Spacecraft& ship = simulation.active_spacecraft();
+    ship.body.angle = 0.0;
+    ship.body.angular_velocity = 0.0;
+    ship.body.position += {5'000.0, 0.0};
+    ship.previous_position = ship.body.position;
+
+    const sim::CircleCollider& collider = ship.colliders.back();
+    const sim::Vec2 collider_center = ship.body.position + collider.local_center;
+
+    sim::Asteroid asteroid;
+    asteroid.id = 80'010;
+    asteroid.current_system_id = ship.current_system_id;
+    asteroid.motion = sim::AsteroidMotion::Inertial;
+    asteroid.radius = 8.0;
+    asteroid.density = 2'000.0;
+    asteroid.body.mass = 4.0 / 3.0 * sim::constants::pi
+        * std::pow(asteroid.radius, 3.0) * asteroid.density;
+    asteroid.body.inertia = 0.4 * asteroid.body.mass
+        * asteroid.radius * asteroid.radius;
+    asteroid.body.position = collider_center + sim::Vec2{55.0, 0.0};
+    asteroid.previous_position = asteroid.body.position;
+    asteroid.body.velocity = ship.body.velocity + sim::Vec2{-12'000.0, 0.0};
+    const sim::Vec2 asteroid_velocity_before = asteroid.body.velocity;
+    simulation.asteroids().push_back(asteroid);
+
+    simulation.step(sim::constants::fixed_time_step, {});
+
+    const sim::Asteroid& result = simulation.asteroids().front();
+    check(ship.hit_points < ship.maximum_hit_points,
+          "CCD обнаруживает астероид, пролетающий через корпус между шагами");
+    check((result.body.velocity - asteroid_velocity_before).length() > 1.0,
+          "импульс CCD прикладывается в фактической точке первого контакта");
+}
+
 // Проверяет внецентренный удар и warp
 void test_battleship_impact_and_warp_grouping() {
     sim::Simulation initial(42);
@@ -804,6 +906,7 @@ void test_battleship_impact_and_warp_grouping() {
 
     sim::Asteroid asteroid;
     asteroid.id = 80'002;
+    asteroid.current_system_id = ship.current_system_id;
     asteroid.motion = sim::AsteroidMotion::Inertial;
     asteroid.radius = 10.0;
     asteroid.density = 1'000.0;
@@ -889,6 +992,7 @@ void test_static_asteroid_release_and_stable_contact() {
     const sim::Vec2 collider_center = ship.body.position + collider.local_center;
     sim::Asteroid asteroid;
     asteroid.id = 81'001;
+    asteroid.current_system_id = ship.current_system_id;
     asteroid.motion = sim::AsteroidMotion::Static;
     asteroid.radius = 10.0;
     asteroid.density = 2'000.0;
@@ -1168,6 +1272,208 @@ void test_scene_and_names() {
 }
 
 // Проверяет Солнечную систему, граф маяков и базовый варп
+// Проверяет гравитацию и поверхность планет общей модели мира
+void test_system_gravity_and_celestial_collisions() {
+    sim::Simulation gravity_simulation(42);
+    const sim::StarSystem* solar = find_system_by_name(gravity_simulation, "Solar System");
+    const sim::CelestialBody* sun = solar ? find_body_by_name(*solar, "Sun") : nullptr;
+    const sim::CelestialBody* earth = solar ? find_body_by_name(*solar, "Earth") : nullptr;
+
+    if (!sun || !earth) {
+        check(false, "Солнце и Земля доступны физической модели");
+        return;
+    }
+
+    const sim::Vec2 outward = (earth->body.position - sun->body.position).normalized();
+    const sim::Vec2 sample_position = earth->body.position
+        + outward * (earth->radius + 100'000.0);
+    const sim::Vec2 gravity = gravity_simulation.gravity_acceleration_at(sample_position);
+    const sim::Vec2 toward_earth = (earth->body.position - sample_position).normalized();
+
+    check(sim::dot(gravity, toward_earth) > 5.0,
+          "Земля создаёт заметное ускорение рядом со своей поверхностью");
+
+    sim::Simulation collision_simulation(42);
+    undock_active_spacecraft(collision_simulation);
+    const sim::StarSystem* collision_solar = find_system_by_name(
+        collision_simulation,
+        "Solar System"
+    );
+    const sim::CelestialBody* collision_earth = collision_solar
+        ? find_body_by_name(*collision_solar, "Earth")
+        : nullptr;
+
+    if (!collision_earth) {
+        check(false, "Земля доступна проверке столкновения");
+        return;
+    }
+
+    sim::Spacecraft& ship = collision_simulation.active_spacecraft();
+    ship.body.position = collision_earth->body.position;
+    ship.previous_position = ship.body.position;
+    ship.body.velocity = collision_earth->body.velocity;
+    collision_simulation.step(sim::constants::fixed_time_step, {});
+    const std::vector<sim::SimulationEvent> events = collision_simulation.consume_events();
+    const bool event_has_system = std::any_of(
+        events.begin(),
+        events.end(),
+        [&](const sim::SimulationEvent& event) {
+            return event.type == sim::SimulationEventType::CelestialImpact
+                && event.current_system_id == collision_solar->id;
+        }
+    );
+
+    check(!ship.alive(), "столкновение с Землёй уничтожает корабль");
+    check(event_has_system, "графическое событие хранит систему столкновения");
+}
+
+// Проверяет независимое обновление систем и фонового варпа
+void test_background_system_updates_and_warp_isolation() {
+    sim::Simulation simulation(42);
+    undock_active_spacecraft(simulation);
+
+    const sim::NavigationBeacon* saturn_beacon = find_beacon_by_name(
+        simulation,
+        "Saturn: beacon 1"
+    );
+    const sim::NavigationBeacon* target_beacon = find_beacon_by_name(
+        simulation,
+        "TRAPPIST-1 e: beacon 1"
+    );
+    const sim::StarSystem* solar = find_system_by_name(simulation, "Solar System");
+    const sim::StarSystem* trappist = find_system_by_name(simulation, "TRAPPIST-1");
+    const sim::CelestialBody* saturn = solar ? find_body_by_name(*solar, "Saturn") : nullptr;
+
+    if (!saturn_beacon || !target_beacon || !solar || !trappist || !saturn) {
+        check(false, "данные межсистемного перехода доступны тесту");
+        return;
+    }
+
+    sim::Spacecraft& traveling_ship = simulation.active_spacecraft();
+    const std::uint32_t traveling_ship_id = traveling_ship.id;
+    traveling_ship.body.position = saturn_beacon->body.position;
+    traveling_ship.previous_position = traveling_ship.body.position;
+    traveling_ship.body.velocity = saturn_beacon->body.velocity;
+
+    const sim::FireResult fire = simulation.try_fire(sim::WeaponType::StandardMissile);
+    const sim::RoutePreviewResult preview = simulation.preview_warp_routes_to_beacon(
+        target_beacon->id
+    );
+    const sim::WarpCommandResult start = preview.success && !preview.routes.empty()
+        ? simulation.start_warp_route(preview.routes.front())
+        : sim::WarpCommandResult{};
+
+    const sim::Vec2 station_position_before = simulation.station().body.position;
+    const double station_radius_before = (
+        simulation.station().body.position - saturn->body.position
+    ).length();
+
+    simulation.cycle_active_spacecraft();
+    const std::uint32_t observed_ship_id = simulation.active_spacecraft_id_value();
+
+    for (int step = 0; step < 12'000; step++) {
+        const sim::Spacecraft* background_ship = simulation.find_spacecraft(traveling_ship_id);
+
+        if (background_ship && background_ship->current_system_id == trappist->id) {
+            break;
+        }
+
+        simulation.step(sim::constants::fixed_time_step, {});
+    }
+
+    const sim::Spacecraft* arrived_ship = simulation.find_spacecraft(traveling_ship_id);
+    const sim::CelestialBody* current_saturn = find_body_by_name(*solar, "Saturn");
+    const double station_radius_after = current_saturn
+        ? (simulation.station().body.position - current_saturn->body.position).length()
+        : 0.0;
+
+    check(start.success && arrived_ship && arrived_ship->current_system_id == trappist->id,
+          "неактивный корабль завершает межсистемный сегмент варпа");
+    check(simulation.active_spacecraft_id_value() == observed_ship_id
+              && simulation.active_star_system_id_value() == solar->id,
+          "фоновый варп не переключает систему наблюдаемого корабля");
+    check((simulation.station().body.position - station_position_before).length() > 1.0,
+          "станция продолжает двигаться в неактивной Солнечной системе");
+    check(near(station_radius_before, station_radius_after, 2.0e-4),
+          "станция сохраняет орбитальный радиус в фоновой системе");
+    check(!fire.success || !fire.missile_id
+              || simulation.find_missile(*fire.missile_id) == nullptr,
+          "ракета в фоновой системе продолжает стареть и удаляется");
+}
+
+// Проверяет запреты и отмену противоречивых состояний варпа
+void test_warp_state_validation() {
+    sim::Simulation wrong_system_simulation(42);
+    undock_active_spacecraft(wrong_system_simulation);
+
+    const sim::NavigationBeacon* saturn_beacon = find_beacon_by_name(
+        wrong_system_simulation,
+        "Saturn: beacon 1"
+    );
+    const sim::NavigationBeacon* earth_beacon = find_beacon_by_name(
+        wrong_system_simulation,
+        "Earth: beacon 1"
+    );
+    const sim::StarSystem* trappist = find_system_by_name(
+        wrong_system_simulation,
+        "TRAPPIST-1"
+    );
+
+    if (!saturn_beacon || !earth_beacon || !trappist) {
+        check(false, "маяки доступны проверке состояний варпа");
+        return;
+    }
+
+    sim::Spacecraft& wrong_system_ship = wrong_system_simulation.active_spacecraft();
+    wrong_system_ship.body.position = saturn_beacon->body.position;
+    wrong_system_ship.previous_position = wrong_system_ship.body.position;
+    wrong_system_ship.body.velocity = saturn_beacon->body.velocity;
+    const sim::RoutePreviewResult preview = wrong_system_simulation.preview_warp_routes_to_beacon(
+        earth_beacon->id
+    );
+    wrong_system_ship.current_system_id = trappist->id;
+    const sim::WarpCommandResult wrong_system_start = preview.success
+        && !preview.routes.empty()
+        ? wrong_system_simulation.start_warp_route(preview.routes.front())
+        : sim::WarpCommandResult{};
+
+    check(!wrong_system_start.success,
+          "маршрут нельзя запустить от маяка другой системы");
+
+    sim::Simulation docked_simulation(42);
+    undock_active_spacecraft(docked_simulation);
+    const sim::NavigationBeacon* docked_saturn = find_beacon_by_name(
+        docked_simulation,
+        "Saturn: beacon 1"
+    );
+    const sim::NavigationBeacon* docked_earth = find_beacon_by_name(
+        docked_simulation,
+        "Earth: beacon 1"
+    );
+    sim::Spacecraft& docked_ship = docked_simulation.active_spacecraft();
+
+    if (!docked_saturn || !docked_earth) {
+        check(false, "маяки доступны проверке отмены варпа");
+        return;
+    }
+
+    docked_ship.body.position = docked_saturn->body.position;
+    docked_ship.previous_position = docked_ship.body.position;
+    docked_ship.body.velocity = docked_saturn->body.velocity;
+    const sim::RoutePreviewResult docked_preview = docked_simulation.preview_warp_routes_to_beacon(
+        docked_earth->id
+    );
+    const sim::WarpCommandResult docked_start = docked_preview.success
+        && !docked_preview.routes.empty()
+        ? docked_simulation.start_warp_route(docked_preview.routes.front())
+        : sim::WarpCommandResult{};
+    docked_ship.docked_port = 0;
+    docked_simulation.step(sim::constants::fixed_time_step, {});
+
+    check(docked_start.success && !docked_ship.warp_drive.active(),
+          "стыковка отменяет уже начатую подготовку варпа");
+}
+
 void test_solar_system_navigation_and_warp() {
     sim::Simulation simulation(42);
     const sim::StarSystem& system = simulation.solar_system();
@@ -1384,6 +1690,13 @@ void test_solar_system_navigation_and_warp() {
               && trappist_e_beacon && trappist_h_beacon
               && andromeda_interstellar_beacon,
           "межзвездные и внутренние маяки TRAPPIST-1 существуют в общей сети");
+    check(solar_interstellar_beacon
+              && solar_interstellar_beacon->type
+                  == sim::NavigationBeaconType::Interstellar
+              && trappist_interstellar_beacon
+              && trappist_interstellar_beacon->type
+                  == sim::NavigationBeaconType::Interstellar,
+          "межзвёздные маяки имеют явный тип и не определяются по имени");
 
     if (!saturn_beacon || !earth_beacon || !mars_beacon || !jupiter_beacon
         || !solar_interstellar_beacon || !trappist_interstellar_beacon
@@ -1586,26 +1899,6 @@ void test_solar_system_navigation_and_warp() {
     const std::uint32_t next_beacon_id = preview.routes.front().beacon_ids[1];
     const sim::NavigationBeacon* next_beacon = simulation.find_beacon(next_beacon_id);
 
-    sim::Simulation legacy_start(42);
-    undock_active_spacecraft(legacy_start);
-    sim::Spacecraft& legacy_ship = legacy_start.active_spacecraft();
-    const sim::NavigationBeacon* legacy_saturn = legacy_start.find_beacon(saturn_beacon->id);
-    const sim::NavigationBeacon* legacy_earth = legacy_start.find_beacon(earth_beacon->id);
-
-    if (legacy_saturn) {
-        legacy_ship.body.position = legacy_saturn->body.position;
-        legacy_ship.previous_position = legacy_ship.body.position;
-        legacy_ship.body.velocity = legacy_saturn->body.velocity;
-    }
-
-    const sim::WarpCommandResult legacy_result = legacy_start.try_start_warp_to_beacon(
-        earth_beacon->id
-    );
-
-    check(legacy_earth && legacy_result.success
-              && legacy_ship.warp_drive.state == sim::WarpState::Preparing,
-          "старый прямой запуск варпа остается совместимым");
-
     for (int step = 0; step < 2'400 && ship.warp_drive.current_route_index == 0; step++) {
         simulation.step(sim::constants::fixed_time_step, {});
     }
@@ -1631,12 +1924,16 @@ int main() {
     test_reverse_thrust_for_existing_ships();
     test_asteroid_volume_and_shield();
     test_compound_collision_and_survivability();
+    test_spacecraft_asteroid_continuous_collision();
     test_battleship_impact_and_warp_grouping();
     test_static_asteroid_release_and_stable_contact();
     test_docking_corridor_collision_masks();
     test_battleship_parameters_and_weapons();
     test_celestial_collision_and_camera();
     test_scene_and_names();
+    test_system_gravity_and_celestial_collisions();
+    test_background_system_updates_and_warp_isolation();
+    test_warp_state_validation();
     test_solar_system_navigation_and_warp();
 
     if (failure_count == 0) {

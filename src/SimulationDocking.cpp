@@ -349,6 +349,10 @@ DockingResult Simulation::try_toggle_docking() {
         return {false, false, "Разрушенный корабль не может стыковаться"};
     }
 
+    if (ship.warp_drive.active()) {
+        return {false, false, "Стыковка недоступна во время варп-прыжка"};
+    }
+
     // Для пристыкованного корабля F означает отстыковку
     if (ship.docked()) {
         if (!ship.docked_port || *ship.docked_port >= station_state.ports.size()) {

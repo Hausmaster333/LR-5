@@ -6,8 +6,10 @@
 namespace sim {
 
 static double eccentric_anomaly_from_true(double true_anomaly, double eccentricity) {
-    const double factor = std::sqrt((1.0 - eccentricity) / (1.0 + eccentricity));
-    return 2.0 * std::atan(factor * std::tan(true_anomaly * 0.5));
+    return 2.0 * std::atan2(
+        std::sqrt(1.0 - eccentricity) * std::sin(true_anomaly * 0.5),
+        std::sqrt(1.0 + eccentricity) * std::cos(true_anomaly * 0.5)
+    );
 }
 
 static double solve_eccentric_anomaly(double mean_anomaly, double eccentricity) {
@@ -42,8 +44,10 @@ Vec2 OrbitalMotionSystem::orbit_position(
     );
     const double initial_mean_anomaly = initial_eccentric_anomaly
         - orbit.eccentricity * std::sin(initial_eccentric_anomaly);
-    const double mean_anomaly = initial_mean_anomaly
-        + mean_motion * (time - orbit.epoch);
+    const double mean_anomaly = std::remainder(
+        initial_mean_anomaly + mean_motion * (time - orbit.epoch),
+        2.0 * constants::pi
+    );
     const double eccentric_anomaly = solve_eccentric_anomaly(
         mean_anomaly,
         orbit.eccentricity
@@ -77,8 +81,10 @@ Vec2 OrbitalMotionSystem::orbit_velocity(
     );
     const double initial_mean_anomaly = initial_eccentric_anomaly
         - orbit.eccentricity * std::sin(initial_eccentric_anomaly);
-    const double mean_anomaly = initial_mean_anomaly
-        + mean_motion * (time - orbit.epoch);
+    const double mean_anomaly = std::remainder(
+        initial_mean_anomaly + mean_motion * (time - orbit.epoch),
+        2.0 * constants::pi
+    );
     const double eccentric_anomaly = solve_eccentric_anomaly(
         mean_anomaly,
         orbit.eccentricity

@@ -107,6 +107,7 @@ struct DockingResult {
 // Передаёт приложению одно кратковременное событие физического мира.
 struct SimulationEvent {
     SimulationEventType type{SimulationEventType::ShieldImpact};
+    std::uint32_t current_system_id{0};
     Vec2 position{}; // Место события, м
     Vec2 velocity{}; // Скорость источника, м/с
     std::uint32_t entity_id{0};

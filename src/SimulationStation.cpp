@@ -8,7 +8,13 @@ namespace sim {
 // Корректирует орбиту станции
 void Simulation::apply_stationkeeping(double time_step) {
     // Проверяем текущее состояние орбиты
-    station_telemetry.orbit = orbital_elements(station_state.body);
+    RigidBody2D controlled_point = station_state.body;
+    controlled_point.position = station_state.structural_origin();
+    controlled_point.velocity = station_point_velocity(controlled_point.position);
+    station_telemetry.orbit = orbital_elements_for_system(
+        controlled_point,
+        station_state.current_system_id
+    );
 
     if (!station_state.stationkeeping_enabled || station_state.stationkeeping_fuel_mass <= 0.0) {
         station_telemetry.stationkeeping_state = StationkeepingState::Off;
@@ -37,8 +43,8 @@ void Simulation::apply_stationkeeping(double time_step) {
     const sim::Vec2 target_velocity = saturn_velocity_at(simulation_time) + sim::perpendicular(relative_target_position) * pan_angular_velocity;
     const sim::Vec2 radial = relative_target_position.normalized();
     const sim::Vec2 tangent = sim::perpendicular(radial);
-    const sim::Vec2 position_error = target_position - station_state.structural_origin();
-    const sim::Vec2 velocity_error = target_velocity - station_state.body.velocity;
+    const sim::Vec2 position_error = target_position - controlled_point.position;
+    const sim::Vec2 velocity_error = target_velocity - controlled_point.velocity;
 
     // Отдельно исправляем радиальную и касательную ошибки
     const double radial_command = dot(position_error, radial) * 2.0e-6 + dot(velocity_error, radial) * 2.0e-3;
@@ -68,21 +74,11 @@ void Simulation::apply_stationkeeping(double time_step) {
 
 // Обновляет движение станции
 void Simulation::update_station(double time_step) {
-    if (station_state.current_system_id != active_star_system_id) {
-        station_telemetry = {};
-        return;
-    }
-
     // Очищаем силы и диагностику прошлого шага
     station_telemetry = {};
     station_state.body.clear_accumulators();
 
     for (Asteroid& asteroid : asteroid_list) {
-        if (asteroid.current_system_id != 0
-            && asteroid.current_system_id != active_star_system_id) {
-            continue;
-        }
-
         asteroid.body.clear_accumulators();
         asteroid.shield_affected = false;
     }
@@ -96,9 +92,8 @@ void Simulation::update_station(double time_step) {
 
     for (Asteroid& asteroid : asteroid_list) {
         if (!asteroid.alive
-            || (asteroid.current_system_id != 0
-                && asteroid.current_system_id != active_star_system_id)
-            || asteroid.motion == AsteroidMotion::Static) {
+            || asteroid.current_system_id != station_state.current_system_id
+        ) {
             continue;
         }
 
@@ -109,11 +104,16 @@ void Simulation::update_station(double time_step) {
             continue;
         }
 
+        if (asteroid.motion == AsteroidMotion::Static) {
+            asteroid.motion = AsteroidMotion::Gravitating;
+        }
+
         const sim::Vec2 normal = offset / distance;
         const sim::Vec2 relative_velocity = asteroid.body.velocity - station_state.body.velocity;
         const double penetration = 1.0 - distance / station_state.shield_radius;
+        const double inward_speed = std::min(0.0, dot(relative_velocity, normal));
         const sim::Vec2 acceleration = limited(
-            normal * (20.0 * penetration) - relative_velocity * 0.35,
+            normal * (20.0 * penetration - inward_speed * 0.35),
             15.0
         );
         const sim::Vec2 force = acceleration * asteroid.body.mass;
@@ -127,18 +127,16 @@ void Simulation::update_station(double time_step) {
     // Считаем гравитацию в начале и конце шага
     station_state.previous_position = station_state.body.position;
 
-    const sim::Vec2 gravity_before = gravity_acceleration_at_time(
+    const sim::Vec2 gravity_before = gravity_acceleration_for_system_at_time(
+        station_state.current_system_id,
         station_state.body.position,
-        simulation_time,
-        true,
-        true
+        simulation_time
     );
     const sim::Vec2 predicted = predicted_position(station_state.body, time_step, gravity_before);
-    const sim::Vec2 gravity_after = gravity_acceleration_at_time(
+    const sim::Vec2 gravity_after = gravity_acceleration_for_system_at_time(
+        station_state.current_system_id,
         predicted,
-        simulation_time + time_step,
-        true,
-        true
+        simulation_time + time_step
     );
 
     station_state.body.integrate_velocity_verlet(

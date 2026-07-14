@@ -22,12 +22,8 @@ static double approach(double value, double target, double maximum_delta) {
 void Simulation::update_spacecrafts(double time_step, const ControlState& controls) {
     ship_telemetry = {};
 
-    // Обновляем каждый корабль одним физическим шагом
+    // Обновляем каждый корабль в его собственной системе
     for (Spacecraft& ship : spacecraft_list) {
-        if (ship.current_system_id != active_star_system_id) {
-            continue;
-        }
-
         update_spacecraft(ship, time_step, controls);
     }
 }
@@ -49,6 +45,19 @@ void Simulation::update_spacecraft(
         return;
     }
 
+    if (ship.warp_drive.state == WarpState::Transit) {
+        for (Engine& engine : ship.engines) {
+            engine.active = false;
+            engine.actual_thrust = 0.0;
+            engine.reversing = false;
+        }
+
+        ship.previous_position = ship.body.position;
+        ship.body.clear_accumulators();
+        update_spacecraft_timers(ship, time_step);
+        return;
+    }
+
     // Обновляем массу и очищаем силы прошлого шага
     ship.body.mass = ship.total_mass();
     ship.body.inertia = ship.moment_of_inertia();
@@ -61,18 +70,16 @@ void Simulation::update_spacecraft(
     update_turrets(time_step, ship);
 
     // Считаем гравитацию в начале и конце шага
-    const sim::Vec2 gravity_before = gravity_acceleration_at_time(
+    const sim::Vec2 gravity_before = gravity_acceleration_for_system_at_time(
+        ship.current_system_id,
         ship.body.position,
-        simulation_time,
-        true,
-        true
+        simulation_time
     );
     const sim::Vec2 predicted = predicted_position(ship.body, time_step, gravity_before);
-    const sim::Vec2 gravity_after = gravity_acceleration_at_time(
+    const sim::Vec2 gravity_after = gravity_acceleration_for_system_at_time(
+        ship.current_system_id,
         predicted,
-        simulation_time + time_step,
-        true,
-        true
+        simulation_time + time_step
     );
 
     if (ship.id == active_spacecraft_id) {
@@ -92,7 +99,9 @@ void Simulation::configure_engine_controls(
     double time_step,
     const ControlState& controls
 ) {
-    const bool controlled = ship.id == active_spacecraft_id && ship.alive();
+    const bool controlled = ship.id == active_spacecraft_id
+        && ship.alive()
+        && !ship.warp_drive.active();
 
     // Переводим команды игрока в состояния двигателей
     for (Engine& engine : ship.engines) {
@@ -193,21 +202,26 @@ void Simulation::update_active_telemetry(
     ship_telemetry.acceleration = ship_telemetry.net_force / ship.body.mass;
     ship_telemetry.angular_acceleration = ship_telemetry.net_torque
         / ship.body.inertia;
-    ship_telemetry.saturn_acceleration = gravity_acceleration_at_time(
-        ship.body.position,
-        simulation_time,
-        true,
-        false
-    );
-    ship_telemetry.pan_acceleration = gravity_acceleration_at_time(
-        ship.body.position,
-        simulation_time,
-        false,
-        true
-    );
+    if (ship.current_system_id == solar_system_id) {
+        ship_telemetry.saturn_acceleration = gravity_acceleration_from_body_at_time(
+            solar_system_id,
+            saturn_body_id,
+            ship.body.position,
+            simulation_time
+        );
+        ship_telemetry.pan_acceleration = gravity_acceleration_from_body_at_time(
+            solar_system_id,
+            pan_body_id,
+            ship.body.position,
+            simulation_time
+        );
+    }
 
     // Сравниваем скорость с локальной круговой орбитой
-    const sim::Vec2 circular_velocity = circular_orbit_velocity_at(ship.body.position);
+    const sim::Vec2 circular_velocity = circular_orbit_velocity_for_system_at(
+        ship.current_system_id,
+        ship.body.position
+    );
     ship_telemetry.circular_speed = circular_velocity.length();
     ship_telemetry.circular_velocity_error = (
         ship.body.velocity - circular_velocity

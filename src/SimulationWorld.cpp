@@ -1,8 +1,7 @@
 #include "sim/Simulation.hpp"
 
 #include <algorithm>
-#include <cmath>
-#include <limits>
+#include <stdexcept>
 
 namespace sim {
 
@@ -22,35 +21,14 @@ Orbit make_orbit(
     return orbit;
 }
 
-double warp_preparation_for(const Spacecraft& ship, const Route& route) {
-    const double class_factor = ship.spacecraft_class == SpacecraftClass::Interceptor ? 1.0
-        : ship.spacecraft_class == SpacecraftClass::MediumCruiser ? 1.7
-        : 2.6;
-    const double route_factor = std::max(1.0, route.total_estimated_time / 20.0);
-
-    return 5.0 * class_factor * std::sqrt(route_factor);
-}
-
 } // namespace
 
 const StarSystem& Simulation::solar_system() const {
-    const Galaxy* galaxy = active_galaxy();
-
-    if (galaxy) {
-        const auto iterator = std::find_if(
-            galaxy->star_systems.begin(),
-            galaxy->star_systems.end(),
-            [](const StarSystem& system) {
-                return system.name == "Solar System";
-            }
-        );
-
-        if (iterator != galaxy->star_systems.end()) {
-            return *iterator;
-        }
+    if (const StarSystem* system = find_star_system(solar_system_id)) {
+        return *system;
     }
 
-    return universe_state.galaxies.front().star_systems.front();
+    throw std::logic_error("Солнечная система не инициализирована");
 }
 
 const StarSystem& Simulation::active_star_system() const {
@@ -58,7 +36,7 @@ const StarSystem& Simulation::active_star_system() const {
         return *system;
     }
 
-    return solar_system();
+    throw std::logic_error("Активная звёздная система не найдена");
 }
 
 const RouteGraph& Simulation::route_graph() const {
@@ -66,7 +44,8 @@ const RouteGraph& Simulation::route_graph() const {
 }
 
 const Route* Simulation::active_route() const {
-    return has_current_route ? &current_route : nullptr;
+    const WarpDrive& warp = active_spacecraft().warp_drive;
+    return warp.active() && warp.route.success ? &warp.route : nullptr;
 }
 
 const StarSystem* Simulation::find_star_system(std::uint32_t system_id) const {
@@ -127,32 +106,6 @@ const Galaxy* Simulation::find_galaxy_for_beacon(std::uint32_t beacon_id) const 
     return nullptr;
 }
 
-const Galaxy* Simulation::active_galaxy() const {
-    if (const Galaxy* galaxy = find_galaxy_for_system(active_star_system_id)) {
-        return galaxy;
-    }
-
-    return universe_state.galaxies.empty() ? nullptr : &universe_state.galaxies.front();
-}
-
-Galaxy* Simulation::active_galaxy() {
-    for (Galaxy& galaxy : universe_state.galaxies) {
-        const auto iterator = std::find_if(
-            galaxy.star_systems.begin(),
-            galaxy.star_systems.end(),
-            [&](const StarSystem& system) {
-                return system.id == active_star_system_id;
-            }
-        );
-
-        if (iterator != galaxy.star_systems.end()) {
-            return &galaxy;
-        }
-    }
-
-    return universe_state.galaxies.empty() ? nullptr : &universe_state.galaxies.front();
-}
-
 const NavigationBeacon* Simulation::find_beacon(std::uint32_t beacon_id) const {
     for (const Galaxy& galaxy : universe_state.galaxies) {
         for (const StarSystem& system : galaxy.star_systems) {
@@ -188,6 +141,45 @@ const NavigationBeacon* Simulation::find_nearest_beacon(
 
 const RouteNode* Simulation::route_node_for_beacon(std::uint32_t beacon_id) const {
     return universe_state.navigation_network.route_graph.find_node_by_beacon(beacon_id);
+}
+
+bool Simulation::route_is_valid(const Route& route) const {
+    if (!route.success || route.beacon_ids.size() < 2) {
+        return false;
+    }
+
+    for (std::uint32_t beacon_id : route.beacon_ids) {
+        const NavigationBeacon* beacon = find_beacon(beacon_id);
+
+        if (!beacon || !beacon->jump_available) {
+            return false;
+        }
+    }
+
+    for (std::size_t index = 1; index < route.beacon_ids.size(); index++) {
+        const RouteNode* from = route_node_for_beacon(route.beacon_ids[index - 1]);
+        const RouteNode* to = route_node_for_beacon(route.beacon_ids[index]);
+
+        if (!from || !to) {
+            return false;
+        }
+
+        const bool edge_exists = std::any_of(
+            route_graph().edges().begin(),
+            route_graph().edges().end(),
+            [&](const RouteEdge& edge) {
+                return edge.available
+                    && edge.from_node_id == from->id
+                    && edge.to_node_id == to->id;
+            }
+        );
+
+        if (!edge_exists) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 void Simulation::initialize_universe() {
@@ -257,7 +249,7 @@ void Simulation::initialize_solar_system(Galaxy& galaxy) {
         return body.id;
     };
 
-    sun_body_id = add_body(
+    const std::uint32_t sun_body_id = add_body(
         "Sun",
         CelestialBodyType::Star,
         {},
@@ -295,7 +287,7 @@ void Simulation::initialize_solar_system(Galaxy& galaxy) {
         make_orbit(1.4335e12, 0.0565, 4.2), {220, 190, 130});
     pan_body_id = add_body("Pan", CelestialBodyType::Satellite, saturn_body_id,
         constants::pan_mass, constants::pan_mean_radius,
-        make_orbit(constants::pan_orbital_radius, 0.0002, 0.0), {180, 165, 130});
+        make_orbit(constants::pan_orbital_radius, 0.0, 0.0), {180, 165, 130});
     add_body("Titan", CelestialBodyType::Satellite, saturn_body_id,
         1.3452e23, 2.5747e6, make_orbit(1.22187e9, 0.0288, 2.2), {205, 155, 90});
     add_body("Enceladus", CelestialBodyType::Satellite, saturn_body_id,
@@ -318,11 +310,13 @@ void Simulation::initialize_solar_system(Galaxy& galaxy) {
                                 double orbital_radius,
                                 double phase,
                                 double activation_radius,
-                                double safe_exit_radius) {
+                                double safe_exit_radius,
+                                NavigationBeaconType type = NavigationBeaconType::Local) {
         NavigationBeacon beacon;
         beacon.id = next_id();
         beacon.name = name;
         beacon.parent_body_id = parent_body_id;
+        beacon.type = type;
         beacon.orbit = make_orbit(orbital_radius, 0.0, phase);
         beacon.activation_radius = activation_radius;
         beacon.safe_exit_radius = safe_exit_radius;
@@ -335,7 +329,7 @@ void Simulation::initialize_solar_system(Galaxy& galaxy) {
     add_beacon("Earth: beacon 1", earth, 180.0e6, 0.8, 120.0e6, 30.0e6);
     add_beacon("Mars: beacon 1", mars, 140.0e6, 1.2, 100.0e6, 25.0e6);
     add_beacon("Jupiter: beacon 1", jupiter, 2.6e9, 1.6, 900.0e6, 120.0e6);
-    saturn_beacon_id = add_beacon(
+    add_beacon(
         "Saturn: beacon 1",
         saturn_body_id,
         constants::pan_orbital_radius + 40'000.0,
@@ -345,13 +339,14 @@ void Simulation::initialize_solar_system(Galaxy& galaxy) {
     );
     add_beacon("Uranus: beacon 1", uranus, 900.0e6, 2.4, 350.0e6, 80.0e6);
     add_beacon("Neptune: beacon 1", neptune, 700.0e6, 2.8, 300.0e6, 70.0e6);
-    solar_interstellar_beacon_id = add_beacon(
+    add_beacon(
         "Solar System: interstellar beacon 1",
         sun_body_id,
         50.0 * constants::astronomical_unit,
         0.35,
         800'000'000.0,
-        120'000'000.0
+        120'000'000.0,
+        NavigationBeaconType::Interstellar
     );
 
     galaxy.star_systems.push_back(system);
@@ -362,7 +357,6 @@ void Simulation::initialize_trappist_system(Galaxy& galaxy) {
     system.id = next_id();
     system.name = "TRAPPIST-1";
     system.interstellar_position_ly = {40.5, 0.0};
-    trappist_system_id = system.id;
 
     const auto add_body = [&](const std::string& name,
                               CelestialBodyType type,
@@ -475,11 +469,13 @@ void Simulation::initialize_trappist_system(Galaxy& galaxy) {
                                 double orbital_radius,
                                 double phase,
                                 double activation_radius,
-                                double safe_exit_radius) {
+                                double safe_exit_radius,
+                                NavigationBeaconType type = NavigationBeaconType::Local) {
         NavigationBeacon beacon;
         beacon.id = next_id();
         beacon.name = name;
         beacon.parent_body_id = parent_body_id;
+        beacon.type = type;
         beacon.orbit = make_orbit(orbital_radius, 0.0, phase);
         beacon.activation_radius = activation_radius;
         beacon.safe_exit_radius = safe_exit_radius;
@@ -487,13 +483,14 @@ void Simulation::initialize_trappist_system(Galaxy& galaxy) {
         return beacon.id;
     };
 
-    trappist_interstellar_beacon_id = add_beacon(
+    add_beacon(
         "TRAPPIST-1: interstellar beacon 1",
         star,
         astronomical_units(0.09),
         0.2,
         30'000'000.0,
-        8'000'000.0
+        8'000'000.0,
+        NavigationBeaconType::Interstellar
     );
 
     add_beacon("TRAPPIST-1 b: beacon 1", trappist_b, earth_radii(1.116) * 8.0,
@@ -519,7 +516,6 @@ void Simulation::initialize_andromeda_system(Galaxy& galaxy) {
     system.id = next_id();
     system.name = "Andromeda Gateway";
     system.interstellar_position_ly = {0.0, 0.0};
-    andromeda_system_id = system.id;
 
     const auto add_body = [&](const std::string& name,
                               CelestialBodyType type,
@@ -589,11 +585,13 @@ void Simulation::initialize_andromeda_system(Galaxy& galaxy) {
                                 double orbital_radius,
                                 double phase,
                                 double activation_radius,
-                                double safe_exit_radius) {
+                                double safe_exit_radius,
+                                NavigationBeaconType type = NavigationBeaconType::Local) {
         NavigationBeacon beacon;
         beacon.id = next_id();
         beacon.name = name;
         beacon.parent_body_id = parent_body_id;
+        beacon.type = type;
         beacon.orbit = make_orbit(orbital_radius, 0.0, phase);
         beacon.activation_radius = activation_radius;
         beacon.safe_exit_radius = safe_exit_radius;
@@ -601,13 +599,14 @@ void Simulation::initialize_andromeda_system(Galaxy& galaxy) {
         return beacon.id;
     };
 
-    andromeda_interstellar_beacon_id = add_beacon(
+    add_beacon(
         "Andromeda Gateway: interstellar beacon 1",
         star,
         astronomical_units(6.0),
         0.35,
         1.0e9,
-        140.0e6
+        140.0e6,
+        NavigationBeaconType::Interstellar
     );
     add_beacon("Andromeda Gateway b: beacon 1", inner, 160.0e6, 0.6, 120.0e6, 30.0e6);
     add_beacon("Andromeda Gateway c: beacon 1", middle, 240.0e6, 1.3, 160.0e6, 40.0e6);
@@ -660,14 +659,14 @@ void Simulation::initialize_navigation_graph(Universe& universe) {
         const NavigationBeacon* right_beacon = find_beacon_by_name(right_name);
 
         if (!left_beacon || !right_beacon) {
-            return;
+            throw std::logic_error("Ребро графа ссылается на неизвестный маяк");
         }
 
         const RouteNode* left_node = graph.find_node_by_beacon(left_beacon->id);
         const RouteNode* right_node = graph.find_node_by_beacon(right_beacon->id);
 
         if (!left_node || !right_node) {
-            return;
+            throw std::logic_error("Для маяка не создан узел графа");
         }
 
         const double distance = distance_light_years > 0.0
@@ -756,7 +755,7 @@ void Simulation::initialize_navigation_graph(Universe& universe) {
         RouteEdgeType::Safe, "Andromeda gateway safe corridor", 1.8e10, 0.05);
 }
 
-void Simulation::update_universe(double) {
+void Simulation::update_universe() {
     for (Galaxy& galaxy : universe_state.galaxies) {
         for (StarSystem& system : galaxy.star_systems) {
             orbital_motion.update(system, simulation_time);
@@ -764,53 +763,19 @@ void Simulation::update_universe(double) {
     }
 }
 
-const CelestialBody* Simulation::find_celestial_body_by_name(
-    const std::string& name
+Vec2 Simulation::celestial_position_in_system_at(
+    const StarSystem& system,
+    std::uint32_t body_id,
+    double time
 ) const {
-    for (const Galaxy& galaxy : universe_state.galaxies) {
-        for (const StarSystem& system : galaxy.star_systems) {
-            const auto iterator = std::find_if(
-                system.celestial_bodies.begin(),
-                system.celestial_bodies.end(),
-                [&](const CelestialBody& body) {
-                    return body.name == name;
-                }
-            );
-
-            if (iterator != system.celestial_bodies.end()) {
-                return &*iterator;
-            }
-        }
-    }
-
-    return nullptr;
-}
-
-Vec2 Simulation::celestial_position_at(std::uint32_t body_id, double time) const {
-    const StarSystem* containing_system = nullptr;
-    const CelestialBody* body = nullptr;
-
-    for (const Galaxy& galaxy : universe_state.galaxies) {
-        for (const StarSystem& system : galaxy.star_systems) {
-            body = find_celestial_body(system, body_id);
-
-            if (body) {
-                containing_system = &system;
-                break;
-            }
-        }
-
-        if (body) {
-            break;
-        }
-    }
+    const CelestialBody* body = find_celestial_body(system, body_id);
 
     if (!body || !body->parent_body_id) {
         return {};
     }
 
     const CelestialBody* parent = find_celestial_body(
-        *containing_system,
+        system,
         *body->parent_body_id
     );
 
@@ -818,35 +783,35 @@ Vec2 Simulation::celestial_position_at(std::uint32_t body_id, double time) const
         return {};
     }
 
-    return celestial_position_at(parent->id, time)
+    return celestial_position_in_system_at(system, parent->id, time)
         + OrbitalMotionSystem::orbit_position(body->orbit, parent->mass, time);
 }
 
-Vec2 Simulation::celestial_velocity_at(std::uint32_t body_id, double time) const {
-    const StarSystem* containing_system = nullptr;
-    const CelestialBody* body = nullptr;
-
+Vec2 Simulation::celestial_position_at(std::uint32_t body_id, double time) const {
     for (const Galaxy& galaxy : universe_state.galaxies) {
         for (const StarSystem& system : galaxy.star_systems) {
-            body = find_celestial_body(system, body_id);
-
-            if (body) {
-                containing_system = &system;
-                break;
+            if (find_celestial_body(system, body_id)) {
+                return celestial_position_in_system_at(system, body_id, time);
             }
         }
-
-        if (body) {
-            break;
-        }
     }
+
+    return {};
+}
+
+Vec2 Simulation::celestial_velocity_in_system_at(
+    const StarSystem& system,
+    std::uint32_t body_id,
+    double time
+) const {
+    const CelestialBody* body = find_celestial_body(system, body_id);
 
     if (!body || !body->parent_body_id) {
         return {};
     }
 
     const CelestialBody* parent = find_celestial_body(
-        *containing_system,
+        system,
         *body->parent_body_id
     );
 
@@ -854,243 +819,20 @@ Vec2 Simulation::celestial_velocity_at(std::uint32_t body_id, double time) const
         return {};
     }
 
-    return celestial_velocity_at(parent->id, time)
+    return celestial_velocity_in_system_at(system, parent->id, time)
         + OrbitalMotionSystem::orbit_velocity(body->orbit, parent->mass, time);
 }
 
-Vec2 Simulation::sun_position_at(double time) const {
-    return celestial_position_at(sun_body_id, time);
-}
-
-Vec2 Simulation::sun_velocity_at(double time) const {
-    return celestial_velocity_at(sun_body_id, time);
-}
-
-RoutePreviewResult Simulation::preview_warp_routes_to_beacon(
-    std::uint32_t target_beacon_id,
-    RouteCostMode mode
-) const {
-    const Spacecraft& ship = active_spacecraft();
-
-    if (!ship.alive()) {
-        return {false, "Корабль уничтожен", {}};
-    }
-
-    if (ship.docked()) {
-        return {false, "Перед варп-прыжком нужно отстыковаться", {}};
-    }
-
-    if (ship.warp_drive.active()) {
-        return {false, "Варп-прыжок уже выполняется", {}};
-    }
-
-    const NavigationBeacon* source_beacon = find_nearest_beacon(
-        ship.body.position,
-        std::numeric_limits<double>::infinity()
-    );
-
-    if (!source_beacon
-        || (source_beacon->body.position - ship.body.position).length()
-            > source_beacon->activation_radius) {
-        return {false, "Корабль вне зоны активации маяка", {}};
-    }
-
-    const NavigationBeacon* target_beacon = find_beacon(target_beacon_id);
-
-    if (!target_beacon) {
-        return {false, "Целевой маяк не найден", {}};
-    }
-
-    if (source_beacon->id == target_beacon->id) {
-        return {false, "Корабль уже у выбранного маяка", {}};
-    }
-
-    const RouteNode* source_node = route_node_for_beacon(source_beacon->id);
-    const RouteNode* target_node = route_node_for_beacon(target_beacon->id);
-
-    if (!source_node || !target_node) {
-        return {false, "Маяк не подключён к графу маршрутов", {}};
-    }
-
-    std::vector<Route> routes = route_planner.find_routes(
-        route_graph(),
-        source_node->id,
-        target_node->id,
-        mode,
-        3
-    );
-
-    if (routes.empty()) {
-        return {false, "Маршрут не найден", {}};
-    }
-
-    return {true, {}, routes};
-}
-
-WarpCommandResult Simulation::start_warp_route(const Route& route) {
-    Spacecraft& ship = active_spacecraft();
-
-    if (route.beacon_ids.size() < 2) {
-        return {false, "Маршрут пустой"};
-    }
-
-    if (!ship.alive()) {
-        return {false, "Корабль уничтожен"};
-    }
-
-    if (ship.docked()) {
-        return {false, "Перед варп-прыжком нужно отстыковаться"};
-    }
-
-    if (ship.warp_drive.active()) {
-        return {false, "Варп-прыжок уже выполняется"};
-    }
-
-    const NavigationBeacon* source_beacon = find_beacon(route.beacon_ids.front());
-
-    if (!source_beacon
-        || (source_beacon->body.position - ship.body.position).length()
-            > source_beacon->activation_radius) {
-        return {false, "Корабль вне зоны стартового маяка"};
-    }
-
-    ship.warp_drive = {};
-    ship.warp_drive.state = WarpState::Preparing;
-    ship.warp_drive.route_beacon_ids = route.beacon_ids;
-    ship.warp_drive.preparation_duration = warp_preparation_for(ship, route);
-
-    current_route = route;
-    has_current_route = true;
-
-    return {true, {}};
-}
-
-WarpCommandResult Simulation::try_start_warp_to_beacon(std::uint32_t target_beacon_id) {
-    const RoutePreviewResult preview = preview_warp_routes_to_beacon(
-        target_beacon_id,
-        RouteCostMode::Balanced
-    );
-
-    if (!preview.success || preview.routes.empty()) {
-        return {false, preview.error};
-    }
-
-    return start_warp_route(preview.routes.front());
-}
-
-void Simulation::update_warp_drives(double time_step) {
-    for (Spacecraft& ship : spacecraft_list) {
-        update_warp_drive(ship, time_step);
-    }
-}
-
-void Simulation::update_warp_drive(Spacecraft& ship, double time_step) {
-    WarpDrive& warp = ship.warp_drive;
-
-    if (!warp.active()) {
-        return;
-    }
-
-    warp.state_timer += time_step;
-
-    if (warp.state == WarpState::Preparing
-        && warp.state_timer >= warp.preparation_duration) {
-        warp.state = WarpState::Opening;
-        warp.state_timer = 0.0;
-        return;
-    }
-
-    if (warp.state == WarpState::Opening
-        && warp.state_timer >= warp.opening_duration) {
-        warp.state = WarpState::Transit;
-        warp.state_timer = 0.0;
-        return;
-    }
-
-    if (warp.state == WarpState::Transit
-        && warp.state_timer >= warp.transit_duration) {
-        if (!execute_warp_segment(ship)) {
-            warp = {};
-            has_current_route = false;
-            return;
+Vec2 Simulation::celestial_velocity_at(std::uint32_t body_id, double time) const {
+    for (const Galaxy& galaxy : universe_state.galaxies) {
+        for (const StarSystem& system : galaxy.star_systems) {
+            if (find_celestial_body(system, body_id)) {
+                return celestial_velocity_in_system_at(system, body_id, time);
+            }
         }
-
-        warp.state = WarpState::Exiting;
-        warp.state_timer = 0.0;
-        return;
     }
 
-    if (warp.state == WarpState::Exiting
-        && warp.state_timer >= warp.exit_duration) {
-        warp.state = WarpState::Cooldown;
-        warp.state_timer = 0.0;
-        return;
-    }
-
-    if (warp.state == WarpState::Cooldown
-        && warp.state_timer >= warp.cooldown_duration) {
-        if (warp.current_route_index + 1 < warp.route_beacon_ids.size()) {
-            warp.state = WarpState::Preparing;
-            warp.state_timer = 0.0;
-            return;
-        }
-
-        warp = {};
-        has_current_route = false;
-    }
-}
-
-bool Simulation::execute_warp_segment(Spacecraft& ship) {
-    WarpDrive& warp = ship.warp_drive;
-
-    if (warp.current_route_index + 1 >= warp.route_beacon_ids.size()) {
-        return false;
-    }
-
-    const NavigationBeacon* source = find_beacon(
-        warp.route_beacon_ids[warp.current_route_index]
-    );
-    const NavigationBeacon* target = find_beacon(
-        warp.route_beacon_ids[warp.current_route_index + 1]
-    );
-
-    if (!source || !target) {
-        return false;
-    }
-
-    const StarSystem* source_system = find_star_system_for_beacon(source->id);
-    const StarSystem* target_system = find_star_system_for_beacon(target->id);
-    const Galaxy* source_galaxy = find_galaxy_for_beacon(source->id);
-    const Galaxy* target_galaxy = find_galaxy_for_beacon(target->id);
-
-    if (target_system) {
-        active_star_system_id = target_system->id;
-        ship.current_system_id = target_system->id;
-        ship.selected_target.reset();
-    }
-
-    Vec2 direction = target->body.position - source->body.position;
-
-    if (source_galaxy && target_galaxy && source_galaxy->id != target_galaxy->id) {
-        direction = target_galaxy->universe_position_ly - source_galaxy->universe_position_ly;
-    } else if (source_system && target_system && source_system->id != target_system->id) {
-        direction = target_system->interstellar_position_ly - source_system->interstellar_position_ly;
-    }
-
-    if (direction.length_squared() <= 1e-9) {
-        direction = {1.0, 0.0};
-    } else {
-        direction = direction.normalized();
-    }
-
-    ship.previous_position = target->body.position + direction * target->safe_exit_radius;
-    ship.body.position = ship.previous_position;
-    ship.body.velocity = target->body.velocity + direction * 25.0;
-    ship.body.angle = angle_of(direction);
-    ship.body.clear_accumulators();
-    warp.current_route_index++;
-
-    return true;
+    return {};
 }
 
 } // namespace sim

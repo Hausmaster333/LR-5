@@ -101,7 +101,6 @@ struct Galaxy {
     std::string name;
     Vec2 universe_position_ly;
     std::vector<StarSystem> star_systems;
-    NavigationNetwork navigation_network;
 };
 
 struct Universe {

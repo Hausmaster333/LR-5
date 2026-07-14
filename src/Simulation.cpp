@@ -1,6 +1,8 @@
 #include "sim/Simulation.hpp"
 
 #include <algorithm>
+#include <stdexcept>
+#include <unordered_set>
 #include <utility>
 
 namespace sim {
@@ -18,6 +20,7 @@ void Simulation::reset(std::uint32_t seed) {
     next_entity_id = 1;
     active_spacecraft_id = 0;
     simulation_time = 0.0;
+    last_time_step = constants::fixed_time_step;
     score_value = 0;
     last_asteroid_maintenance_time = -1'000.0;
 
@@ -31,19 +34,10 @@ void Simulation::reset(std::uint32_t seed) {
     ship_telemetry = {};
     station_telemetry = {};
     universe_state = {};
-    current_route = {};
-    has_current_route = false;
     solar_system_id = 0;
-    trappist_system_id = 0;
     active_star_system_id = 0;
-    sun_body_id = 0;
     saturn_body_id = 0;
     pan_body_id = 0;
-    saturn_beacon_id = 0;
-    solar_interstellar_beacon_id = 0;
-    trappist_interstellar_beacon_id = 0;
-    andromeda_system_id = 0;
-    andromeda_interstellar_beacon_id = 0;
 
     // Создаем новую сцену в правильном порядке
     initialize_universe();
@@ -51,6 +45,7 @@ void Simulation::reset(std::uint32_t seed) {
     initialize_station();
     initialize_spacecrafts();
     generate_asteroids();
+    validate_world();
 }
 // Выполняет один шаг симуляции
 void Simulation::step(double time_step, const ControlState& controls) {
@@ -58,8 +53,10 @@ void Simulation::step(double time_step, const ControlState& controls) {
         return;
     }
 
+    last_time_step = time_step;
+
     // Сначала перемещаем все физические объекты
-    update_universe(time_step);
+    update_universe();
     update_warp_drives(time_step);
     update_spacecrafts(time_step, controls);
     update_station(time_step);
@@ -70,7 +67,7 @@ void Simulation::step(double time_step, const ControlState& controls) {
 
     // Переводим небесные тела в новый момент времени
     simulation_time += time_step;
-    update_universe(0.0);
+    update_universe();
     update_gravity_sources();
 
     // Затем обрабатываем контакты и удаляем разрушенные объекты
@@ -113,7 +110,14 @@ void Simulation::remove_dead_entities() {
 
     // Снимаем захват удаленных целей
     for (Spacecraft& ship : spacecraft_list) {
-        if (ship.selected_target && !target_exists(*ship.selected_target)) {
+        const Asteroid* target = ship.selected_target
+            ? find_asteroid(*ship.selected_target)
+            : nullptr;
+
+        if (ship.selected_target
+            && (!target
+                || !target->alive
+                || target->current_system_id != ship.current_system_id)) {
             ship.selected_target.reset();
         }
     }
@@ -128,8 +132,7 @@ TargetSelectionResult Simulation::select_target(
 
     // Ищем ближайший астероид под курсором
     for (const Asteroid& asteroid : asteroid_list) {
-        if (asteroid.current_system_id != 0
-            && asteroid.current_system_id != active_spacecraft().current_system_id) {
+        if (asteroid.current_system_id != active_spacecraft().current_system_id) {
             continue;
         }
 
@@ -154,7 +157,8 @@ TargetSelectionResult Simulation::select_target(std::uint32_t target_id) {
     // Проверяем существование выбранного астероида
     const Asteroid* asteroid = find_asteroid(target_id);
 
-    if (!asteroid) {
+    if (!asteroid
+        || asteroid->current_system_id != active_spacecraft().current_system_id) {
         return {TargetSelectionStatus::Empty, {}, 0.0};
     }
 
@@ -210,13 +214,23 @@ void Simulation::cycle_active_spacecraft() {
 // Возвращает активный корабль для чтения
 const Spacecraft& Simulation::active_spacecraft() const {
     const Spacecraft* found = find_spacecraft(active_spacecraft_id);
-    return found ? *found : spacecraft_list.front();
+
+    if (!found) {
+        throw std::logic_error("Активный корабль не найден");
+    }
+
+    return *found;
 }
 
 // Возвращает активный корабль для изменения
 Spacecraft& Simulation::active_spacecraft() {
     Spacecraft* found = find_spacecraft(active_spacecraft_id);
-    return found ? *found : spacecraft_list.front();
+
+    if (!found) {
+        throw std::logic_error("Активный корабль не найден");
+    }
+
+    return *found;
 }
 
 // Ищет корабль по ID для чтения
@@ -263,10 +277,8 @@ const Asteroid* Simulation::find_asteroid(std::uint32_t id) const {
     const auto iterator = std::find_if(
         asteroid_list.begin(),
         asteroid_list.end(),
-        [&](const Asteroid& asteroid) {
-            return asteroid.id == id
-                && (asteroid.current_system_id == 0
-                    || asteroid.current_system_id == active_star_system_id);
+        [id](const Asteroid& asteroid) {
+            return asteroid.id == id;
         }
     );
 
@@ -324,8 +336,93 @@ void Simulation::toggle_stationkeeping() {
     station_state.stationkeeping_enabled = !station_state.stationkeeping_enabled;
 }
 // Добавляет графическое событие
+// Проверяет ссылки и системную принадлежность начального мира
+void Simulation::validate_world() const {
+    std::unordered_set<std::uint32_t> ids;
+    const auto require_unique_id = [&](std::uint32_t id, const char* object_name) {
+        if (id == 0 || !ids.insert(id).second) {
+            throw std::logic_error(std::string("Некорректный ID объекта: ") + object_name);
+        }
+    };
+
+    for (const Galaxy& galaxy : universe_state.galaxies) {
+        require_unique_id(galaxy.id, "galaxy");
+
+        for (const StarSystem& system : galaxy.star_systems) {
+            require_unique_id(system.id, "star system");
+
+            for (const CelestialBody& body : system.celestial_bodies) {
+                require_unique_id(body.id, "celestial body");
+
+                if (body.parent_body_id
+                    && !find_celestial_body(system, *body.parent_body_id)) {
+                    throw std::logic_error("Небесное тело ссылается на чужого родителя");
+                }
+            }
+
+            for (const NavigationBeacon& beacon : system.navigation_beacons) {
+                require_unique_id(beacon.id, "navigation beacon");
+
+                if (!find_celestial_body(system, beacon.parent_body_id)) {
+                    throw std::logic_error("Маяк ссылается на тело другой системы");
+                }
+            }
+        }
+    }
+
+    for (const RouteNode& node : route_graph().nodes()) {
+        require_unique_id(node.id, "route node");
+
+        if (!find_beacon(node.beacon_id)) {
+            throw std::logic_error("Узел графа ссылается на отсутствующий маяк");
+        }
+    }
+
+    for (const RouteEdge& edge : route_graph().edges()) {
+        if (!route_graph().find_node(edge.from_node_id)
+            || !route_graph().find_node(edge.to_node_id)) {
+            throw std::logic_error("Ребро графа ссылается на отсутствующий узел");
+        }
+    }
+
+    require_unique_id(station_state.id, "orbital station");
+
+    if (!find_star_system(station_state.current_system_id)) {
+        throw std::logic_error("Станция находится в отсутствующей системе");
+    }
+
+    for (const Spacecraft& ship : spacecraft_list) {
+        require_unique_id(ship.id, "spacecraft");
+
+        if (!find_star_system(ship.current_system_id)) {
+            throw std::logic_error("Корабль находится в отсутствующей системе");
+        }
+    }
+
+    for (const Asteroid& asteroid : asteroid_list) {
+        require_unique_id(asteroid.id, "asteroid");
+
+        const StarSystem* system = find_star_system(asteroid.current_system_id);
+
+        if (!system) {
+            throw std::logic_error("Астероид находится в отсутствующей системе");
+        }
+
+        if (asteroid.motion == AsteroidMotion::Static
+            && !find_celestial_body(*system, asteroid.orbit_parent_body_id)) {
+            throw std::logic_error("Статический астероид не имеет тела орбиты");
+        }
+    }
+
+    if (!find_star_system(active_star_system_id)
+        || !find_spacecraft(active_spacecraft_id)) {
+        throw std::logic_error("Активная система или корабль не существуют");
+    }
+}
+
 void Simulation::push_event(
     SimulationEventType type,
+    std::uint32_t system_id,
     const sim::Vec2& position,
     const sim::Vec2& velocity,
     std::uint32_t entity_id
@@ -335,7 +432,7 @@ void Simulation::push_event(
         event_queue.erase(event_queue.begin());
     }
 
-    event_queue.push_back({type, position, velocity, entity_id});
+    event_queue.push_back({type, system_id, position, velocity, entity_id});
 }
 
 // Возвращает накопленные события

@@ -213,74 +213,234 @@ void Simulation::update_gravity_sources() {
     gravity_sources[1].velocity = pan_velocity_at(simulation_time);
 }
 
-// Вычисляет общее ускорение гравитации
+sim::Vec2 Simulation::physical_celestial_position_at(
+    std::uint32_t system_id,
+    std::uint32_t body_id,
+    double time
+) const {
+    if (system_id == solar_system_id && body_id == saturn_body_id) {
+        return saturn_position_at(time);
+    }
+
+    if (system_id == solar_system_id && body_id == pan_body_id) {
+        return pan_position_at(time);
+    }
+
+    const StarSystem* system = find_star_system(system_id);
+
+    return system
+        ? celestial_position_in_system_at(*system, body_id, time)
+        : sim::Vec2{};
+}
+
+sim::Vec2 Simulation::physical_celestial_velocity_at(
+    std::uint32_t system_id,
+    std::uint32_t body_id,
+    double time
+) const {
+    if (system_id == solar_system_id && body_id == saturn_body_id) {
+        return saturn_velocity_at(time);
+    }
+
+    if (system_id == solar_system_id && body_id == pan_body_id) {
+        return pan_velocity_at(time);
+    }
+
+    const StarSystem* system = find_star_system(system_id);
+
+    return system
+        ? celestial_velocity_in_system_at(*system, body_id, time)
+        : sim::Vec2{};
+}
+
+sim::Vec2 Simulation::gravity_acceleration_from_body_at_time(
+    std::uint32_t system_id,
+    std::uint32_t body_id,
+    const sim::Vec2& position,
+    double time
+) const {
+    const StarSystem* system = find_star_system(system_id);
+
+    if (!system) {
+        return {};
+    }
+
+    const CelestialBody* body = find_celestial_body(*system, body_id);
+
+    if (!body
+        || body->type == CelestialBodyType::AsteroidBelt
+        || body->mass <= 0.0) {
+        return {};
+    }
+
+    if (body_id == saturn_body_id
+        && gravity_sources.size() > 0
+        && !gravity_sources[0].enabled) {
+        return {};
+    }
+
+    if (body_id == pan_body_id
+        && gravity_sources.size() > 1
+        && !gravity_sources[1].enabled) {
+        return {};
+    }
+
+    const sim::Vec2 delta = physical_celestial_position_at(
+        system_id,
+        body_id,
+        time
+    ) - position;
+    const double distance_squared = std::max(
+        delta.length_squared(),
+        body->radius * body->radius
+    );
+
+    if (distance_squared <= 0.0 || delta.length_squared() <= 1e-18) {
+        return {};
+    }
+
+    return delta.normalized()
+        * (constants::gravitational_constant * body->mass / distance_squared);
+}
+
+sim::Vec2 Simulation::gravity_acceleration_for_system_at_time(
+    std::uint32_t system_id,
+    const sim::Vec2& position,
+    double time
+) const {
+    const StarSystem* system = find_star_system(system_id);
+
+    if (!system) {
+        return {};
+    }
+
+    sim::Vec2 acceleration;
+
+    for (const CelestialBody& body : system->celestial_bodies) {
+        if (body.type == CelestialBodyType::AsteroidBelt || body.mass <= 0.0) {
+            continue;
+        }
+
+        if ((body.id == saturn_body_id
+                && !gravity_sources.empty()
+                && !gravity_sources[0].enabled)
+            || (body.id == pan_body_id
+                && gravity_sources.size() > 1
+                && !gravity_sources[1].enabled)) {
+            continue;
+        }
+
+        sim::Vec2 body_position;
+
+        if (system_id == solar_system_id && body.id == saturn_body_id) {
+            body_position = saturn_position_at(time);
+        } else if (system_id == solar_system_id && body.id == pan_body_id) {
+            body_position = pan_position_at(time);
+        } else {
+            body_position = celestial_position_in_system_at(*system, body.id, time);
+        }
+
+        const sim::Vec2 delta = body_position - position;
+        const double delta_squared = delta.length_squared();
+
+        if (delta_squared <= 1e-18) {
+            continue;
+        }
+
+        const double distance_squared = std::max(
+            delta_squared,
+            body.radius * body.radius
+        );
+
+        acceleration += delta.normalized()
+            * (constants::gravitational_constant * body.mass / distance_squared);
+    }
+
+    return acceleration;
+}
+
+const CelestialBody* Simulation::dominant_celestial_body_at(
+    std::uint32_t system_id,
+    const sim::Vec2& position,
+    double time
+) const {
+    const StarSystem* system = find_star_system(system_id);
+
+    if (!system) {
+        return nullptr;
+    }
+
+    const CelestialBody* dominant = nullptr;
+    double maximum_acceleration = 0.0;
+
+    for (const CelestialBody& body : system->celestial_bodies) {
+        if (body.type == CelestialBodyType::AsteroidBelt || body.mass <= 0.0) {
+            continue;
+        }
+
+        sim::Vec2 body_position;
+
+        if (system_id == solar_system_id && body.id == saturn_body_id) {
+            body_position = saturn_position_at(time);
+        } else if (system_id == solar_system_id && body.id == pan_body_id) {
+            body_position = pan_position_at(time);
+        } else {
+            body_position = celestial_position_in_system_at(*system, body.id, time);
+        }
+
+        const sim::Vec2 relative = position - body_position;
+        const double distance_squared = std::max(
+            relative.length_squared(),
+            body.radius * body.radius
+        );
+        const double acceleration = constants::gravitational_constant
+            * body.mass / distance_squared;
+
+        if (acceleration > maximum_acceleration) {
+            dominant = &body;
+            maximum_acceleration = acceleration;
+        }
+    }
+
+    return dominant;
+}
+
 sim::Vec2 Simulation::gravity_acceleration_at_time(
     const sim::Vec2& position,
     double time,
     bool include_saturn,
     bool include_pan
 ) const {
+    if (include_saturn && include_pan) {
+        return gravity_acceleration_for_system_at_time(
+            active_star_system_id,
+            position,
+            time
+        );
+    }
+
+    if (active_star_system_id != solar_system_id) {
+        return {};
+    }
+
     sim::Vec2 acceleration;
-    const StarSystem& active_system = active_star_system();
 
-    if (active_system.name != "Solar System") {
-        for (const CelestialBody& body : active_system.celestial_bodies) {
-            if (body.type != CelestialBodyType::Star
-                && body.type != CelestialBodyType::Planet) {
-                continue;
-            }
-
-            const sim::Vec2 delta = body.body.position - position;
-            const double distance_squared = std::max(
-                delta.length_squared(),
-                body.radius * body.radius
-            );
-
-            if (distance_squared <= 0.0) {
-                continue;
-            }
-
-            acceleration += delta.normalized()
-                * (constants::gravitational_constant * body.mass / distance_squared);
-        }
-
-        return acceleration;
+    if (include_saturn) {
+        acceleration += gravity_acceleration_from_body_at_time(
+            solar_system_id,
+            saturn_body_id,
+            position,
+            time
+        );
     }
 
-    if (sun_body_id != 0 && include_saturn && include_pan) {
-        // Солнце добавляет общую гелиоцентрическую гравитацию для абсолютных координат
-        const sim::Vec2 delta = sun_position_at(time) - position;
-        const double distance_squared = std::max(
-            delta.length_squared(),
-            constants::solar_radius * constants::solar_radius
+    if (include_pan) {
+        acceleration += gravity_acceleration_from_body_at_time(
+            solar_system_id,
+            pan_body_id,
+            position,
+            time
         );
-
-        acceleration += delta.normalized()
-            * (constants::gravitational_constant * constants::solar_mass / distance_squared);
-    }
-
-    if (include_saturn && gravity_sources[0].enabled) {
-        // Добавляем вклад Сатурна
-        const sim::Vec2 delta = saturn_position_at(time) - position;
-        const double distance_squared = std::max(
-            delta.length_squared(),
-            constants::saturn_mean_radius * constants::saturn_mean_radius
-        );
-
-        acceleration += delta.normalized()
-            * (constants::gravitational_constant * constants::saturn_mass / distance_squared);
-    }
-
-    if (include_pan && gravity_sources[1].enabled) {
-        // Добавляем вклад Пана
-        const sim::Vec2 delta = pan_position_at(time) - position;
-        const double distance_squared = std::max(
-            delta.length_squared(),
-            constants::pan_mean_radius * constants::pan_mean_radius
-        );
-
-        acceleration += delta.normalized()
-            * (constants::gravitational_constant * constants::pan_mass / distance_squared);
     }
 
     return acceleration;
@@ -292,113 +452,75 @@ sim::Vec2 Simulation::gravity_acceleration_at(
     bool include_saturn,
     bool include_pan
 ) const {
-    return gravity_acceleration_at_time(
-        position,
-        simulation_time,
-        include_saturn,
-        include_pan
-    );
+    return gravity_acceleration_at_time(position, simulation_time, include_saturn, include_pan);
 }
 
-// Возвращает скорость круговой орбиты
-sim::Vec2 Simulation::circular_orbit_velocity_at(const sim::Vec2& position) const {
-    const StarSystem& active_system = active_star_system();
+sim::Vec2 Simulation::circular_orbit_velocity_for_system_at(
+    std::uint32_t system_id,
+    const sim::Vec2& position
+) const {
+    const CelestialBody* primary = dominant_celestial_body_at(
+        system_id,
+        position,
+        simulation_time
+    );
 
-    if (active_system.name != "Solar System") {
-        const auto star = std::find_if(
-            active_system.celestial_bodies.begin(),
-            active_system.celestial_bodies.end(),
-            [](const CelestialBody& body) {
-                return body.type == CelestialBodyType::Star;
-            }
-        );
-
-        if (star == active_system.celestial_bodies.end()) {
-            return {};
-        }
-
-        const sim::Vec2 relative_position = position - star->body.position;
-        const double radius = relative_position.length();
-
-        if (radius <= star->radius) {
-            return {};
-        }
-
-        const double speed = std::sqrt(
-            constants::gravitational_constant * star->mass / radius
-        );
-
-        return star->body.velocity + sim::perpendicular(relative_position).normalized() * speed;
+    if (!primary) {
+        return {};
     }
 
-    // Считаем радиус относительно Сатурна
-    const sim::Vec2 relative_position = position - saturn_position_at(simulation_time);
+    const sim::Vec2 primary_position = physical_celestial_position_at(
+        system_id,
+        primary->id,
+        simulation_time
+    );
+    const sim::Vec2 relative_position = position - primary_position;
     const double radius = relative_position.length();
 
-    if (radius <= constants::saturn_mean_radius) {
+    if (radius <= primary->radius) {
         return {};
     }
 
     const double speed = std::sqrt(
-        constants::gravitational_constant * constants::saturn_mass / radius
+        constants::gravitational_constant * primary->mass / radius
     );
 
-    // Добавляем касательную скорость к скорости Сатурна
-    return saturn_velocity_at(simulation_time)
+    return physical_celestial_velocity_at(
+        system_id,
+        primary->id,
+        simulation_time
+    )
         + sim::perpendicular(relative_position).normalized() * speed;
 }
 
+// Возвращает скорость круговой орбиты
+sim::Vec2 Simulation::circular_orbit_velocity_at(const sim::Vec2& position) const {
+    return circular_orbit_velocity_for_system_at(active_star_system_id, position);
+}
+
 // Вычисляет элементы орбиты
-OrbitalElements Simulation::orbital_elements(const RigidBody2D& body) const {
+OrbitalElements Simulation::orbital_elements_for_system(
+    const RigidBody2D& body,
+    std::uint32_t system_id
+) const {
     OrbitalElements result;
-    const StarSystem& active_system = active_star_system();
+    const CelestialBody* primary = dominant_celestial_body_at(
+        system_id,
+        body.position,
+        simulation_time
+    );
 
-    if (active_system.name != "Solar System") {
-        const auto star = std::find_if(
-            active_system.celestial_bodies.begin(),
-            active_system.celestial_bodies.end(),
-            [](const CelestialBody& celestial_body) {
-                return celestial_body.type == CelestialBodyType::Star;
-            }
-        );
-
-        if (star == active_system.celestial_bodies.end()) {
-            return result;
-        }
-
-        const sim::Vec2 relative_position = body.position - star->body.position;
-        const sim::Vec2 relative_velocity = body.velocity - star->body.velocity;
-        const double radius = relative_position.length();
-        const double gravitational_parameter = constants::gravitational_constant * star->mass;
-
-        if (radius <= 1.0) {
-            return result;
-        }
-
-        const double velocity_squared = relative_velocity.length_squared();
-        const double angular_momentum = cross(relative_position, relative_velocity);
-
-        result.specific_energy = 0.5 * velocity_squared - gravitational_parameter / radius;
-
-        if (std::abs(result.specific_energy) > 1e-12) {
-            result.semi_major_axis = -gravitational_parameter / (2.0 * result.specific_energy);
-        }
-
-        const double eccentricity_argument = 1.0
-            + 2.0 * result.specific_energy * angular_momentum * angular_momentum
-                / (gravitational_parameter * gravitational_parameter);
-        result.eccentricity = std::sqrt(std::max(0.0, eccentricity_argument));
+    if (!primary) {
         return result;
     }
 
-    // Переходим в систему отсчета Сатурна
     const sim::Vec2 relative_position = body.position
-        - saturn_position_at(simulation_time);
+        - physical_celestial_position_at(system_id, primary->id, simulation_time);
     const sim::Vec2 relative_velocity = body.velocity
-        - saturn_velocity_at(simulation_time);
+        - physical_celestial_velocity_at(system_id, primary->id, simulation_time);
     const double radius = relative_position.length();
     const double gravitational_parameter = constants::gravitational_constant
-        * constants::saturn_mass;
+        * primary->mass;
 
     if (radius <= 1.0) {
         return result;
@@ -426,24 +548,28 @@ OrbitalElements Simulation::orbital_elements(const RigidBody2D& body) const {
     result.periapsis = result.semi_major_axis * (1.0 - result.eccentricity);
     result.apoapsis = result.semi_major_axis * (1.0 + result.eccentricity);
 
-    // Считаем фазовую ошибку станции относительно Пана
-    const double target_phase = pan_angle_at(simulation_time)
-        + station_state.target_phase_offset;
-    const double current_phase = angle_of(
-        station_state.structural_origin() - saturn_position_at(simulation_time)
-    );
-    result.phase_error_distance = sim::normalize_angle(target_phase - current_phase)
-        * station_state.target_orbital_radius;
+    if (system_id == solar_system_id && primary->id == saturn_body_id) {
+        const double target_phase = pan_angle_at(simulation_time)
+            + station_state.target_phase_offset;
+        const double current_phase = angle_of(
+            station_state.structural_origin() - saturn_position_at(simulation_time)
+        );
+        result.phase_error_distance = sim::normalize_angle(target_phase - current_phase)
+            * station_state.target_orbital_radius;
+    }
 
     return result;
+}
+
+// Вычисляет элементы орбиты в активной системе
+OrbitalElements Simulation::orbital_elements(const RigidBody2D& body) const {
+    return orbital_elements_for_system(body, active_star_system_id);
 }
 
 // Обновляет движение астероидов
 void Simulation::update_asteroids(double time_step) {
     for (Asteroid& asteroid : asteroid_list) {
-        if (!asteroid.alive
-            || (asteroid.current_system_id != 0
-                && asteroid.current_system_id != active_star_system_id)) {
+        if (!asteroid.alive) {
             continue;
         }
 
@@ -451,34 +577,50 @@ void Simulation::update_asteroids(double time_step) {
         asteroid.previous_position = asteroid.body.position;
 
         if (asteroid.motion == AsteroidMotion::Static) {
-            // Статический астероид движется по заданной окружности
-            const double radius = asteroid.orbital_anchor.length();
-            const double angular_velocity = std::sqrt(
-                constants::gravitational_constant * constants::saturn_mass
-                / std::pow(radius, 3.0)
-            );
-            const double angle = angular_velocity
-                * (simulation_time + time_step - asteroid.anchor_time);
+            const StarSystem* system = find_star_system(asteroid.current_system_id);
+            const CelestialBody* parent = system
+                ? find_celestial_body(*system, asteroid.orbit_parent_body_id)
+                : nullptr;
 
-            const sim::Vec2 relative_position = sim::rotated(asteroid.orbital_anchor, angle);
-            asteroid.body.position = saturn_position_at(simulation_time + time_step)
-                + relative_position;
-            asteroid.body.velocity = saturn_velocity_at(simulation_time + time_step)
-                + sim::perpendicular(relative_position) * angular_velocity;
-            asteroid.body.angle = sim::normalize_angle(
-                asteroid.body.angle + asteroid.body.angular_velocity * time_step
-            );
-            continue;
+            if (!parent) {
+                asteroid.motion = AsteroidMotion::Gravitating;
+            } else {
+                // Кинематический астероид обращается вокруг своего локального тела
+                const double radius = asteroid.orbital_anchor.length();
+                const double angular_velocity = std::sqrt(
+                    constants::gravitational_constant * parent->mass
+                    / std::pow(radius, 3.0)
+                );
+                const double angle = angular_velocity
+                    * (simulation_time + time_step - asteroid.anchor_time);
+                const sim::Vec2 relative_position = sim::rotated(
+                    asteroid.orbital_anchor,
+                    angle
+                );
+                asteroid.body.position = physical_celestial_position_at(
+                    asteroid.current_system_id,
+                    parent->id,
+                    simulation_time + time_step
+                ) + relative_position;
+                asteroid.body.velocity = physical_celestial_velocity_at(
+                    asteroid.current_system_id,
+                    parent->id,
+                    simulation_time + time_step
+                ) + sim::perpendicular(relative_position) * angular_velocity;
+                asteroid.body.angle = sim::normalize_angle(
+                    asteroid.body.angle + asteroid.body.angular_velocity * time_step
+                );
+                continue;
+            }
         }
 
         // Остальные астероиды интегрируются как свободные тела
         const bool use_gravity = asteroid.motion == AsteroidMotion::Gravitating;
         const sim::Vec2 gravity_before = use_gravity
-            ? gravity_acceleration_at_time(
+            ? gravity_acceleration_for_system_at_time(
+                asteroid.current_system_id,
                 asteroid.body.position,
-                simulation_time,
-                true,
-                true
+                simulation_time
             )
             : sim::Vec2{};
         const sim::Vec2 predicted = predicted_position(
@@ -487,11 +629,10 @@ void Simulation::update_asteroids(double time_step) {
             gravity_before
         );
         const sim::Vec2 gravity_after = use_gravity
-            ? gravity_acceleration_at_time(
+            ? gravity_acceleration_for_system_at_time(
+                asteroid.current_system_id,
                 predicted,
-                simulation_time + time_step,
-                true,
-                true
+                simulation_time + time_step
             )
             : sim::Vec2{};
 

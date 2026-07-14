@@ -99,7 +99,6 @@ public:
         RouteCostMode mode = RouteCostMode::Balanced
     ) const;
     WarpCommandResult start_warp_route(const Route& route);
-    WarpCommandResult try_start_warp_to_beacon(std::uint32_t target_beacon_id);
 
 private:
     // Ограничивает длину вектора без изменения его направления
@@ -108,6 +107,41 @@ private:
     static double angle_of(const Vec2& direction);
     // Предсказывает положение тела для второй оценки гравитации
     static Vec2 predicted_position(const RigidBody2D& body, double time_step, const Vec2& gravity_before);
+
+    Vec2 gravity_acceleration_for_system_at_time(
+        std::uint32_t system_id,
+        const Vec2& position,
+        double time
+    ) const;
+    Vec2 gravity_acceleration_from_body_at_time(
+        std::uint32_t system_id,
+        std::uint32_t body_id,
+        const Vec2& position,
+        double time
+    ) const;
+    Vec2 circular_orbit_velocity_for_system_at(
+        std::uint32_t system_id,
+        const Vec2& position
+    ) const;
+    Vec2 physical_celestial_position_at(
+        std::uint32_t system_id,
+        std::uint32_t body_id,
+        double time
+    ) const;
+    Vec2 physical_celestial_velocity_at(
+        std::uint32_t system_id,
+        std::uint32_t body_id,
+        double time
+    ) const;
+    const CelestialBody* dominant_celestial_body_at(
+        std::uint32_t system_id,
+        const Vec2& position,
+        double time
+    ) const;
+    OrbitalElements orbital_elements_for_system(
+        const RigidBody2D& body,
+        std::uint32_t system_id
+    ) const;
 
     void initialize_gravity_sources();
     void initialize_universe();
@@ -122,7 +156,7 @@ private:
     void initialize_heavy_battleship();
 
     void update_gravity_sources(); // Обновляет барицентрические положения Сатурна и Пана
-    void update_universe(double time_step);
+    void update_universe();
     void update_warp_drives(double time_step);
     void update_warp_drive(Spacecraft& ship, double time_step);
 
@@ -194,18 +228,31 @@ private:
     Vec2 saturn_velocity_at(double time) const;
     Vec2 pan_position_at(double time) const;
     Vec2 pan_velocity_at(double time) const;
-    Vec2 sun_position_at(double time) const;
-    Vec2 sun_velocity_at(double time) const;
     Vec2 celestial_position_at(std::uint32_t body_id, double time) const;
     Vec2 celestial_velocity_at(std::uint32_t body_id, double time) const;
+    Vec2 celestial_position_in_system_at(
+        const StarSystem& system,
+        std::uint32_t body_id,
+        double time
+    ) const;
+    Vec2 celestial_velocity_in_system_at(
+        const StarSystem& system,
+        std::uint32_t body_id,
+        double time
+    ) const;
     Vec2 gravity_acceleration_at_time(const Vec2& position, double time, bool include_saturn, bool include_pan) const;
-    const CelestialBody* find_celestial_body_by_name(const std::string& name) const;
-    const Galaxy* active_galaxy() const;
-    Galaxy* active_galaxy();
     const RouteNode* route_node_for_beacon(std::uint32_t beacon_id) const;
+    bool route_is_valid(const Route& route) const;
+    void validate_world() const;
     bool execute_warp_segment(Spacecraft& ship);
 
-    void push_event(SimulationEventType type, const Vec2& position, const Vec2& velocity, std::uint32_t entity_id);
+    void push_event(
+        SimulationEventType type,
+        std::uint32_t system_id,
+        const Vec2& position,
+        const Vec2& velocity,
+        std::uint32_t entity_id
+    );
 
     std::uint32_t next_id();
 
@@ -214,23 +261,15 @@ private:
     std::uint32_t next_entity_id{1};
     std::uint32_t active_spacecraft_id{0};
     std::uint32_t solar_system_id{0};
-    std::uint32_t trappist_system_id{0};
     std::uint32_t active_star_system_id{0};
-    std::uint32_t sun_body_id{0};
     std::uint32_t saturn_body_id{0};
     std::uint32_t pan_body_id{0};
-    std::uint32_t saturn_beacon_id{0};
-    std::uint32_t solar_interstellar_beacon_id{0};
-    std::uint32_t trappist_interstellar_beacon_id{0};
-    std::uint32_t andromeda_system_id{0};
-    std::uint32_t andromeda_interstellar_beacon_id{0};
     double simulation_time{0.0}; // с
+    double last_time_step{constants::fixed_time_step}; // Последний физический шаг, с
     int score_value{0};
     Universe universe_state;
     OrbitalMotionSystem orbital_motion;
     RoutePlanner route_planner;
-    Route current_route;
-    bool has_current_route{false};
     std::vector<Spacecraft> spacecraft_list;
     OrbitalStation station_state;
     std::vector<Missile> missile_list;

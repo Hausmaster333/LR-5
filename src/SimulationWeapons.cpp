@@ -63,6 +63,10 @@ void Simulation::update_turrets(double time_step, Spacecraft& ship) {
         ? find_asteroid(*ship.selected_target)
         : nullptr;
 
+    if (target && target->current_system_id != ship.current_system_id) {
+        target = nullptr;
+    }
+
     // Каждая башня считает собственную точку упреждения
     for (GunTurret& turret : ship.turrets) {
         turret.has_firing_solution = false;
@@ -108,9 +112,9 @@ void Simulation::update_turrets(double time_step, Spacecraft& ship) {
 
 // Обновляет все ракеты
 void Simulation::update_missiles(double time_step) {
-    // Обновляем только активные ракеты
+    // Ракеты продолжают полёт независимо от выбранной системы
     for (Missile& missile : missile_list) {
-        if (!missile.alive || missile.current_system_id != active_star_system_id) {
+        if (!missile.alive) {
             continue;
         }
 
@@ -138,11 +142,10 @@ void Simulation::update_missile(Missile& missile, double time_step) {
     missile.body.clear_accumulators();
 
     // Наведение определяет направление и долю тяги
-    const sim::Vec2 gravity_before = gravity_acceleration_at_time(
+    const sim::Vec2 gravity_before = gravity_acceleration_for_system_at_time(
+        missile.current_system_id,
         missile.body.position,
-        simulation_time,
-        true,
-        true
+        simulation_time
     );
     const double throttle = guidance_throttle(missile, time_step, gravity_before);
     const double full_flow = missile.mass_flow_at_full_thrust();
@@ -169,11 +172,10 @@ void Simulation::update_missile(Missile& missile, double time_step) {
         time_step,
         gravity_before
     );
-    const sim::Vec2 gravity_after = gravity_acceleration_at_time(
+    const sim::Vec2 gravity_after = gravity_acceleration_for_system_at_time(
+        missile.current_system_id,
         predicted,
-        simulation_time + time_step,
-        true,
-        true
+        simulation_time + time_step
     );
 
     missile.body.integrate_velocity_verlet(time_step, gravity_before, gravity_after);
@@ -205,7 +207,9 @@ double Simulation::guidance_throttle(
         ? find_asteroid(*missile.target)
         : nullptr;
 
-    if (!target || !missile.can_track(target->body.position)) {
+    if (!target
+        || target->current_system_id != missile.current_system_id
+        || !missile.can_track(target->body.position)) {
         missile.target.reset();
         missile.guidance_state = GuidanceState::Lost;
         return 0.0;
@@ -240,7 +244,11 @@ double Simulation::guidance_throttle(
         relative_position + relative_velocity * time_to_go
     ) / (time_to_go * time_to_go);
     const sim::Vec2 target_acceleration = target->motion == AsteroidMotion::Gravitating
-        ? gravity_acceleration_at(target->body.position)
+        ? gravity_acceleration_for_system_at_time(
+            target->current_system_id,
+            target->body.position,
+            simulation_time
+        )
         : sim::Vec2{};
     const sim::Vec2 command = limited(
         target_acceleration + intercept_acceleration - missile_gravity,
@@ -275,7 +283,7 @@ double Simulation::guidance_throttle(
 void Simulation::update_projectiles(double time_step) {
     // Снаряды летят баллистически под действием гравитации
     for (Projectile& projectile : projectile_list) {
-        if (!projectile.alive || projectile.current_system_id != active_star_system_id) {
+        if (!projectile.alive) {
             continue;
         }
 
@@ -289,22 +297,20 @@ void Simulation::update_projectiles(double time_step) {
 
         projectile.body.clear_accumulators();
 
-        const sim::Vec2 gravity_before = gravity_acceleration_at_time(
+        const sim::Vec2 gravity_before = gravity_acceleration_for_system_at_time(
+            projectile.current_system_id,
             projectile.body.position,
-            simulation_time,
-            true,
-            true
+            simulation_time
         );
         const sim::Vec2 predicted = predicted_position(
             projectile.body,
             time_step,
             gravity_before
         );
-        const sim::Vec2 gravity_after = gravity_acceleration_at_time(
+        const sim::Vec2 gravity_after = gravity_acceleration_for_system_at_time(
+            projectile.current_system_id,
             predicted,
-            simulation_time + time_step,
-            true,
-            true
+            simulation_time + time_step
         );
 
         projectile.body.integrate_velocity_verlet(
@@ -343,6 +349,10 @@ FireResult Simulation::fire_missile(Spacecraft& ship, MissileType type) {
         return {false, {}, {}, "Корабль уничтожен"};
     }
 
+    if (ship.warp_drive.active()) {
+        return {false, {}, {}, "Оружие недоступно во время варп-прыжка"};
+    }
+
     if (ship.docked()) {
         return {false, {}, {}, "Перед запуском отстыкуйтесь"};
     }
@@ -369,7 +379,7 @@ FireResult Simulation::fire_missile(Spacecraft& ship, MissileType type) {
             ? find_asteroid(*ship.selected_target)
             : nullptr;
 
-        if (!target) {
+        if (!target || target->current_system_id != ship.current_system_id) {
             return {false, {}, {}, "Сначала выберите цель"};
         }
 
@@ -398,10 +408,11 @@ FireResult Simulation::fire_missile(Spacecraft& ship, MissileType type) {
     missile.body.position = ship.body.position
         + sim::rotated({0.0, hatch_offset}, ship.body.angle);
     missile.previous_position = missile.body.position;
-    missile.body.velocity = ship.body.velocity;
+    missile.body.velocity = point_velocity(ship.body, missile.body.position);
     missile.body.angle = ship.body.angle;
     missile.dry_mass = specification.dry_mass();
     missile.fuel_mass = specification.fuel_mass;
+    missile.initial_fuel_mass = specification.fuel_mass;
     missile.maximum_thrust = specification.maximum_thrust;
     missile.specific_impulse = specification.specific_impulse;
     missile.collision_radius = specification.collision_radius;
@@ -441,6 +452,10 @@ FireResult Simulation::fire_railgun(Spacecraft& ship) {
         return {false, {}, {}, "Корабль уничтожен"};
     }
 
+    if (ship.warp_drive.active()) {
+        return {false, {}, {}, "Оружие недоступно во время варп-прыжка"};
+    }
+
     if (ship.docked()) {
         return {false, {}, {}, "Перед выстрелом отстыкуйтесь"};
     }
@@ -453,7 +468,9 @@ FireResult Simulation::fire_railgun(Spacecraft& ship) {
         ? find_asteroid(*ship.selected_target)
         : nullptr;
 
-    if (!target || ship.turrets.empty()) {
+    if (!target
+        || target->current_system_id != ship.current_system_id
+        || ship.turrets.empty()) {
         return {false, {}, {}, "Нет выбранной цели"};
     }
 
@@ -494,7 +511,7 @@ FireResult Simulation::fire_railgun(Spacecraft& ship) {
     projectile.current_system_id = ship.current_system_id;
     projectile.body.position = turret_point + direction * 12.0;
     projectile.previous_position = projectile.body.position;
-    projectile.body.velocity = ship.body.velocity
+    projectile.body.velocity = point_velocity(ship.body, turret_point)
         + direction * ship.railgun.muzzle_velocity;
     projectile.body.angle = world_angle;
     projectile.body.mass = ship.railgun.projectile_mass;
@@ -504,17 +521,16 @@ FireResult Simulation::fire_railgun(Spacecraft& ship) {
     projectile.lifetime = ship.railgun.projectile_lifetime;
     projectile_list.push_back(projectile);
 
-    // Отдача меняет линейную и угловую скорость корабля
+    ship.railgun_ammo--;
+    ship.body.mass = ship.total_mass();
+    ship.body.inertia = ship.moment_of_inertia();
+
+    // Отдача прикладывается в реальной точке башни
     const sim::Vec2 impulse = -direction * (
         ship.railgun.projectile_mass * ship.railgun.muzzle_velocity
     );
 
-    ship.body.velocity += impulse / ship.body.mass;
-    ship.body.angular_velocity += cross(
-        turret_point - ship.body.position,
-        impulse
-    ) / ship.body.inertia;
-    ship.railgun_ammo--;
+    ship.body.apply_impulse_at_point(impulse, turret_point);
     selected_turret->reload_timer = ship.railgun.reload_time;
     selected_turret->muzzle_flash_timer = 0.08;
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace sim {
 
@@ -124,6 +125,10 @@ void Simulation::initialize_interceptor() {
     ship.name = "INTERCEPTOR";
     ship.bounding_radius = 16.0;
     ship.colliders = {{{-5.0, 0.0}, 9.0}, {{7.0, 0.0}, 7.0}};
+    ship.homing_missile = {
+        400.0, 210.0, 30'000.0, 300.0, 2.0, 10'000.0,
+        constants::pi, 30.0, false
+    };
     ship.engines = {
         {"Central", EngineRole::Main, {-11.4, 0.0}, 700'000.0, 450.0, 0.0, 15.0 * constants::pi / 180.0},
         {"Left", EngineRole::Left, {-11.2, 4.5}, 160'000.0, 450.0},
@@ -161,7 +166,10 @@ void Simulation::initialize_medium_cruiser() {
     ship.bounding_radius = 130.0;
     ship.radar_range = 25'000.0;
     ship.target_acquisition_range = 15'000.0;
-    ship.homing_missile.seeker_range = 25'000.0;
+    ship.homing_missile = {
+        400.0, 210.0, 30'000.0, 300.0, 2.0, 25'000.0,
+        constants::pi, 30.0, false
+    };
     ship.colliders = {
         {{-75.0, 0.0}, 48.0},
         {{10.0, 0.0}, 46.0},
@@ -302,9 +310,10 @@ void Simulation::spawn_asteroid(
         asteroid.body.position = anchor
             + sim::Vec2{std::cos(angle), std::sin(angle)} * distance;
 
-        const double station_distance = (
-            asteroid.body.position - station_state.structural_origin()
-        ).length();
+        const double station_distance = station_state.current_system_id
+            == asteroid.current_system_id
+            ? (asteroid.body.position - station_state.structural_origin()).length()
+            : std::numeric_limits<double>::max();
 
         if (station_distance > station_state.shield_radius + asteroid.radius + 50.0) {
             break;
@@ -325,7 +334,26 @@ void Simulation::spawn_asteroid(
     );
     asteroid.body.angular_velocity = random_range(random_generator, -0.25, 0.25);
     // Основой служит локальная круговая орбитальная скорость
-    asteroid.body.velocity = circular_orbit_velocity_at(asteroid.body.position);
+    const CelestialBody* parent = dominant_celestial_body_at(
+        asteroid.current_system_id,
+        asteroid.body.position,
+        simulation_time
+    );
+
+    if (parent) {
+        asteroid.orbit_parent_body_id = parent->id;
+        asteroid.orbital_anchor = asteroid.body.position
+            - physical_celestial_position_at(
+                asteroid.current_system_id,
+                parent->id,
+                simulation_time
+            );
+    }
+
+    asteroid.body.velocity = circular_orbit_velocity_for_system_at(
+        asteroid.current_system_id,
+        asteroid.body.position
+    );
 
     if (motion != AsteroidMotion::Static) {
         // Подвижным астероидам добавляем случайную относительную скорость
@@ -342,8 +370,6 @@ void Simulation::spawn_asteroid(
     }
 
     asteroid.previous_position = asteroid.body.position;
-    asteroid.orbital_anchor = asteroid.body.position
-        - saturn_position_at(simulation_time);
     asteroid.anchor_time = simulation_time;
     asteroid_list.push_back(asteroid);
 }
@@ -370,7 +396,8 @@ void Simulation::maintain_asteroid_field(
             asteroid_list.begin(),
             asteroid_list.end(),
             [&](const Asteroid& asteroid) {
-                return !asteroid_is_protected(asteroid.id)
+                return asteroid.current_system_id == active_star_system_id
+                    && !asteroid_is_protected(asteroid.id)
                     && (asteroid.body.position - camera_position).length() > 25'000.0;
             }
         ),
@@ -381,17 +408,26 @@ void Simulation::maintain_asteroid_field(
     std::size_t local_count = 0;
 
     for (const Asteroid& asteroid : asteroid_list) {
-        if ((asteroid.body.position - camera_position).length() <= 12'000.0) {
+        if (asteroid.current_system_id == active_star_system_id
+            && (asteroid.body.position - camera_position).length() <= 12'000.0) {
             local_count++;
         }
     }
+
+    const std::size_t system_count = static_cast<std::size_t>(std::count_if(
+        asteroid_list.begin(),
+        asteroid_list.end(),
+        [&](const Asteroid& asteroid) {
+            return asteroid.current_system_id == active_star_system_id;
+        }
+    ));
 
     // Ограничиваем пополнение плотностью, общим лимитом и четырьмя объектами
     const std::size_t required = local_count < constants::target_asteroid_population
         ? constants::target_asteroid_population - local_count
         : 0;
-    const std::size_t available = asteroid_list.size() < constants::maximum_asteroid_population
-        ? constants::maximum_asteroid_population - asteroid_list.size()
+    const std::size_t available = system_count < constants::maximum_asteroid_population
+        ? constants::maximum_asteroid_population - system_count
         : 0;
     const std::size_t count = std::min<std::size_t>({4, required, available});
     const double minimum = clamp(visible_world_radius + 250.0, 2'200.0, 8'000.0);

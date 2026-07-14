@@ -22,6 +22,11 @@ enum class CelestialBodyType {
     AsteroidBelt
 };
 
+enum class NavigationBeaconType {
+    Local,
+    Interstellar
+};
+
 struct Orbit {
     double semi_major_axis{0.0};
     double eccentricity{0.0};
@@ -47,6 +52,7 @@ struct NavigationBeacon {
     std::uint32_t id{0};
     std::string name;
     std::uint32_t parent_body_id{0};
+    NavigationBeaconType type{NavigationBeaconType::Local};
     Orbit orbit;
     RigidBody2D body;
     Vec2 previous_position;

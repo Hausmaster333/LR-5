@@ -46,7 +46,7 @@ struct GunTurret {
 struct MissileSpecification {
     double wet_mass{250.0}; // Масса с топливом, кг
     double fuel_mass{130.0}; // Запас топлива, кг
-    double maximum_thrust{2000.0}; // Максимальная тяга, Н
+    double maximum_thrust{20'000.0}; // Максимальная тяга, Н
     double specific_impulse{280.0}; // Удельный импульс двигателя, с
     double collision_radius{2.0}; // Радиус взрывателя, м
     double seeker_range{10000.0}; // Дальность сопровождения цели, м
@@ -125,6 +125,7 @@ struct Missile {
     Vec2 previous_position{};
     double dry_mass{0.0}; // "Сухая" масса без топлива, кг
     double fuel_mass{0.0}; // Остаток топлива, кг
+    double initial_fuel_mass{0.0}; // Начальный запас топлива, кг
     double maximum_thrust{0.0}; // Максимальная тяга, Н
     double specific_impulse{0.0}; // Удельный импульс, с
     double age{0.0}; // Время после пуска, с
@@ -166,6 +167,7 @@ struct Asteroid { // Состояние астероида
     AsteroidMotion motion{AsteroidMotion::Static}; // Закон движения
     RigidBody2D body;
     Vec2 previous_position{};
+    std::uint32_t orbit_parent_body_id{0}; // Тело, относительно которого задана кинематическая орбита
     Vec2 orbital_anchor{}; // Начальный радиус-вектор орбиты
     double anchor_time{0.0}; // Время начала заданной орбиты, с
     double radius{10.0}; // Радиус, м

@@ -32,6 +32,7 @@ add_library(sim_core STATIC
     src/SimulationSpacecraft.cpp
     src/SimulationStation.cpp
     src/SimulationWeapons.cpp
+    src/SimulationWarp.cpp
     src/SimulationWorld.cpp
     src/World.cpp
 )
@@ -77,4 +78,6 @@ install(FILES README.md DESTINATION . COMPONENT Runtime)
 install(FILES ${sfml_SOURCE_DIR}/license.md DESTINATION .
         RENAME SFML_LICENSE.md COMPONENT Runtime)
 install(DIRECTORY assets DESTINATION . COMPONENT Runtime
+        FILES_MATCHING
+        PATTERN "*.png"
         PATTERN "*_source.png" EXCLUDE)

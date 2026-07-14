@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <optional>
@@ -86,8 +87,10 @@ enum class StrategicMapLevel {
 class Application {
 public:
     // Создает окно, симуляцию и ресурсы
-    Application()
-        : window(sf::VideoMode(1280, 720), utf8("Орбитальный комплекс — симулятор"), sf::Style::Default), simulation_state(42) {
+    explicit Application(const std::filesystem::path& executable_path)
+        : window(sf::VideoMode(1280, 720), utf8("Орбитальный комплекс — симулятор"), sf::Style::Default),
+          simulation_state(42),
+          executable_directory(std::filesystem::absolute(executable_path).parent_path()) {
         window.setVerticalSyncEnabled(true);
         window.setKeyRepeatEnabled(false);
         load_assets();
@@ -136,12 +139,13 @@ public:
             visual_time += frame_time;
             status_timer = std::max(0.0, status_timer - frame_time);
             update_camera(frame_time);
-            if (!strategic_map_visible() && active_system_is_solar()) {
+            if (!strategic_map_visible()) {
                 simulation_state.maintain_asteroid_field(camera.position, visible_world_radius());
             }
             update_effects(frame_time);
             // Плавно открываем панель активных ракет
-            const bool should_show_panel = !simulation_state.missiles().empty() && !missile_panel_hidden;
+            const bool should_show_panel = active_system_missile_count() > 0
+                && !missile_panel_hidden;
             missile_panel_open = sim::clamp(missile_panel_open
                 + (should_show_panel ? 5.0 : -5.0) * frame_time, 0.0, 1.0);
             render();
@@ -152,6 +156,7 @@ public:
 private:
     struct Star { float x; float y; float brightness; };
     struct EffectParticle {
+        std::uint32_t current_system_id{0};
         sim::Vec2 position{};
         sim::Vec2 velocity{};
         double age{0.0};
@@ -170,12 +175,15 @@ private:
 
     // Загружает текстуру из каталогов запуска
     bool load_texture(sf::Texture& texture, const std::string& name) {
-        // Проверяем каталоги запуска Debug, Release и dist
-        const std::array<std::string, 3> paths{
-            "assets/" + name, "../assets/" + name, "../../assets/" + name
+        const std::array<std::filesystem::path, 4> paths{
+            executable_directory / "assets" / name,
+            executable_directory / ".." / "assets" / name,
+            executable_directory / ".." / ".." / "assets" / name,
+            std::filesystem::path("assets") / name
         };
-        for (const auto& path : paths) {
-            if (texture.loadFromFile(path)) {
+
+        for (const std::filesystem::path& path : paths) {
+            if (texture.loadFromFile(path.string())) {
                 texture.setSmooth(true);
                 return true;
             }
@@ -185,13 +193,16 @@ private:
 
     // Загружает шрифт и спрайты
     void load_assets() {
-        const std::array<const char*, 4> fonts{
-            "assets/DejaVuSans.ttf", "C:/Windows/Fonts/segoeui.ttf",
-            "C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+        const std::array<std::filesystem::path, 5> fonts{
+            executable_directory / "assets" / "DejaVuSans.ttf",
+            std::filesystem::path("assets") / "DejaVuSans.ttf",
+            "C:/Windows/Fonts/segoeui.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
         };
         // Сначала ищем шрифт проекта, затем системный
-        for (const char* path : fonts) {
-            if (font.loadFromFile(path)) { font_loaded = true; break; }
+        for (const std::filesystem::path& path : fonts) {
+            if (font.loadFromFile(path.string())) { font_loaded = true; break; }
         }
 
         // Загружаем спрайты с процедурным запасным вариантом
@@ -227,6 +238,7 @@ private:
             const double angle = effect_angle(effect_random);
             const double factor = 0.25 + 0.75 * effect_unit(effect_random);
             EffectParticle particle;
+            particle.current_system_id = event.current_system_id;
             particle.position = event.position;
             particle.velocity = event.velocity
                 + sim::Vec2{std::cos(angle), std::sin(angle)} * (speed * factor);
@@ -241,6 +253,11 @@ private:
     void update_effects(double dt) {
         // Частицы не влияют на физику
         for (const auto& event : simulation_state.consume_events()) {
+            if (event.current_system_id
+                != simulation_state.active_star_system_id_value()) {
+                continue;
+            }
+
             switch (event.type) {
                 case sim::SimulationEventType::ShieldImpact:
                     spawn_burst(event, 18, sf::Color(75, 205, 255, 220),
@@ -322,9 +339,7 @@ private:
 
     const sim::StarSystem* strategic_system() const {
         if (strategic_system_id != 0) {
-            if (const sim::StarSystem* system = simulation_state.find_star_system(strategic_system_id)) {
-                return system;
-            }
+            return simulation_state.find_star_system(strategic_system_id);
         }
 
         return &simulation_state.active_star_system();
@@ -343,17 +358,47 @@ private:
             return simulation_state.find_galaxy_for_system(system->id);
         }
 
-        return simulation_state.universe().galaxies.empty()
-            ? nullptr
-            : &simulation_state.universe().galaxies.front();
+        return nullptr;
     }
 
     bool active_system_is_solar() const {
-        return simulation_state.active_star_system().name == "Solar System";
+        return simulation_state.active_star_system_id_value()
+            == simulation_state.solar_system().id;
+    }
+
+    std::size_t active_system_missile_count() const {
+        const std::uint32_t system_id = simulation_state.active_star_system_id_value();
+
+        return static_cast<std::size_t>(std::count_if(
+            simulation_state.missiles().begin(),
+            simulation_state.missiles().end(),
+            [system_id](const sim::Missile& missile) {
+                return missile.current_system_id == system_id;
+            }
+        ));
+    }
+
+    const sim::Missile* active_system_missile_at(std::size_t requested_index) const {
+        const std::uint32_t system_id = simulation_state.active_star_system_id_value();
+        std::size_t current_index = 0;
+
+        for (const sim::Missile& missile : simulation_state.missiles()) {
+            if (missile.current_system_id != system_id) {
+                continue;
+            }
+
+            if (current_index == requested_index) {
+                return &missile;
+            }
+
+            current_index++;
+        }
+
+        return nullptr;
     }
 
     bool is_interstellar_beacon(const sim::NavigationBeacon& beacon) const {
-        return beacon.name.find("interstellar beacon") != std::string::npos;
+        return beacon.type == sim::NavigationBeaconType::Interstellar;
     }
 
     // Возвращает камеру к кораблю
@@ -384,6 +429,22 @@ private:
 
         for (const sim::CelestialBody& body : system.celestial_bodies) {
             maximum_distance = std::max(maximum_distance, (body.body.position - center).length());
+        }
+
+        for (const sim::NavigationBeacon& beacon : system.navigation_beacons) {
+            maximum_distance = std::max(
+                maximum_distance,
+                (beacon.body.position - center).length()
+            );
+        }
+
+        const sim::Spacecraft& ship = simulation_state.active_spacecraft();
+
+        if (ship.current_system_id == system.id) {
+            maximum_distance = std::max(
+                maximum_distance,
+                (ship.body.position - center).length()
+            );
         }
 
         return view_size / (maximum_distance * 2.4);
@@ -449,11 +510,12 @@ private:
             / (maximum_distance * 2.4);
     }
 
-    void open_system_map(std::uint32_t system_id) {
+    void open_system_map(std::uint32_t system_id, bool fit_view = true) {
         const sim::StarSystem* system = simulation_state.find_star_system(system_id);
 
         if (!system) {
-            system = &simulation_state.active_star_system();
+            show_status("Звёздная система карты не найдена");
+            return;
         }
 
         strategic_map_level = StrategicMapLevel::StarSystem;
@@ -463,12 +525,27 @@ private:
             strategic_galaxy_id = galaxy->id;
         }
 
-        camera.show_strategic_map(system_map_center(*system));
-        zoom = system_map_zoom(*system);
+        camera.show_strategic_map(
+            fit_view ? system_map_center(*system) : camera.position
+        );
+
+        if (fit_view) {
+            zoom = system_map_zoom(*system);
+        }
     }
 
     double local_entry_zoom() const {
-        return 1.0e-4;
+        return 0.5 * std::hypot(
+            static_cast<double>(window.getSize().x),
+            static_cast<double>(window.getSize().y)
+        ) / 1.6e9;
+    }
+
+    double local_exit_zoom() const {
+        return 0.5 * std::hypot(
+            static_cast<double>(window.getSize().x),
+            static_cast<double>(window.getSize().y)
+        ) / 2.2e9;
     }
 
     bool tactical_beacons_visible() const {
@@ -491,10 +568,7 @@ private:
         }
 
         if (!selected) {
-            selected = strategic_galaxy();
-        }
-
-        if (!selected) {
+            show_status("Галактика карты не найдена");
             return;
         }
 
@@ -593,8 +667,8 @@ private:
             const sim::StarSystem& active_system = simulation_state.active_star_system();
             const double fit_zoom = system_map_zoom(active_system);
 
-            if (!tactical_beacons_visible() || zoom <= fit_zoom * 6.0) {
-                open_system_map(active_system.id);
+            if (zoom <= local_exit_zoom() || zoom <= fit_zoom * 6.0) {
+                open_system_map(active_system.id, false);
             }
 
             return;
@@ -607,8 +681,17 @@ private:
                 return;
             }
 
+            const sf::Vector2f ship_screen = world_to_screen(
+                simulation_state.active_spacecraft().body.position
+            );
+            const float focus_distance = std::hypot(
+                ship_screen.x - static_cast<float>(focus_screen_point.x),
+                ship_screen.y - static_cast<float>(focus_screen_point.y)
+            );
+
             if (system->id == simulation_state.active_star_system_id_value()
-                && zoom >= local_entry_zoom()) {
+                && zoom >= local_entry_zoom()
+                && focus_distance <= 180.0f * ui_scale()) {
                 enter_local_view_from_system_map();
                 return;
             }
@@ -718,11 +801,21 @@ private:
 
     // Обновляет положение камеры
     void update_camera(double dt) {
+        if (camera.mode == CameraMode::FollowStation
+            && simulation_state.station().current_system_id
+                != simulation_state.active_star_system_id_value()) {
+            follow_ship();
+            show_status("Станция находится в другой звёздной системе");
+        }
+
         // Ищем положение ракеты, если камера следит за ней
         std::optional<sim::Vec2> missile_position;
         if (camera.mode == CameraMode::FollowMissile && camera.followed_missile) {
             if (const auto* missile = simulation_state.find_missile(*camera.followed_missile)) {
-                missile_position = missile->body.position;
+                if (missile->current_system_id
+                    == simulation_state.active_star_system_id_value()) {
+                    missile_position = missile->body.position;
+                }
             }
         }
 
@@ -784,6 +877,10 @@ private:
                 && event.mouseButton.button == sf::Mouse::Left) {
                 // Панель и РЛС имеют приоритет над выбором в мире
                 const sf::Vector2i point(event.mouseButton.x, event.mouseButton.y);
+                if (handle_route_preview_panel_click(point)) {
+                    continue;
+                }
+
                 if (strategic_map_visible()) {
                     handle_strategic_map_click(point);
                 } else if (!handle_missile_panel_click(point) && !handle_radar_click(point)) {
@@ -819,6 +916,46 @@ private:
 
     bool route_preview_active() const {
         return !pending_routes.empty();
+    }
+
+    sf::FloatRect route_preview_panel_bounds() const {
+        const float scale = ui_scale();
+        const float width = 520.0f * scale;
+        const float height = (78.0f + 58.0f * pending_routes.size()) * scale;
+
+        return {
+            window.getSize().x - width - 14.0f * scale,
+            86.0f * scale,
+            width,
+            height
+        };
+    }
+
+    bool handle_route_preview_panel_click(sf::Vector2i mouse) {
+        if (!route_preview_active()) {
+            return false;
+        }
+
+        const sf::FloatRect bounds = route_preview_panel_bounds();
+        const sf::Vector2f point(
+            static_cast<float>(mouse.x),
+            static_cast<float>(mouse.y)
+        );
+
+        if (!bounds.contains(point)) {
+            return false;
+        }
+
+        const float first_row = bounds.top + 54.0f * ui_scale();
+        const int row = static_cast<int>(
+            (point.y - first_row) / (58.0f * ui_scale())
+        );
+
+        if (row >= 0 && static_cast<std::size_t>(row) < pending_routes.size()) {
+            select_pending_route(static_cast<std::size_t>(row));
+        }
+
+        return true;
     }
 
     void clear_route_preview() {
@@ -962,8 +1099,13 @@ private:
                 ? "Стыковка выполнена" : "Отстыковка выполнена");
         }
         if (key == sf::Keyboard::O) {
-            camera.follow_station(simulation_state.station().structural_origin());
-            show_status("Камера: СТАНЦИЯ");
+            if (simulation_state.station().current_system_id
+                == simulation_state.active_star_system_id_value()) {
+                camera.follow_station(simulation_state.station().structural_origin());
+                show_status("Камера: СТАНЦИЯ");
+            } else {
+                show_status("Станция находится в другой звёздной системе");
+            }
         }
 
         if (key == sf::Keyboard::Home) return_to_ship();
@@ -1048,11 +1190,12 @@ private:
         }
 
         if (!show_strategic_map) {
-            if (solar_local) {
+            if (simulation_state.station().current_system_id
+                == simulation_state.active_star_system_id_value()) {
                 draw_station();
-                draw_asteroids();
             }
 
+            draw_asteroids();
             draw_missiles();
             draw_projectiles();
             draw_effect_particles();
@@ -1065,7 +1208,7 @@ private:
             draw_debug_world_overlay();
         }
         // Интерфейс всегда остается поверх игрового мира
-        if (!show_strategic_map && solar_local) {
+        if (!show_strategic_map) {
             draw_radar();
         }
         draw_hud();
@@ -1088,13 +1231,7 @@ private:
 
     // Рисует только локальные детали Сатурна: кольцо A и орбиту Пана
     void draw_saturn_local_details() {
-        const sim::StarSystem* map_system = strategic_system();
-
-        if (!map_system) {
-            return;
-        }
-
-        const sim::StarSystem& system = *map_system;
+        const sim::StarSystem& system = simulation_state.active_star_system();
         const auto saturn = std::find_if(
             system.celestial_bodies.begin(),
             system.celestial_bodies.end(),
@@ -1616,10 +1753,8 @@ private:
     const sim::NavigationBeacon* interstellar_beacon_for_system(
         const sim::StarSystem& system
     ) const {
-        const std::string expected_name = system.name + ": interstellar beacon 1";
-
         for (const sim::NavigationBeacon& beacon : system.navigation_beacons) {
-            if (beacon.name == expected_name || is_interstellar_beacon(beacon)) {
+            if (is_interstellar_beacon(beacon)) {
                 return &beacon;
             }
         }
@@ -1950,6 +2085,10 @@ private:
         }
 
         for (const sim::RouteEdge& edge : graph.edges()) {
+            if (edge.from_node_id > edge.to_node_id) {
+                continue;
+            }
+
             const sim::RouteNode* from_node = graph.find_node(edge.from_node_id);
             const sim::RouteNode* to_node = graph.find_node(edge.to_node_id);
 
@@ -1987,7 +2126,11 @@ private:
                 bool alternative = false;
 
                 for (std::size_t index = 0; index < pending_routes.size(); index++) {
-                    if (!route_has_edge(pending_routes[index], from_beacon->id, to_beacon->id)) {
+                    if (!route_has_undirected_edge(
+                        pending_routes[index],
+                        from_beacon->id,
+                        to_beacon->id
+                    )) {
                         continue;
                     }
 
@@ -2008,7 +2151,11 @@ private:
                     color = sf::Color(100, 190, 235, 105);
                     important_edge = true;
                 }
-            } else if (route && route_has_edge(*route, from_beacon->id, to_beacon->id)) {
+            } else if (route && route_has_undirected_edge(
+                *route,
+                from_beacon->id,
+                to_beacon->id
+            )) {
                 const sf::Uint8 alpha = static_cast<sf::Uint8>(
                     150 + 80 * (0.5 + 0.5 * std::sin(visual_time * 5.0))
                 );
@@ -2397,9 +2544,9 @@ private:
                 }
             }
 
-            if (warp.current_route_index + 1 < warp.route_beacon_ids.size()) {
+            if (warp.current_route_index + 1 < warp.route.beacon_ids.size()) {
                 const sim::NavigationBeacon* target = simulation_state.find_beacon(
-                    warp.route_beacon_ids[warp.current_route_index + 1]
+                    warp.route.beacon_ids[warp.current_route_index + 1]
                 );
 
                 if (target) {
@@ -2636,7 +2783,13 @@ private:
 
     // Рисует коллайдеры объектов
     void draw_debug_entity_colliders() {
+        const std::uint32_t system_id = simulation_state.active_star_system_id_value();
+
         for (const sim::Spacecraft& ship : simulation_state.spacecrafts()) {
+            if (ship.current_system_id != system_id) {
+                continue;
+            }
+
             for (const sim::CircleCollider& collider : ship.colliders) {
                 draw_debug_circle(
                     ship.body.position + sim::rotated(
@@ -2652,6 +2805,10 @@ private:
         }
 
         for (const sim::Asteroid& asteroid : simulation_state.asteroids()) {
+            if (asteroid.current_system_id != system_id) {
+                continue;
+            }
+
             const sf::Color color = asteroid.motion == sim::AsteroidMotion::Static
                 ? sf::Color(185, 195, 195, 210)
                 : asteroid.motion == sim::AsteroidMotion::Inertial
@@ -2662,6 +2819,10 @@ private:
         }
 
         for (const sim::Missile& missile : simulation_state.missiles()) {
+            if (missile.current_system_id != system_id) {
+                continue;
+            }
+
             draw_debug_circle(
                 missile.body.position,
                 missile.collision_radius,
@@ -2670,6 +2831,10 @@ private:
         }
 
         for (const sim::Projectile& projectile : simulation_state.projectiles()) {
+            if (projectile.current_system_id != system_id) {
+                continue;
+            }
+
             draw_debug_circle(
                 projectile.body.position,
                 projectile.radius,
@@ -2745,13 +2910,17 @@ private:
                 *camera.followed_missile
             );
 
-            if (missile) {
+            if (missile && missile->current_system_id
+                == simulation_state.active_star_system_id_value()) {
                 position = missile->body.position;
                 velocity = missile->body.velocity;
             }
         } else if (camera.mode == CameraMode::FollowStation) {
-            position = simulation_state.station().structural_origin();
-            velocity = simulation_state.station().body.velocity;
+            if (simulation_state.station().current_system_id
+                == simulation_state.active_star_system_id_value()) {
+                position = simulation_state.station().structural_origin();
+                velocity = simulation_state.station().body.velocity;
+            }
         }
 
         if (!position || !velocity) {
@@ -2780,16 +2949,21 @@ private:
 
     // Рисует диагностический слой F1
     void draw_debug_world_overlay() {
-        for (const sim::GravitySource& source
-             : simulation_state.gravity_sources_value()) {
-            draw_debug_circle(
-                source.position,
-                source.radius,
-                sf::Color(255, 75, 75, 210)
-            );
+        if (active_system_is_solar()) {
+            for (const sim::GravitySource& source
+                 : simulation_state.gravity_sources_value()) {
+                draw_debug_circle(
+                    source.position,
+                    source.radius,
+                    sf::Color(255, 75, 75, 210)
+                );
+            }
         }
 
-        draw_debug_station_geometry();
+        if (simulation_state.station().current_system_id
+            == simulation_state.active_star_system_id_value()) {
+            draw_debug_station_geometry();
+        }
         draw_debug_entity_colliders();
         draw_debug_velocity_vectors();
     }
@@ -2916,6 +3090,11 @@ private:
     // Рисует частицы ударов и разрушений
     void draw_effect_particles() {
         for (const auto& particle : particles) {
+            if (particle.current_system_id
+                != simulation_state.active_star_system_id_value()) {
+                continue;
+            }
+
             const double remaining = sim::clamp(1.0 - particle.age / particle.lifetime, 0.0, 1.0);
             const float radius = std::max(0.8f,
                 static_cast<float>(particle.size * zoom * (0.4 + 0.6 * remaining)));
@@ -3487,6 +3666,21 @@ private:
         const auto& st = simulation_state.station_telemetry_value();
         const double stationkeeping_acceleration = st.stationkeeping_force.length()
             / std::max(simulation_state.station().body.mass, 1.0);
+        const std::uint32_t system_id = simulation_state.active_star_system_id_value();
+        const std::size_t asteroid_count = static_cast<std::size_t>(std::count_if(
+            simulation_state.asteroids().begin(),
+            simulation_state.asteroids().end(),
+            [system_id](const sim::Asteroid& asteroid) {
+                return asteroid.current_system_id == system_id;
+            }
+        ));
+        const std::size_t projectile_count = static_cast<std::size_t>(std::count_if(
+            simulation_state.projectiles().begin(),
+            simulation_state.projectiles().end(),
+            [system_id](const sim::Projectile& projectile) {
+                return projectile.current_system_id == system_id;
+            }
+        ));
         const std::array<std::string, 12> lines{{
             "F1 — ДИАГНОСТИКА",
             "Сила: " + engineering(t.net_force.length(), "N"),
@@ -3508,9 +3702,9 @@ private:
                 + " тыс. т",
             "Орбита a/e: " + fixed(st.orbit.semi_major_axis / 1.0e3, 3)
                 + " км / " + fixed(st.orbit.eccentricity, 8),
-            "Объекты A/M/P: " + std::to_string(simulation_state.asteroids().size()) + "/"
-                + std::to_string(simulation_state.missiles().size()) + "/"
-                + std::to_string(simulation_state.projectiles().size()) + "  FPS " + fixed(frames_per_second, 0)
+            "Объекты A/M/P: " + std::to_string(asteroid_count) + "/"
+                + std::to_string(active_system_missile_count()) + "/"
+                + std::to_string(projectile_count) + "  FPS " + fixed(frames_per_second, 0)
         }};
         for (std::size_t i = 0; i < lines.size(); ++i) {
             draw_text(lines[i], x + 12.0f * scale, y + (8.0f + i * 25.0f) * scale,
@@ -3565,7 +3759,7 @@ private:
     sf::FloatRect missile_panel_bounds() const {
         const float scale = ui_scale();
         const float width = 450.0f * scale;
-        const float height = (42.0f + 24.0f * simulation_state.missiles().size()) * scale;
+        const float height = (42.0f + 24.0f * active_system_missile_count()) * scale;
         const float target_x = window.getSize().x - width - 12.0f * scale;
         const float x = target_x + static_cast<float>((1.0 - missile_panel_open) * (width + 20.0));
         const float y = std::max(320.0f * scale, window.getSize().y - height - 18.0f * scale);
@@ -3574,7 +3768,7 @@ private:
 
     // Переключает камеру на выбранную ракету
     bool handle_missile_panel_click(sf::Vector2i mouse) {
-        if (missile_panel_open < 0.55 || simulation_state.missiles().empty()) return false;
+        if (missile_panel_open < 0.55 || active_system_missile_count() == 0) return false;
         const sf::FloatRect bounds = missile_panel_bounds();
         const sf::Vector2f point(static_cast<float>(mouse.x), static_cast<float>(mouse.y));
         if (!bounds.contains(point)) return false;
@@ -3583,9 +3777,8 @@ private:
         if (row >= 0) {
             const std::size_t missile_index = static_cast<std::size_t>(row);
 
-            if (missile_index < simulation_state.missiles().size()) {
-                const auto& missile = simulation_state.missiles()[missile_index];
-                camera.follow_missile(missile.id, missile.body.position);
+            if (const sim::Missile* missile = active_system_missile_at(missile_index)) {
+                camera.follow_missile(missile->id, missile->body.position);
             }
         }
         return true;
@@ -3593,19 +3786,25 @@ private:
 
     // Рисует панель активных ракет
     void draw_missile_panel() {
-        if (missile_panel_open <= 0.01 || simulation_state.missiles().empty()) return;
+        const std::size_t missile_count = active_system_missile_count();
+
+        if (missile_panel_open <= 0.01 || missile_count == 0) return;
         const float scale = ui_scale();
         const sf::FloatRect bounds = missile_panel_bounds();
         draw_panel(bounds.left, bounds.top, bounds.width, bounds.height, sf::Color(8, 15, 28, 235));
         draw_text("АКТИВНЫЕ РАКЕТЫ [M]", bounds.left + 10.0f * scale,
                  bounds.top + 8.0f * scale, 15.0f * scale,
                  sf::Color(95, 220, 255));
-        for (std::size_t i = 0; i < simulation_state.missiles().size(); ++i) {
-            const auto& missile = simulation_state.missiles()[i];
+        for (std::size_t i = 0; i < missile_count; ++i) {
+            const sim::Missile* missile_pointer = active_system_missile_at(i);
+
+            if (!missile_pointer) {
+                continue;
+            }
+
+            const sim::Missile& missile = *missile_pointer;
             const float y = bounds.top + (40.0f + i * 24.0f) * scale;
-            const double initial_fuel = missile.heavy_sprite
-                ? (missile.type == sim::MissileType::Homing ? 23'000.0 : 12'000.0)
-                : (missile.type == sim::MissileType::Homing ? 210.0 : 130.0);
+            const double initial_fuel = std::max(missile.initial_fuel_mass, 1e-9);
             const std::string state = missile.guidance_state == sim::GuidanceState::Tracking ? "TRACKING"
                 : missile.guidance_state == sim::GuidanceState::Lost ? "LOST"
                 : missile.actual_thrust > 0.0 ? "BOOST" : "BALLISTIC";
@@ -3625,10 +3824,11 @@ private:
         }
 
         const float scale = ui_scale();
-        const float width = 520.0f * scale;
-        const float height = (78.0f + 58.0f * pending_routes.size()) * scale;
-        const float x = window.getSize().x - width - 14.0f * scale;
-        const float y = 86.0f * scale;
+        const sf::FloatRect bounds = route_preview_panel_bounds();
+        const float width = bounds.width;
+        const float height = bounds.height;
+        const float x = bounds.left;
+        const float y = bounds.top;
 
         draw_panel(x, y, width, height, sf::Color(8, 15, 28, 238));
         draw_text(
@@ -3689,6 +3889,7 @@ private:
     sf::RenderWindow window;
     sim::Simulation simulation_state;
     CameraController camera;
+    std::filesystem::path executable_directory;
     sf::Font font;
     sf::Texture interceptor_texture;
     sf::Texture cruiser_texture;
@@ -3739,9 +3940,12 @@ private:
 };
 
 // Запускает приложение и обрабатывает ошибки
-int main() {
+int main(int argument_count, char* arguments[]) {
     try {
-        Application application;
+        const std::filesystem::path executable_path = argument_count > 0
+            ? arguments[0]
+            : "space_sim";
+        Application application(executable_path);
         return application.run();
     } catch (const std::exception& error) {
         std::cerr << "Fatal error: " << error.what() << '\n';
