@@ -16,37 +16,55 @@ enum class CameraMode {
 struct CameraController {
     CameraMode mode{CameraMode::FollowShip};
     sim::Vec2 position{};
+    std::uint32_t viewed_system_id{0};
     std::optional<std::uint32_t> followed_missile;
+    std::optional<std::uint32_t> followed_station;
 
-    void follow_ship(const sim::Vec2& ship_position) {
+    void follow_ship(
+        std::uint32_t system_id,
+        const sim::Vec2& ship_position
+    ) {
         mode = CameraMode::FollowShip;
+        viewed_system_id = system_id;
         followed_missile.reset();
+        followed_station.reset();
         position = ship_position;
     }
 
     void enter_free_mode() {
         mode = CameraMode::Free;
         followed_missile.reset();
+        followed_station.reset();
     }
 
     void follow_missile(
         std::uint32_t missile_id,
+        std::uint32_t system_id,
         const sim::Vec2& missile_position
     ) {
         mode = CameraMode::FollowMissile;
+        viewed_system_id = system_id;
         followed_missile = missile_id;
+        followed_station.reset();
         position = missile_position;
     }
 
-    void follow_station(const sim::Vec2& station_position) {
+    void follow_station(
+        std::uint32_t station_id,
+        std::uint32_t system_id,
+        const sim::Vec2& station_position
+    ) {
         mode = CameraMode::FollowStation;
+        viewed_system_id = system_id;
         followed_missile.reset();
+        followed_station = station_id;
         position = station_position;
     }
 
     void show_strategic_map(const sim::Vec2& map_center) {
         mode = CameraMode::StrategicMap;
         followed_missile.reset();
+        followed_station.reset();
         position = map_center;
     }
 

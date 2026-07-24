@@ -2,6 +2,7 @@
 
 #include "sim/Physics.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -61,12 +62,34 @@ struct NavigationBeacon {
     bool jump_available{true};
 };
 
+struct AsteroidFieldProfile {
+    std::size_t target_population{60};
+    std::size_t maximum_population{80};
+    double minimum_radius{7.0};
+    double maximum_radius{22.0};
+    double minimum_density{700.0};
+    double maximum_density{3'000.0};
+    double minimum_added_speed{8.0};
+    double maximum_added_speed{45.0};
+    double static_share{1.0 / 3.0};
+    double inertial_share{1.0 / 3.0};
+    double gravitating_share{1.0 / 3.0};
+    double minimum_spawn_distance{1'000.0};
+    double maximum_spawn_distance{12'000.0};
+    double cleanup_distance{25'000.0};
+    double maximum_visible_radius{8'000.0};
+    double maintenance_interval{0.5};
+    std::size_t maximum_spawn_per_update{4};
+};
+
 struct StarSystem {
     std::uint32_t id{0};
     std::string name;
     Vec2 interstellar_position_ly;
     std::vector<CelestialBody> celestial_bodies;
     std::vector<NavigationBeacon> navigation_beacons;
+    AsteroidFieldProfile asteroid_field;
+    double last_asteroid_maintenance_time{-1'000.0};
 };
 
 class OrbitalMotionSystem {

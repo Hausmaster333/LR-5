@@ -1,0 +1,600 @@
+#include "app/Application.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <optional>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+// Рисует UTF-8 текст
+void Application::draw_text(const std::string& text, float x, float y, float size,
+              sf::Color color) {
+    if (!font_loaded) return;
+    sf::Text drawable;
+    drawable.setFont(font);
+    drawable.setString(utf8(text));
+    drawable.setCharacterSize(static_cast<unsigned>(size));
+    drawable.setFillColor(color);
+    drawable.setPosition(x, y);
+    window.draw(drawable);
+}
+
+// Рисует панель интерфейса
+void Application::draw_panel(float x, float y, float width, float height, sf::Color color) {
+    sf::RectangleShape panel({width, height});
+    panel.setPosition(x, y);
+    panel.setFillColor(color);
+    panel.setOutlineThickness(1.0f);
+    panel.setOutlineColor(sf::Color(60, 105, 135, 190));
+    window.draw(panel);
+}
+
+sf::FloatRect Application::route_preview_panel_bounds() const {
+    const float scale = ui_scale();
+    const float width = 520.0f * scale;
+    const float height = (78.0f + 58.0f * pending_routes.size()) * scale;
+
+    return {
+        window.getSize().x - width - 14.0f * scale,
+        86.0f * scale,
+        width,
+        height
+    };
+}
+
+// Возвращает границы панели РЛС
+sf::FloatRect Application::radar_bounds() const {
+    const float scale = ui_scale();
+    const float size = 300.0f * scale;
+
+    return {static_cast<float>(window.getSize().x) - size - 12.0f * scale, 12.0f * scale, size, size};
+}
+
+// Проецирует мировую точку на РЛС
+std::optional<sf::Vector2f> Application::radar_position(const sim::Vec2& world) const {
+    const double range = simulation_state.active_spacecraft().radar_range;
+    const sim::Vec2 relative = world - simulation_state.active_spacecraft().body.position;
+
+    if (relative.length_squared() > range * range) return std::nullopt;
+
+    const sf::FloatRect bounds = radar_bounds();
+    const sf::Vector2f center(bounds.left + bounds.width * 0.5f, bounds.top + bounds.height * 0.5f);
+    const double scale = bounds.width * 0.46 / range;
+
+    return sf::Vector2f(
+        static_cast<float>(center.x + relative.x * scale),
+        static_cast<float>(center.y - relative.y * scale)
+    );
+}
+
+// Рисует отметку на РЛС
+void Application::draw_radar_blip(const sim::Vec2& world, float radius, sf::Color color) {
+    const auto position = radar_position(world);
+    if (!position) return;
+
+    sf::CircleShape blip(radius * ui_scale(), 16);
+    blip.setOrigin(blip.getRadius(), blip.getRadius());
+    blip.setPosition(*position);
+    blip.setFillColor(color);
+    window.draw(blip, sf::BlendAdd);
+}
+
+// Рисует РЛС и ее контакты
+void Application::draw_radar() {
+    const sf::FloatRect bounds = radar_bounds();
+    const sf::Vector2f center(bounds.left + bounds.width * 0.5f, bounds.top + bounds.height * 0.5f);
+    const float radius = bounds.width * 0.47f;
+    // Рисуем экран и кольца дальности
+    sf::CircleShape screen(radius, 96);
+    screen.setOrigin(radius, radius);
+    screen.setPosition(center);
+    screen.setFillColor(sf::Color(5, 26, 22, 225));
+    screen.setOutlineThickness(2.0f);
+    screen.setOutlineColor(sf::Color(70, 190, 130));
+    window.draw(screen);
+    for (int i = 1; i <= 4; ++i) {
+        sf::CircleShape ring(radius * i / 4.0f, 72);
+        ring.setOrigin(ring.getRadius(), ring.getRadius());
+        ring.setPosition(center);
+        ring.setFillColor(sf::Color::Transparent);
+        ring.setOutlineThickness(1.0f);
+        ring.setOutlineColor(sf::Color(55, 150, 105, 65));
+        window.draw(ring);
+    }
+    // Шлейф лучей имитирует вращающийся сканер
+    const double scan = visual_time * 1.8;
+    for (int i = 14; i >= 0; --i) {
+        const double angle = scan - i * 0.04;
+        const sf::Vertex ray[]{sf::Vertex(center, sf::Color(60, 255, 155, 12)),
+            sf::Vertex({center.x + static_cast<float>(std::cos(angle) * radius),
+                        center.y + static_cast<float>(std::sin(angle) * radius)},
+                       sf::Color(60, 255, 155, static_cast<sf::Uint8>(35 + (14 - i) * 8)))};
+        window.draw(ray, 2, sf::Lines, sf::BlendAdd);
+    }
+
+    // Наносим станцию, корабли, цели и боеприпасы
+    const std::uint32_t active_system_id = simulation_state.active_spacecraft()
+        .current_system_id;
+
+    for (const sim::OrbitalStation& station : simulation_state.stations()) {
+        if (station.current_system_id != active_system_id) {
+            continue;
+        }
+
+        draw_radar_blip(station.body.position, 5.0f, sf::Color(180, 130, 255));
+
+        for (const auto& port : station.ports) {
+            if (port.occupied_ship) {
+                draw_radar_blip(
+                    station.world_point(port.local_position),
+                    2.0f,
+                    sf::Color(255, 165, 65)
+                );
+            }
+        }
+    }
+    for (const auto& ship : simulation_state.spacecrafts()) {
+        if (ship.current_system_id == simulation_state.active_star_system_id_value()
+            && ship.id != simulation_state.active_spacecraft_id_value()) {
+            draw_radar_blip(ship.body.position, 3.4f, sf::Color(105, 225, 255));
+        }
+    }
+    for (const auto& asteroid : simulation_state.asteroids()) {
+        if (asteroid.current_system_id != simulation_state.active_star_system_id_value()) {
+            continue;
+        }
+
+        const bool selected = simulation_state.selected_target() == asteroid.id;
+        const sf::Color color = selected ? sf::Color(255, 75, 70)
+            : asteroid.motion == sim::AsteroidMotion::Static ? sf::Color(155, 180, 165)
+            : asteroid.motion == sim::AsteroidMotion::Inertial ? sf::Color(255, 180, 75)
+            : sf::Color(75, 210, 235);
+        draw_radar_blip(asteroid.body.position, selected ? 3.7f : 2.1f, color);
+    }
+    for (const auto& missile : simulation_state.missiles()) {
+        if (missile.current_system_id != simulation_state.active_star_system_id_value()) {
+            continue;
+        }
+
+        draw_radar_blip(missile.body.position, 1.8f, sf::Color(90, 230, 255));
+    }
+    for (const auto& projectile : simulation_state.projectiles()) {
+        if (projectile.current_system_id != simulation_state.active_star_system_id_value()) {
+            continue;
+        }
+
+        draw_radar_blip(projectile.body.position, 1.3f, sf::Color(235, 250, 255));
+    }
+    sf::ConvexShape own(3);
+    own.setPoint(0, {center.x + 7.0f * ui_scale(), center.y});
+    own.setPoint(1, {center.x - 5.0f * ui_scale(), center.y - 5.0f * ui_scale()});
+    own.setPoint(2, {center.x - 5.0f * ui_scale(), center.y + 5.0f * ui_scale()});
+    own.setFillColor(sf::Color(120, 255, 185));
+    window.draw(own);
+    draw_text("РЛС " + fixed(simulation_state.active_spacecraft().radar_range / 1'000.0, 0)
+             + " км", bounds.left + 9.0f * ui_scale(), bounds.top + 7.0f * ui_scale(),
+             14.0f * ui_scale(), sf::Color(120, 245, 180));
+}
+
+// Возвращает имя режима камеры
+std::string Application::camera_label() const {
+    if (camera.mode == CameraMode::FollowShip) return "КОРАБЛЬ";
+    if (camera.mode == CameraMode::FollowStation) return "СТАНЦИЯ";
+    if (camera.mode == CameraMode::FollowMissile) return "РАКЕТА";
+    if (camera.mode == CameraMode::StrategicMap
+        && strategic_map_level == StrategicMapLevel::StarSystem) return "СИСТЕМА";
+    if (camera.mode == CameraMode::StrategicMap
+        && strategic_map_level == StrategicMapLevel::Galaxy) return "ГАЛАКТИКА";
+    if (camera.mode == CameraMode::StrategicMap) return "ВСЕЛЕННАЯ";
+    return "СВОБОДНАЯ";
+}
+
+// Рисует телеметрию станции
+void Application::draw_station_hud() {
+    const sim::OrbitalStation* station_pointer = camera.followed_station
+        ? simulation_state.find_station(*camera.followed_station)
+        : nullptr;
+
+    if (!station_pointer) {
+        return;
+    }
+
+    const sim::OrbitalStation& station = *station_pointer;
+    const sim::StationTelemetry& telemetry = station.telemetry;
+    const sim::Spacecraft& active_ship = simulation_state.active_spacecraft();
+    const float scale = ui_scale();
+    const float x = 12.0f * scale;
+    const float y = 12.0f * scale;
+    const float width = 445.0f * scale;
+    const float height = 279.0f * scale;
+
+    draw_panel(x, y, width, height, sf::Color(9, 15, 28, 225));
+
+    const auto line = [&](const std::string& text, int index, sf::Color color) {
+        draw_text(text, x + 12.0f * scale, y + (10.0f + index * 23.0f) * scale, 15.0f * scale, color);
+    };
+
+    line(station.name + " — КАМЕРА [O]", 0, sf::Color(120, 225, 255));
+    line("Масса комплекса: " + fixed(station.body.mass / 1.0e9, 3) + " млн т", 1, sf::Color(210, 220, 235));
+    line("Топливо коррекции: " + fixed(station.stationkeeping_fuel_mass / 1.0e9, 3) + " млн т", 2, sf::Color(210, 220, 235));
+    line("Абсолютная скорость: " + fixed(station.body.velocity.length(), 2) + " м/с", 3, sf::Color(210, 220, 235));
+    line("Угол / ω: " + fixed(station.body.angle * 180.0 / sim::constants::pi, 3) + "° / "
+        + fixed(station.body.angular_velocity * 180.0  / sim::constants::pi, 4) + "°/с", 4, sf::Color(210, 220, 235));
+    line("Stationkeeping: "
+         + std::string(stationkeeping_name(telemetry.stationkeeping_state)),
+         5, telemetry.stationkeeping_state == sim::StationkeepingState::Correcting
+         ? sf::Color(255, 210, 90) : sf::Color(120, 235, 155));
+    line("Орбита a/e: " + fixed(telemetry.orbit.semi_major_axis / 1.0e3, 3)
+         + " км / " + fixed(telemetry.orbit.eccentricity, 8),
+         6, sf::Color(210, 220, 235));
+    line("Стабилизация: " + engineering(
+             telemetry.attitude_control_torque, "N·m"
+         ) + " / " + fixed(telemetry.attitude_control_mass_flow, 3)
+         + " кг/с", 7, sf::Color(180, 205, 235));
+    line("Активный корабль: " + std::string(class_name(active_ship.spacecraft_class)),
+         8, sf::Color(165, 185, 210));
+    line("Home — корабль, Tab — сменить управление, K — коррекция",
+         9, sf::Color(155, 175, 200));
+
+    if (diagnostics_visible) draw_diagnostics();
+    if (help_visible) draw_help();
+    if (paused) draw_centered("ПАУЗА", sf::Color(255, 220, 90));
+    if (!active_ship.alive()) {
+        draw_centered("КОРАБЛЬ УНИЧТОЖЕН — TAB ИЛИ R", sf::Color(255, 85, 65));
+    }
+
+    if (status_timer > 0.0) {
+        draw_text(
+            status_message,
+            x + width + 12.0f * scale,
+            y,
+            16.0f * scale,
+            sf::Color(255, 215, 95)
+        );
+    }
+}
+
+// Рисует HUD корабля
+void Application::draw_hud() {
+    if (camera.mode == CameraMode::FollowStation) {
+        draw_station_hud();
+        return;
+    }
+
+    const auto& ship = simulation_state.active_spacecraft();
+    const float scale = ui_scale();
+    const float x = 12.0f * scale;
+    const float y = 12.0f * scale;
+    const float width = 430.0f * scale;
+    const float height = 370.0f * scale;
+    draw_panel(x, y, width, height, sf::Color(9, 15, 28, 225));
+    const auto line = [&](const std::string& text, int index, sf::Color color = sf::Color(210, 220, 235)) {
+        draw_text(text, x + 12.0f * scale, y + (10.0f + index * 23.0f) * scale,
+                 15.0f * scale, color);
+    };
+    line(std::string(class_name(ship.spacecraft_class)) + "  [TAB]", 0, sf::Color(105, 215, 255));
+    line("HP: " + fixed(ship.hit_points, 0) + " / " + fixed(ship.maximum_hit_points, 0), 1,
+         ship.hit_points > ship.maximum_hit_points * 0.3 ? sf::Color(130, 235, 145)
+                                                      : sf::Color(255, 90, 90));
+    line("Масса: " + fixed(ship.total_mass() / 1000.0, 2) + " т", 2);
+    line("Топливо: " + fixed(ship.fuel_mass / 1000.0, 2) + " / "
+         + fixed(ship.maximum_fuel_mass / 1000.0, 2) + " т", 3);
+    const double displayed_speed = ship.body.velocity.length();
+    const sim::Vec2 circular_velocity = simulation_state.circular_orbit_velocity_at(
+        ship.body.position
+    );
+    const double circular_speed = circular_velocity.length();
+    const double circular_error = (
+        ship.body.velocity - circular_velocity
+    ).length();
+    line("Абсолютная скорость: " + fixed(displayed_speed, 1) + " м/с", 4);
+    line("Боезапас: STD " + std::to_string(ship.standard_ammo)
+         + "  HOM " + std::to_string(ship.homing_ammo)
+         + (ship.spacecraft_class != sim::SpacecraftClass::Interceptor
+            ? "  RG " + std::to_string(ship.railgun_ammo) : ""), 5);
+    line(std::string("Оружие [1/2/3]: ") + weapon_name(ship.selected_weapon), 6,
+         ship.selected_weapon == sim::WeaponType::Railgun ? sf::Color(170, 220, 255)
+         : ship.selected_weapon == sim::WeaponType::HomingMissile ? sf::Color(65, 235, 255)
+                                                                  : sf::Color(255, 205, 75));
+    std::string target = "Цель: нет";
+    if (simulation_state.selected_target()) target = "Цель #" + std::to_string(*simulation_state.selected_target())
+        + "  " + fixed(simulation_state.selected_target_distance() / 1000.0, 2) + " км  "
+        + (simulation_state.selected_target_in_range() ? "LOCKED" : "OUT OF RANGE");
+    line(target, 7, simulation_state.selected_target_in_range() ? sf::Color(70, 225, 255)
+                                                        : sf::Color(180, 175, 160));
+    const sim::DockingSolution docking = simulation_state.docking_solution();
+    if (ship.docked()) {
+        line("СТЫКОВКА: ЗАФИКСИРОВАН", 8, sf::Color(80, 245, 135));
+    } else if (docking.has_port) {
+        const bool capture_zone = docking.distance <= 250.0
+            && docking.relative_speed <= 25.0
+            && docking.relative_angular_speed <= 20.0
+                * sim::constants::pi / 180.0
+            && docking.orientation_error <= 75.0 * sim::constants::pi / 180.0;
+        std::string docking_text = "Док " + std::to_string(docking.port_id)
+            + ": D " + fixed(docking.distance, 0) + "м  V "
+            + fixed(docking.relative_speed, 1) + "  A "
+            + fixed(docking.orientation_error * 180.0 / sim::constants::pi, 1)
+            + "°  ω " + fixed(docking.relative_angular_speed * 180.0
+            / sim::constants::pi, 1) + "°/с";
+        if (ship.docking_assist) docking_text += "  SOFT CAPTURE";
+        else if (capture_zone) docking_text += "  [F] ЗАХВАТ";
+        line(docking_text, 8, docking.can_dock ? sf::Color(80, 245, 135)
+            : capture_zone ? sf::Color(80, 220, 255) : sf::Color(245, 195, 75));
+    } else line("Совместимый свободный док: нет", 8);
+    line("Vкруг: " + fixed(circular_speed, 1) + " м/с  Δv: "
+         + fixed(circular_error, 2) + " м/с", 9);
+    line("Warp: " + fixed(time_warp_values[time_warp_index], 2) + "x  T: "
+         + fixed(simulation_state.time(), 1) + " с", 10,
+         sf::Color(120, 225, 255));
+    const auto warp_duration = [&]() {
+        if (ship.warp_drive.state == sim::WarpState::Preparing) return ship.warp_drive.preparation_duration;
+        if (ship.warp_drive.state == sim::WarpState::Opening) return ship.warp_drive.opening_duration;
+        if (ship.warp_drive.state == sim::WarpState::Transit) return ship.warp_drive.transit_duration;
+        if (ship.warp_drive.state == sim::WarpState::Exiting) return ship.warp_drive.exit_duration;
+        if (ship.warp_drive.state == sim::WarpState::Cooldown) return ship.warp_drive.cooldown_duration;
+        return 1.0;
+    };
+    const double warp_progress = ship.warp_drive.active()
+        ? 100.0 * sim::clamp(ship.warp_drive.state_timer / warp_duration(), 0.0, 1.0)
+        : 0.0;
+    const std::string warp_text = ship.warp_drive.active()
+        ? "Варп-прыжок: " + std::string(warp_state_name(ship.warp_drive.state))
+            + " " + fixed(warp_progress, 0) + "%"
+        : "Варп-прыжок: IDLE";
+    line(warp_text, 11,
+         ship.warp_drive.active() ? sf::Color(95, 235, 255) : sf::Color(160, 175, 190));
+    const sim::StarSystem* viewed_system = simulation_state.find_star_system(
+        camera.viewed_system_id
+    );
+    const sim::StarSystem* controlled_system = simulation_state.find_star_system(
+        ship.current_system_id
+    );
+    const std::string context = viewed_system && controlled_system
+        && viewed_system->id != controlled_system->id
+        ? "Наблюдение: " + viewed_system->name
+            + " / Управление: " + controlled_system->name
+        : "Камера: " + camera_label();
+    line(context + "  Счёт: " + std::to_string(simulation_state.score()), 12);
+    line("W/Q/E тяга, S реверс, Space огонь, F стыковка, K коррекция", 13,
+         sf::Color(155, 175, 200));
+    line("Home корабль, O станция, C камера, V система, B карта, H помощь", 14,
+         sf::Color(155, 175, 200));
+
+    if (diagnostics_visible) draw_diagnostics();
+    if (help_visible) draw_help();
+    if (paused) draw_centered("ПАУЗА", sf::Color(255, 220, 90));
+    if (!ship.alive()) draw_centered("КОРАБЛЬ УНИЧТОЖЕН — TAB ИЛИ R",
+                                    sf::Color(255, 85, 65));
+    if (status_timer > 0.0) {
+        draw_text(status_message, x + width + 12.0f * scale, y, 16.0f * scale,
+                 sf::Color(255, 215, 95));
+    }
+}
+
+// Рисует панель диагностики
+void Application::draw_diagnostics() {
+    const float scale = ui_scale();
+    const float width = 430.0f * scale;
+    const float x = window.getSize().x - width - 12.0f * scale;
+    const float y = 322.0f * scale;
+    draw_panel(x, y, width, 350.0f * scale, sf::Color(8, 14, 27, 230));
+    const auto& t = simulation_state.telemetry();
+    const sim::OrbitalStation* station = camera.followed_station
+        ? simulation_state.find_station(*camera.followed_station)
+        : simulation_state.find_nearest_station(
+            simulation_state.active_spacecraft().current_system_id,
+            simulation_state.active_spacecraft().body.position
+        );
+    const sim::StationTelemetry empty_station_telemetry;
+    const sim::StationTelemetry& st = station
+        ? station->telemetry
+        : empty_station_telemetry;
+    const double stationkeeping_acceleration = st.stationkeeping_force.length()
+        / std::max(station ? station->body.mass : 1.0, 1.0);
+    const std::uint32_t system_id = camera.viewed_system_id;
+    const std::size_t asteroid_count = static_cast<std::size_t>(std::count_if(
+        simulation_state.asteroids().begin(),
+        simulation_state.asteroids().end(),
+        [system_id](const sim::Asteroid& asteroid) {
+            return asteroid.current_system_id == system_id;
+        }
+    ));
+    const std::size_t projectile_count = static_cast<std::size_t>(std::count_if(
+        simulation_state.projectiles().begin(),
+        simulation_state.projectiles().end(),
+        [system_id](const sim::Projectile& projectile) {
+            return projectile.current_system_id == system_id;
+        }
+    ));
+    const std::array<std::string, 12> lines{{
+        "F1 — ДИАГНОСТИКА",
+        "Сила: " + engineering(t.net_force.length(), "N"),
+        "Ускорение: " + fixed(t.acceleration.length(), 5) + " м/с²",
+        "Момент: " + engineering(t.net_torque, "N·m"),
+        "Тяга W/Q/E/S: " + fixed(t.central_thrust / 1000.0, 0) + "/"
+            + fixed(t.left_thrust / 1000.0, 0) + "/" + fixed(t.right_thrust / 1000.0, 0)
+            + "/" + fixed(t.retro_thrust / 1000.0, 0) + " кН",
+        "Δg Сатурн/Пан: " + fixed(t.saturn_acceleration.length(), 7) + " / "
+            + fixed(t.pan_acceleration.length(), 10) + " м/с²",
+        "Stationkeeping: " + std::string(stationkeeping_name(st.stationkeeping_state))
+            + "  a=" + fixed(stationkeeping_acceleration, 6) + " м/с²",
+        "Тяга/расход: " + engineering(st.stationkeeping_force.length(), "N")
+            + " / " + fixed(st.stationkeeping_mass_flow, 3) + " кг/с",
+        "Ориентация: " + engineering(st.attitude_control_torque, "N·m")
+            + " / " + fixed(st.attitude_control_mass_flow, 3) + " кг/с",
+        "Топливо коррекции: "
+            + fixed(station ? station->stationkeeping_fuel_mass / 1.0e6 : 0.0, 2)
+            + " тыс. т",
+        "Орбита a/e: " + fixed(st.orbit.semi_major_axis / 1.0e3, 3)
+            + " км / " + fixed(st.orbit.eccentricity, 8),
+        "Объекты A/M/P: " + std::to_string(asteroid_count) + "/"
+            + std::to_string(active_system_missile_count()) + "/"
+            + std::to_string(projectile_count) + "  FPS " + fixed(frames_per_second, 0)
+    }};
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        draw_text(lines[i], x + 12.0f * scale, y + (8.0f + i * 25.0f) * scale,
+                 14.0f * scale, i == 0 ? sf::Color(110, 215, 255)
+                                                           : sf::Color(205, 215, 230));
+    }
+}
+
+// Рисует памятку по управлению
+void Application::draw_help() {
+    const float scale = ui_scale();
+    const float width = 690.0f * scale;
+    const float height = 345.0f * scale;
+    const float x = (window.getSize().x - width) * 0.5f;
+    const float y = (window.getSize().y - height) * 0.5f;
+    draw_panel(x, y, width, height, sf::Color(6, 12, 24, 245));
+    const std::array<std::string, 12> lines{{
+        "УПРАВЛЕНИЕ", "W — основные; Q/E — боковые; S — слабый реверс тех же кормовых двигателей",
+        "A/D — отклонение центрального сопла перехватчика или линкора",
+        "1/2/3 — STD/HOMING/RAILGUN; Space — огонь",
+        "ЛКМ — цель; цель можно выбрать непосредственно на РЛС",
+        "Tab — сменить корабль; войдите кормой в коридор и F — мягкий захват",
+        "Home — корабль; O — станция; C — свободная камера",
+        "ПКМ/стрелки — перемещение; колесо — масштаб; Ctrl+колесо — быстрый масштаб",
+        "V — карта системы; B — стратегическая карта; ЛКМ по маяку или системе — варианты",
+        ",/. или Numpad -/+ — warp 0.25x/1x/5x/20x/100x",
+        "K — stationkeeping; P — пауза; R — seed; N — новая сцена",
+        "F1 — телеметрия; H — закрыть помощь"
+    }};
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        draw_text(lines[i], x + 16.0f * scale, y + (10.0f + i * 26.0f) * scale,
+                 (i == 0 ? 19.0f : 14.0f) * scale,
+                 i == 0 ? sf::Color(105, 215, 255) : sf::Color(205, 215, 230));
+    }
+}
+
+// Рисует сообщение по центру
+void Application::draw_centered(const std::string& text, sf::Color color) {
+    if (!font_loaded) return;
+    sf::Text drawable;
+    drawable.setFont(font);
+    drawable.setString(utf8(text));
+    drawable.setCharacterSize(static_cast<unsigned>(26 * ui_scale()));
+    drawable.setFillColor(color);
+    const sf::FloatRect bounds = drawable.getLocalBounds();
+    const sf::Vector2f center = screen_center();
+    drawable.setPosition(center.x - bounds.width * 0.5f, center.y - 50.0f);
+    window.draw(drawable);
+}
+
+// Возвращает границы панели ракет
+sf::FloatRect Application::missile_panel_bounds() const {
+    const float scale = ui_scale();
+    const float width = 450.0f * scale;
+    const float height = (42.0f + 24.0f * active_system_missile_count()) * scale;
+    const float target_x = window.getSize().x - width - 12.0f * scale;
+    const float x = target_x + static_cast<float>((1.0 - missile_panel_open) * (width + 20.0));
+    const float y = std::max(320.0f * scale, window.getSize().y - height - 18.0f * scale);
+    return {x, y, width, height};
+}
+
+// Рисует панель активных ракет
+void Application::draw_missile_panel() {
+    const std::size_t missile_count = active_system_missile_count();
+
+    if (missile_panel_open <= 0.01 || missile_count == 0) return;
+    const float scale = ui_scale();
+    const sf::FloatRect bounds = missile_panel_bounds();
+    draw_panel(bounds.left, bounds.top, bounds.width, bounds.height, sf::Color(8, 15, 28, 235));
+    draw_text("АКТИВНЫЕ РАКЕТЫ [M]", bounds.left + 10.0f * scale,
+             bounds.top + 8.0f * scale, 15.0f * scale,
+             sf::Color(95, 220, 255));
+    for (std::size_t i = 0; i < missile_count; ++i) {
+        const sim::Missile* missile_pointer = active_system_missile_at(i);
+
+        if (!missile_pointer) {
+            continue;
+        }
+
+        const sim::Missile& missile = *missile_pointer;
+        const float y = bounds.top + (40.0f + i * 24.0f) * scale;
+        const double initial_fuel = std::max(missile.initial_fuel_mass, 1e-9);
+        const std::string state = missile.guidance_state == sim::GuidanceState::Tracking ? "TRACKING"
+            : missile.guidance_state == sim::GuidanceState::Lost ? "LOST"
+            : missile.actual_thrust > 0.0 ? "BOOST" : "BALLISTIC";
+        const std::string line = "#" + std::to_string(missile.id)
+            + (missile.type == sim::MissileType::Homing ? " HOM" : " STD")
+            + " F:" + fixed(100.0 * missile.fuel_mass / initial_fuel, 0) + "% V:"
+            + fixed(missile.body.velocity.length(), 0) + " T:" + fixed(missile.age, 1)
+            + " ->" + (missile.target ? std::to_string(*missile.target) : "-") + " " + state;
+        draw_text(line, bounds.left + 9.0f * scale, y,
+                 12.0f * scale, sf::Color(205, 220, 230));
+    }
+}
+
+void Application::draw_route_preview_panel() {
+    if (!route_preview_active()) {
+        return;
+    }
+
+    const float scale = ui_scale();
+    const sf::FloatRect bounds = route_preview_panel_bounds();
+    const float width = bounds.width;
+    const float height = bounds.height;
+    const float x = bounds.left;
+    const float y = bounds.top;
+
+    draw_panel(x, y, width, height, sf::Color(8, 15, 28, 238));
+    draw_text(
+        "ВАРП-МАРШРУТЫ  Enter запуск  Esc отмена",
+        x + 12.0f * scale,
+        y + 10.0f * scale,
+        14.0f * scale,
+        sf::Color(95, 225, 255)
+    );
+
+    if (pending_target_beacon) {
+        draw_text(
+            "Цель: " + beacon_short_name(*pending_target_beacon),
+            x + 12.0f * scale,
+            y + 33.0f * scale,
+            12.0f * scale,
+            sf::Color(190, 215, 230)
+        );
+    }
+
+    for (std::size_t index = 0; index < pending_routes.size(); index++) {
+        const sim::Route& route = pending_routes[index];
+        const float row_y = y + (58.0f + 58.0f * index) * scale;
+        const bool selected = index == selected_pending_route;
+        const sf::Color color = selected
+            ? sf::Color(105, 245, 255)
+            : sf::Color(185, 205, 220);
+
+        if (selected) {
+            sf::RectangleShape selection({width - 20.0f * scale, 48.0f * scale});
+
+            selection.setPosition(x + 10.0f * scale, row_y - 4.0f * scale);
+            selection.setFillColor(sf::Color(30, 95, 120, 95));
+            selection.setOutlineThickness(1.0f);
+            selection.setOutlineColor(sf::Color(95, 225, 255, 180));
+            window.draw(selection);
+        }
+
+        draw_text(
+            std::to_string(index + 1) + ". " + route_kind_text(route)
+                + "  T:" + fixed(route.total_estimated_time, 1)
+                + "  R:" + fixed(route.total_risk, 2),
+            x + 17.0f * scale,
+            row_y,
+            12.0f * scale,
+            color
+        );
+        draw_text(
+            route_path_text(route),
+            x + 17.0f * scale,
+            row_y + 22.0f * scale,
+            11.0f * scale,
+            selected ? sf::Color(210, 245, 255) : sf::Color(150, 170, 190)
+        );
+    }
+}

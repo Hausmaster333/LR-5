@@ -380,72 +380,75 @@ void Simulation::resolve_spacecraft_asteroid_collisions() {
 }
 // Обрабатывает столкновения кораблей со станцией
 void Simulation::resolve_spacecraft_station_collisions() {
-    // Пристыкованные корабли уже входят в состав станции
     for (Spacecraft& ship : spacecraft_list) {
-        if (!ship.alive()
-            || ship.current_system_id != station_state.current_system_id
-            || ship.docked()
+        if (!ship.alive() || ship.docked()
             || ship.warp_drive.state == WarpState::Transit) {
             continue;
         }
 
-        for (const CircleCollider& ship_collider : ship.colliders) {
-            const sim::Vec2 ship_center = ship.body.position
-                + sim::rotated(ship_collider.local_center, ship.body.angle);
-
-            // В доковом коридоре воротник не мешает кораблю
-            if (collider_in_docking_corridor(ship, ship_collider, ship_center)) {
+        for (OrbitalStation& station : station_list) {
+            if (station.current_system_id != ship.current_system_id) {
                 continue;
             }
 
-            // Ищем пересечение с каждым кругом конструкции
-            for (const StationCollider& station_collider : station_state.colliders) {
-                const sim::Vec2 station_center = station_state.world_point(
-                    station_collider.local_center
-                );
-                sim::Vec2 offset = ship_center - station_center;
-                const double minimum_distance = ship_collider.radius
-                    + station_collider.radius;
+            for (const CircleCollider& ship_collider : ship.colliders) {
+                const Vec2 ship_center = ship.body.position
+                    + rotated(ship_collider.local_center, ship.body.angle);
 
-                if (offset.length_squared() >= minimum_distance * minimum_distance) {
+                if (collider_in_docking_corridor(
+                    station,
+                    ship,
+                    ship_collider,
+                    ship_center
+                )) {
                     continue;
                 }
 
-                // Строим нормаль и скорость поверхности станции
-                const sim::Vec2 normal = offset.length_squared() > 1e-12
-                    ? offset.normalized()
-                    : sim::Vec2{1.0, 0.0};
-                const sim::Vec2 contact_point = station_center
-                    + normal * station_collider.radius;
-                const sim::Vec2 station_velocity = station_point_velocity(contact_point);
-                const sim::Vec2 relative_velocity = ship.body.velocity - station_velocity;
-                const double inward_speed = dot(relative_velocity, normal);
-
-                // Импульс нужен только при движении внутрь станции
-                if (inward_speed < 0.0) {
-                    const double inverse_mass = 1.0 / ship.body.mass
-                        + 1.0 / station_state.body.mass;
-                    const double impulse_magnitude = -1.1 * inward_speed / inverse_mass;
-                    const sim::Vec2 impulse = normal * impulse_magnitude;
-
-                    ship.body.velocity += impulse / ship.body.mass;
-                    station_state.body.velocity -= impulse / station_state.body.mass;
-
-                    const double reduced_mass = 1.0 / inverse_mass;
-                    const double impact_energy = 0.5 * reduced_mass
-                        * inward_speed * inward_speed;
-                    damage_spacecraft(
-                        ship,
-                        impact_energy / ship.impact_energy_per_hit_point,
-                        contact_point
+                for (const StationCollider& station_collider : station.colliders) {
+                    const Vec2 station_center = station.world_point(
+                        station_collider.local_center
                     );
-                }
+                    const Vec2 offset = ship_center - station_center;
+                    const double minimum_distance = ship_collider.radius
+                        + station_collider.radius;
 
-                // Выводим корабль из корпуса станции
-                ship.body.position += normal * (
-                    minimum_distance - std::sqrt(offset.length_squared()) + 0.1
-                );
-                break;
+                    if (offset.length_squared()
+                        >= minimum_distance * minimum_distance) {
+                        continue;
+                    }
+
+                    const Vec2 normal = offset.length_squared() > 1e-12
+                        ? offset.normalized()
+                        : Vec2{1.0, 0.0};
+                    const Vec2 contact_point = station_center
+                        + normal * station_collider.radius;
+                    const Vec2 relative_velocity = ship.body.velocity
+                        - station_point_velocity(station, contact_point);
+                    const double inward_speed = dot(relative_velocity, normal);
+
+                    if (inward_speed < 0.0) {
+                        const double inverse_mass = 1.0 / ship.body.mass
+                            + 1.0 / station.body.mass;
+                        const double impulse_magnitude = -1.1 * inward_speed
+                            / inverse_mass;
+                        const Vec2 impulse = normal * impulse_magnitude;
+
+                        ship.body.velocity += impulse / ship.body.mass;
+                        station.body.velocity -= impulse / station.body.mass;
+                        const double impact_energy = 0.5 / inverse_mass
+                            * inward_speed * inward_speed;
+                        damage_spacecraft(
+                            ship,
+                            impact_energy / ship.impact_energy_per_hit_point,
+                            contact_point
+                        );
+                    }
+
+                    ship.body.position += normal * (
+                        minimum_distance - std::sqrt(offset.length_squared()) + 0.1
+                    );
+                    break;
+                }
             }
         }
     }
@@ -460,90 +463,89 @@ void Simulation::resolve_station_collisions() {
 
 // Отражает астероиды от границы щита
 void Simulation::resolve_shield_boundary_collisions() {
-    const sim::Vec2 shield_center = station_state.structural_origin();
-    const sim::Vec2 previous_shield_center = station_state.previous_position
-        - sim::rotated(station_state.center_of_mass_offset, station_state.body.angle);
+    for (OrbitalStation& station : station_list) {
+        const Vec2 shield_center = station.structural_origin();
+        const Vec2 previous_shield_center = station.previous_position
+            - rotated(station.center_of_mass_offset, station.body.angle);
 
-    // Проверяем путь каждого движущегося астероида
-    for (Asteroid& asteroid : asteroid_list) {
-        if (!asteroid.alive
-            || asteroid.current_system_id != station_state.current_system_id
-        ) {
-            continue;
-        }
+        for (Asteroid& asteroid : asteroid_list) {
+            if (!asteroid.alive
+                || asteroid.current_system_id != station.current_system_id) {
+                continue;
+            }
 
-        const double boundary_radius = station_state.shield_radius + asteroid.radius;
-        const sim::Vec2 relative_start = asteroid.previous_position - previous_shield_center;
-        const sim::Vec2 relative_end = asteroid.body.position - shield_center;
-        // Ищем момент входа в окружность щита
-        const std::optional<double> entry = segment_circle_entry(
-            relative_start,
-            relative_end,
-            boundary_radius
-        );
-
-        if (!entry && relative_end.length_squared() >= boundary_radius * boundary_radius) {
-            continue;
-        }
-
-        const double parameter = entry.value_or(1.0);
-
-        if (asteroid.motion == AsteroidMotion::Static) {
-            asteroid.motion = AsteroidMotion::Gravitating;
-        }
-        sim::Vec2 contact_offset = relative_start
-            + (relative_end - relative_start) * parameter;
-
-        if (contact_offset.length_squared() <= 1e-12) {
-            contact_offset = relative_end;
-        }
-
-        const sim::Vec2 normal = contact_offset.length_squared() > 1e-12
-            ? contact_offset.normalized()
-            : sim::Vec2{1.0, 0.0};
-        const sim::Vec2 contact_point = shield_center
-            + normal * station_state.shield_radius;
-        const sim::Vec2 relative_velocity = asteroid.body.velocity
-            - station_point_velocity(contact_point);
-        const double inward_speed = dot(relative_velocity, normal);
-
-        // Отражаем только астероиды с движением внутрь
-        if (inward_speed < 0.0) {
-            const double inverse_mass = 1.0 / asteroid.body.mass
-                + 1.0 / station_state.body.mass;
-            const double impulse_magnitude = -1.35 * inward_speed / inverse_mass;
-            const sim::Vec2 impulse = normal * impulse_magnitude;
-
-            asteroid.body.velocity += impulse / asteroid.body.mass;
-            station_state.body.velocity -= impulse / station_state.body.mass;
-            station_state.body.angular_velocity -= cross(
-                contact_point - station_state.body.position,
-                impulse
-            ) / station_state.body.inertia;
-
-            push_event(
-                SimulationEventType::ShieldImpact,
-                asteroid.current_system_id,
-                contact_point,
-                asteroid.body.velocity,
-                asteroid.id
+            const double boundary_radius = station.shield_radius + asteroid.radius;
+            const Vec2 relative_start = asteroid.previous_position
+                - previous_shield_center;
+            const Vec2 relative_end = asteroid.body.position - shield_center;
+            const std::optional<double> entry = segment_circle_entry(
+                relative_start,
+                relative_end,
+                boundary_radius
             );
+
+            if (!entry
+                && relative_end.length_squared()
+                    >= boundary_radius * boundary_radius) {
+                continue;
+            }
+
+            if (asteroid.motion == AsteroidMotion::Static) {
+                asteroid.motion = AsteroidMotion::Gravitating;
+            }
+
+            Vec2 contact_offset = relative_start
+                + (relative_end - relative_start) * entry.value_or(1.0);
+
+            if (contact_offset.length_squared() <= 1e-12) {
+                contact_offset = relative_end;
+            }
+
+            const Vec2 normal = contact_offset.length_squared() > 1e-12
+                ? contact_offset.normalized()
+                : Vec2{1.0, 0.0};
+            const Vec2 contact_point = shield_center
+                + normal * station.shield_radius;
+            const Vec2 relative_velocity = asteroid.body.velocity
+                - station_point_velocity(station, contact_point);
+            const double inward_speed = dot(relative_velocity, normal);
+
+            if (inward_speed < 0.0) {
+                const double inverse_mass = 1.0 / asteroid.body.mass
+                    + 1.0 / station.body.mass;
+                const Vec2 impulse = normal
+                    * (-1.35 * inward_speed / inverse_mass);
+
+                asteroid.body.velocity += impulse / asteroid.body.mass;
+                station.body.velocity -= impulse / station.body.mass;
+                station.body.angular_velocity -= cross(
+                    contact_point - station.body.position,
+                    impulse
+                ) / station.body.inertia;
+
+                push_event(
+                    SimulationEventType::ShieldImpact,
+                    asteroid.current_system_id,
+                    contact_point,
+                    asteroid.body.velocity,
+                    asteroid.id
+                );
+            }
+
+            asteroid.body.position = shield_center
+                + normal * (boundary_radius + 0.5);
+            asteroid.shield_affected = true;
         }
-
-        // Оставляем астероид снаружи границы
-        asteroid.body.position = shield_center
-            + normal * (boundary_radius + 0.5);
-
-        asteroid.shield_affected = true;
     }
-
 }
 
 // Проверяет удар астероида по станции
-bool Simulation::asteroid_hits_station_structure(const Asteroid& asteroid) const {
-    // Сначала проверяем основной корпус станции
-    for (const StationCollider& collider : station_state.colliders) {
-        const sim::Vec2 center = station_state.world_point(collider.local_center);
+bool Simulation::asteroid_hits_station_structure(
+    const OrbitalStation& station,
+    const Asteroid& asteroid
+) const {
+    for (const StationCollider& collider : station.colliders) {
+        const Vec2 center = station.world_point(collider.local_center);
 
         if ((asteroid.body.position - center).length()
             <= asteroid.radius + collider.radius) {
@@ -551,9 +553,8 @@ bool Simulation::asteroid_hits_station_structure(const Asteroid& asteroid) const
         }
     }
 
-    // Затем проверяем пристыкованные корабли
     for (const Spacecraft& ship : spacecraft_list) {
-        if (ship.current_system_id != station_state.current_system_id || !ship.docked()) {
+        if (!ship.docking || ship.docking->station_id != station.id) {
             continue;
         }
 
@@ -573,35 +574,36 @@ bool Simulation::asteroid_hits_station_structure(const Asteroid& asteroid) const
 
 // Обрабатывает удары по корпусу станции
 void Simulation::resolve_station_structure_collisions() {
-    // Щит обычно останавливает астероид раньше корпуса
-    for (Asteroid& asteroid : asteroid_list) {
-        if (!asteroid.alive
-            || asteroid.current_system_id != station_state.current_system_id
-            || !asteroid_hits_station_structure(asteroid)) {
-            continue;
-        }
+    for (OrbitalStation& station : station_list) {
+        for (Asteroid& asteroid : asteroid_list) {
+            if (!asteroid.alive
+                || asteroid.current_system_id != station.current_system_id
+                || !asteroid_hits_station_structure(station, asteroid)) {
+                continue;
+            }
 
-        // Передаем станции линейный и угловой импульс разрушенной глыбы
-        if (asteroid.motion != AsteroidMotion::Static) {
-            const sim::Vec2 contact_point = asteroid.body.position;
-            const sim::Vec2 relative_momentum = (
-                asteroid.body.velocity - station_point_velocity(contact_point)
-            ) * asteroid.body.mass;
+            if (asteroid.motion != AsteroidMotion::Static) {
+                const Vec2 contact_point = asteroid.body.position;
+                const Vec2 relative_momentum = (
+                    asteroid.body.velocity
+                    - station_point_velocity(station, contact_point)
+                ) * asteroid.body.mass;
 
-            station_state.body.apply_impulse_at_point(
-                relative_momentum,
-                contact_point
+                station.body.apply_impulse_at_point(
+                    relative_momentum,
+                    contact_point
+                );
+            }
+
+            asteroid.alive = false;
+            push_event(
+                SimulationEventType::StationImpact,
+                asteroid.current_system_id,
+                asteroid.body.position,
+                asteroid.body.velocity,
+                asteroid.id
             );
         }
-
-        asteroid.alive = false;
-        push_event(
-            SimulationEventType::StationImpact,
-            asteroid.current_system_id,
-            asteroid.body.position,
-            asteroid.body.velocity,
-            asteroid.id
-        );
     }
 }
 
@@ -742,7 +744,7 @@ void Simulation::damage_spacecraft(
         engine.reversing = false;
     }
 
-    ship.docking_assist_port.reset();
+    ship.docking_assist.reset();
     ship.warp_drive = {};
     push_event(
         SimulationEventType::SpacecraftDestroyed,

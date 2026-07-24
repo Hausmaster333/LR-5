@@ -498,6 +498,13 @@ sim::Vec2 Simulation::circular_orbit_velocity_at(const sim::Vec2& position) cons
     return circular_orbit_velocity_for_system_at(active_star_system_id, position);
 }
 
+sim::Vec2 Simulation::circular_orbit_velocity_at(
+    std::uint32_t system_id,
+    const sim::Vec2& position
+) const {
+    return circular_orbit_velocity_for_system_at(system_id, position);
+}
+
 // Вычисляет элементы орбиты
 OrbitalElements Simulation::orbital_elements_for_system(
     const RigidBody2D& body,
@@ -509,6 +516,25 @@ OrbitalElements Simulation::orbital_elements_for_system(
         body.position,
         simulation_time
     );
+
+    if (!primary) {
+        return result;
+    }
+
+    return orbital_elements_relative_to(body, system_id, primary->id);
+}
+
+// Вычисляет элементы орбиты относительно явно заданного тела
+OrbitalElements Simulation::orbital_elements_relative_to(
+    const RigidBody2D& body,
+    std::uint32_t system_id,
+    std::uint32_t parent_body_id
+) const {
+    OrbitalElements result;
+    const StarSystem* system = find_star_system(system_id);
+    const CelestialBody* primary = system
+        ? find_celestial_body(*system, parent_body_id)
+        : nullptr;
 
     if (!primary) {
         return result;
@@ -547,16 +573,6 @@ OrbitalElements Simulation::orbital_elements_for_system(
     result.eccentricity = std::sqrt(eccentricity_squared);
     result.periapsis = result.semi_major_axis * (1.0 - result.eccentricity);
     result.apoapsis = result.semi_major_axis * (1.0 + result.eccentricity);
-
-    if (system_id == solar_system_id && primary->id == saturn_body_id) {
-        const double target_phase = pan_angle_at(simulation_time)
-            + station_state.target_phase_offset;
-        const double current_phase = angle_of(
-            station_state.structural_origin() - saturn_position_at(simulation_time)
-        );
-        result.phase_error_distance = sim::normalize_angle(target_phase - current_phase)
-            * station_state.target_orbital_radius;
-    }
 
     return result;
 }
@@ -654,8 +670,11 @@ sim::Vec2 Simulation::point_velocity(
 }
 
 // Возвращает скорость точки станции
-sim::Vec2 Simulation::station_point_velocity(const sim::Vec2& world_point) const {
-    return point_velocity(station_state.body, world_point);
+sim::Vec2 Simulation::station_point_velocity(
+    const OrbitalStation& station,
+    const sim::Vec2& world_point
+) const {
+    return point_velocity(station.body, world_point);
 }
 
 } // namespace sim

@@ -100,8 +100,8 @@ struct Spacecraft { // Состояния одного корабля
     RailgunSpecification railgun;
     WeaponType selected_weapon{WeaponType::StandardMissile};
     std::optional<std::uint32_t> selected_target; // ID захваченной цели
-    std::optional<std::size_t> docked_port; // Текущий порт стыковки
-    std::optional<std::size_t> docking_assist_port; // Порт умной стыковки
+    std::optional<DockingReference> docking; // Текущая станция и порт стыковки
+    std::optional<DockingReference> docking_assist; // Цель мягкого захвата
     WarpDrive warp_drive;
 
     double total_mass() const;
@@ -111,7 +111,7 @@ struct Spacecraft { // Состояния одного корабля
     Vec2 stern_point() const { return body.position - rotated({length * 0.5, 0.0}, body.angle); }
 
     bool alive() const { return hit_points > 0.0; }
-    bool docked() const { return docked_port.has_value(); }
+    bool docked() const { return docking.has_value(); }
     bool supports_weapon(WeaponType type) const { return type != WeaponType::Railgun || !turrets.empty(); }
 };
 

@@ -66,6 +66,24 @@ const StarSystem* Simulation::find_star_system(std::uint32_t system_id) const {
     return nullptr;
 }
 
+StarSystem* Simulation::find_star_system_mutable(std::uint32_t system_id) {
+    for (Galaxy& galaxy : universe_state.galaxies) {
+        const auto iterator = std::find_if(
+            galaxy.star_systems.begin(),
+            galaxy.star_systems.end(),
+            [system_id](const StarSystem& system) {
+                return system.id == system_id;
+            }
+        );
+
+        if (iterator != galaxy.star_systems.end()) {
+            return &*iterator;
+        }
+    }
+
+    return nullptr;
+}
+
 const StarSystem* Simulation::find_star_system_for_beacon(
     std::uint32_t beacon_id
 ) const {
@@ -357,6 +375,10 @@ void Simulation::initialize_trappist_system(Galaxy& galaxy) {
     system.id = next_id();
     system.name = "TRAPPIST-1";
     system.interstellar_position_ly = {40.5, 0.0};
+    system.asteroid_field = {
+        75, 100, 4.0, 12.0, 1'600.0, 3'200.0, 12.0, 55.0,
+        0.20, 0.35, 0.45, 1'000.0, 12'000.0, 25'000.0, 8'000.0, 0.5, 4
+    };
 
     const auto add_body = [&](const std::string& name,
                               CelestialBodyType type,
@@ -516,6 +538,10 @@ void Simulation::initialize_andromeda_system(Galaxy& galaxy) {
     system.id = next_id();
     system.name = "Andromeda Gateway";
     system.interstellar_position_ly = {0.0, 0.0};
+    system.asteroid_field = {
+        35, 50, 18.0, 45.0, 900.0, 2'600.0, 35.0, 120.0,
+        0.10, 0.45, 0.45, 1'000.0, 12'000.0, 25'000.0, 8'000.0, 0.5, 4
+    };
 
     const auto add_body = [&](const std::string& name,
                               CelestialBodyType type,

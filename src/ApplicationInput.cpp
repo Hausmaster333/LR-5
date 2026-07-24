@@ -1,0 +1,520 @@
+#include "app/Application.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <optional>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+// Считывает управление двигателями
+sim::ControlState Application::read_controls() const {
+    sim::ControlState result;
+    if (!simulation_state.active_spacecraft().alive()
+        || simulation_state.active_spacecraft().docked()) return result;
+    result.central_engine = sf::Keyboard::isKeyPressed(sf::Keyboard::W);
+    result.left_engine = sf::Keyboard::isKeyPressed(sf::Keyboard::Q);
+    result.right_engine = sf::Keyboard::isKeyPressed(sf::Keyboard::E);
+    result.retro_engine = sf::Keyboard::isKeyPressed(sf::Keyboard::S);
+    result.gimbal_left = sf::Keyboard::isKeyPressed(sf::Keyboard::A);
+    result.gimbal_right = sf::Keyboard::isKeyPressed(sf::Keyboard::D);
+    return result;
+}
+
+// Обрабатывает события SFML
+void Application::process_events() {
+    sf::Event event{};
+
+    // Интерфейс обрабатывает клик раньше игрового мира
+    while (window.pollEvent(event)) {
+        if (event.type == sf::Event::Closed) window.close();
+        if (event.type == sf::Event::Resized) {
+            window.setView(sf::View(sf::FloatRect(0.0f, 0.0f,
+                static_cast<float>(event.size.width), static_cast<float>(event.size.height))));
+        }
+        if (event.type == sf::Event::KeyPressed) handle_key(event.key.code);
+        if (event.type == sf::Event::MouseWheelScrolled) {
+            const bool fast_zoom = sf::Keyboard::isKeyPressed(sf::Keyboard::LControl)
+                || sf::Keyboard::isKeyPressed(sf::Keyboard::RControl);
+            const double zoom_base = fast_zoom ? 10.0 : 1.7;
+
+            apply_zoom_at_screen_point(
+                std::pow(zoom_base, event.mouseWheelScroll.delta),
+                {event.mouseWheelScroll.x, event.mouseWheelScroll.y}
+            );
+        }
+        if (event.type == sf::Event::MouseButtonPressed
+            && event.mouseButton.button == sf::Mouse::Left) {
+            // Панель и РЛС имеют приоритет над выбором в мире
+            const sf::Vector2i point(event.mouseButton.x, event.mouseButton.y);
+            if (handle_route_preview_panel_click(point)) {
+                continue;
+            }
+
+            if (strategic_map_visible()) {
+                handle_strategic_map_click(point);
+            } else if (!handle_missile_panel_click(point) && !handle_radar_click(point)) {
+                const auto result = simulation_state.select_target(
+                    screen_to_world(point),
+                    std::max(5.0, 18.0 / zoom)
+                );
+                if (result.status == sim::TargetSelectionStatus::OutOfRange) {
+                    show_status("Цель вне дальности: " + fixed(result.distance / 1000.0, 2) + " км");
+                }
+            }
+        }
+        if (event.type == sf::Event::MouseButtonPressed
+            && event.mouseButton.button == sf::Mouse::Right) {
+            // Правая кнопка переводит камеру в свободный режим
+            dragging_camera = true;
+            last_mouse_position = {event.mouseButton.x, event.mouseButton.y};
+            if (!strategic_map_visible()) {
+                camera.enter_free_mode();
+            }
+        }
+        if (event.type == sf::Event::MouseButtonReleased
+            && event.mouseButton.button == sf::Mouse::Right) dragging_camera = false;
+        if (event.type == sf::Event::MouseMoved && dragging_camera) {
+            const sf::Vector2i current(event.mouseMove.x, event.mouseMove.y);
+            const sf::Vector2i delta = current - last_mouse_position;
+            camera.position.x -= delta.x / zoom;
+            camera.position.y += delta.y / zoom;
+            last_mouse_position = current;
+        }
+    }
+}
+
+bool Application::route_preview_active() const {
+    return !pending_routes.empty();
+}
+
+bool Application::handle_route_preview_panel_click(sf::Vector2i mouse) {
+    if (!route_preview_active()) {
+        return false;
+    }
+
+    const sf::FloatRect bounds = route_preview_panel_bounds();
+    const sf::Vector2f point(
+        static_cast<float>(mouse.x),
+        static_cast<float>(mouse.y)
+    );
+
+    if (!bounds.contains(point)) {
+        return false;
+    }
+
+    const float first_row = bounds.top + 54.0f * ui_scale();
+    const int row = static_cast<int>(
+        (point.y - first_row) / (58.0f * ui_scale())
+    );
+
+    if (row >= 0 && static_cast<std::size_t>(row) < pending_routes.size()) {
+        select_pending_route(static_cast<std::size_t>(row));
+    }
+
+    return true;
+}
+
+void Application::clear_route_preview() {
+    pending_routes.clear();
+    selected_pending_route = 0;
+    pending_target_beacon.reset();
+}
+
+void Application::select_pending_route(std::size_t index) {
+    if (pending_routes.empty()) {
+        return;
+    }
+
+    selected_pending_route = std::min(index, pending_routes.size() - 1);
+    show_status("Маршрут " + std::to_string(selected_pending_route + 1)
+        + " выбран, Enter — запуск");
+}
+
+void Application::confirm_pending_route() {
+    if (pending_routes.empty() || selected_pending_route >= pending_routes.size()) {
+        return;
+    }
+
+    const sim::WarpCommandResult result = simulation_state.start_warp_route(
+        pending_routes[selected_pending_route]
+    );
+
+    if (!result.success) {
+        show_status(result.error);
+        return;
+    }
+
+    clear_route_preview();
+    show_status("Варп-прыжок подтверждён");
+}
+
+bool Application::handle_route_preview_key(sf::Keyboard::Key key) {
+    if (!route_preview_active()) {
+        return false;
+    }
+
+    if (key == sf::Keyboard::Escape) {
+        clear_route_preview();
+        show_status("Маршрут отменён");
+        return true;
+    }
+
+    if (key == sf::Keyboard::Enter) {
+        confirm_pending_route();
+        return true;
+    }
+
+    if (key == sf::Keyboard::Num1) {
+        select_pending_route(0);
+        return true;
+    }
+
+    if (key == sf::Keyboard::Num2) {
+        select_pending_route(1);
+        return true;
+    }
+
+    if (key == sf::Keyboard::Num3) {
+        select_pending_route(2);
+        return true;
+    }
+
+    if (key == sf::Keyboard::Up && selected_pending_route > 0) {
+        select_pending_route(selected_pending_route - 1);
+        return true;
+    }
+
+    if (key == sf::Keyboard::Down && selected_pending_route + 1 < pending_routes.size()) {
+        select_pending_route(selected_pending_route + 1);
+        return true;
+    }
+
+    return false;
+}
+
+// Обрабатывает одноразовое нажатие клавиши
+void Application::handle_key(sf::Keyboard::Key key) {
+    if (handle_route_preview_key(key)) {
+        return;
+    }
+
+    // Цифры выбирают оружие активного корабля
+    if (key == sf::Keyboard::Escape) window.close();
+    if (key == sf::Keyboard::Num1) simulation_state.set_selected_weapon(sim::WeaponType::StandardMissile);
+    if (key == sf::Keyboard::Num2) simulation_state.set_selected_weapon(sim::WeaponType::HomingMissile);
+    if (key == sf::Keyboard::Num3) simulation_state.set_selected_weapon(sim::WeaponType::Railgun);
+
+    // Запятая и точка меняют ускорение времени
+    if (key == sf::Keyboard::Comma || key == sf::Keyboard::Subtract) {
+        if (time_warp_index > 0) {
+            time_warp_index--;
+        }
+
+        show_status("Warp: " + fixed(time_warp_values[time_warp_index], 2) + "x");
+    }
+
+    if (key == sf::Keyboard::Period || key == sf::Keyboard::Add) {
+        if (time_warp_index + 1 < time_warp_values.size()) {
+            time_warp_index++;
+        }
+
+        show_status("Warp: " + fixed(time_warp_values[time_warp_index], 2) + "x");
+    }
+
+    // Space запускает выбранное оружие
+    if (key == sf::Keyboard::Space && !paused) {
+        const sim::FireResult result = simulation_state.try_fire(simulation_state.selected_weapon());
+        if (!result.success) show_status(result.error);
+        if (result.missile_id) {
+            missile_panel_hidden = false;
+        }
+    }
+    // Tab меняет управляемый корабль и объект камеры
+    if (key == sf::Keyboard::Tab) {
+        const bool map_was_visible = strategic_map_visible();
+        const StrategicMapLevel previous_level = strategic_map_level;
+
+        clear_route_preview();
+        simulation_state.cycle_active_spacecraft();
+        observed_active_system_id = simulation_state.active_star_system_id_value();
+
+        if (map_was_visible) {
+            sync_strategic_map_to_active_ship(previous_level);
+        } else {
+            follow_ship();
+        }
+
+        show_status(std::string("Активный корабль: ") + class_name(
+            simulation_state.active_spacecraft().spacecraft_class));
+    }
+    // F включает захват дока или отстыковку
+    if (key == sf::Keyboard::F) {
+        const sim::DockingResult result = simulation_state.try_toggle_docking();
+        if (!result.error.empty()) show_status(result.error);
+        else if (result.success) show_status(result.docked
+            ? "Стыковка выполнена" : "Отстыковка выполнена");
+    }
+    if (key == sf::Keyboard::O) {
+        const sim::OrbitalStation* station = simulation_state.find_nearest_station(
+            camera.viewed_system_id,
+            camera.position
+        );
+
+        if (station) {
+            camera.follow_station(
+                station->id,
+                station->current_system_id,
+                station->structural_origin()
+            );
+            show_status("Камера: СТАНЦИЯ");
+        } else {
+            show_status("В наблюдаемой системе нет станции");
+        }
+    }
+
+    if (key == sf::Keyboard::Home) return_to_ship();
+    if (key == sf::Keyboard::V) toggle_solar_map();
+    if (key == sf::Keyboard::B) toggle_interstellar_map();
+    if (key == sf::Keyboard::C) {
+        if (camera.mode == CameraMode::FollowShip) camera.enter_free_mode();
+        else follow_ship();
+    }
+    if (key == sf::Keyboard::P) paused = !paused;
+    if (key == sf::Keyboard::F1) diagnostics_visible = !diagnostics_visible;
+    if (key == sf::Keyboard::H) help_visible = !help_visible;
+    if (key == sf::Keyboard::M) missile_panel_hidden = !missile_panel_hidden;
+    if (key == sf::Keyboard::G) simulation_state.toggle_pan_gravity();
+    if (key == sf::Keyboard::K) {
+        const sim::OrbitalStation* station = camera.followed_station
+            ? simulation_state.find_station(*camera.followed_station)
+            : simulation_state.find_nearest_station(
+                simulation_state.active_spacecraft().current_system_id,
+                simulation_state.active_spacecraft().body.position
+            );
+
+        if (!station) {
+            show_status("Станция не найдена");
+            return;
+        }
+
+        const bool enabled = simulation_state.toggle_stationkeeping(station->id);
+        show_status(enabled
+            ? "Stationkeeping включён"
+            : "Stationkeeping отключён");
+    }
+    // R повторяет seed, а N создает новый вариант сцены
+    if (key == sf::Keyboard::R || key == sf::Keyboard::N) {
+        const std::uint32_t seed = key == sf::Keyboard::R
+            ? simulation_state.seed() : std::random_device{}();
+        clear_route_preview();
+        simulation_state.reset(seed);
+        observed_active_system_id = simulation_state.active_star_system_id_value();
+        particles.clear();
+        follow_ship();
+        show_status("Сцена создана, seed " + std::to_string(seed));
+    }
+}
+
+// Обрабатывает выбор маяка на карте Солнечной системы
+bool Application::handle_strategic_map_click(sf::Vector2i mouse) {
+    if (strategic_map_level == StrategicMapLevel::StarSystem) {
+        return handle_solar_map_click(mouse);
+    }
+
+    if (strategic_map_level == StrategicMapLevel::Galaxy) {
+        return handle_interstellar_map_click(mouse);
+    }
+
+    const sf::Vector2f point(static_cast<float>(mouse.x), static_cast<float>(mouse.y));
+    const sim::Galaxy* best_galaxy = nullptr;
+    float best_distance = 26.0f * ui_scale();
+
+    for (const sim::Galaxy& galaxy : simulation_state.universe().galaxies) {
+        const sf::Vector2f galaxy_point = interstellar_to_screen(galaxy.universe_position_ly);
+        const float distance = std::hypot(galaxy_point.x - point.x, galaxy_point.y - point.y);
+
+        if (distance <= best_distance) {
+            best_galaxy = &galaxy;
+            best_distance = distance;
+        }
+    }
+
+    if (!best_galaxy) {
+        show_status("Выберите галактику на карте вселенной");
+        return true;
+    }
+
+    open_galaxy_map(best_galaxy->id);
+    show_status("Галактика: ЛКМ по системе строит маршрут, колесо приближает внутрь");
+    return true;
+}
+
+bool Application::handle_solar_map_click(sf::Vector2i mouse) {
+    const sim::StarSystem* map_system = strategic_system();
+
+    if (!map_system) {
+        return true;
+    }
+
+    const sim::StarSystem& system = *map_system;
+    const sf::Vector2f point(static_cast<float>(mouse.x), static_cast<float>(mouse.y));
+    const sim::NavigationBeacon* best = nullptr;
+    float best_distance = 18.0f * ui_scale();
+
+    for (const sim::NavigationBeacon& beacon : system.navigation_beacons) {
+        const sf::Vector2f beacon_point = world_to_screen(beacon.body.position);
+        const float distance = std::hypot(
+            beacon_point.x - point.x,
+            beacon_point.y - point.y
+        );
+
+        if (distance <= best_distance) {
+            best = &beacon;
+            best_distance = distance;
+        }
+    }
+
+    if (!best) {
+        show_status("Выберите маяк на карте");
+        return true;
+    }
+
+    const sim::RoutePreviewResult result = simulation_state.preview_warp_routes_to_beacon(
+        best->id,
+        sim::RouteCostMode::Balanced
+    );
+
+    if (!result.success || result.routes.empty()) {
+        show_status(result.error);
+        clear_route_preview();
+        return true;
+    }
+
+    pending_routes = result.routes;
+    pending_target_beacon = best->id;
+    selected_pending_route = 0;
+    show_status("Построено маршрутов: " + std::to_string(pending_routes.size())
+        + ". Enter — запуск, Esc — отмена");
+
+    return true;
+}
+
+bool Application::handle_interstellar_map_click(sf::Vector2i mouse) {
+    if (simulation_state.universe().galaxies.empty()) {
+        return true;
+    }
+
+    const sim::Galaxy* selected_galaxy = strategic_galaxy();
+
+    if (!selected_galaxy) {
+        return true;
+    }
+
+    const sim::Galaxy& galaxy = *selected_galaxy;
+    const sf::Vector2f point(static_cast<float>(mouse.x), static_cast<float>(mouse.y));
+    const sim::StarSystem* best_system = nullptr;
+    float best_distance = 24.0f * ui_scale();
+
+    for (const sim::StarSystem& system : galaxy.star_systems) {
+        const sf::Vector2f system_point = interstellar_to_screen(
+            system.interstellar_position_ly
+        );
+        const float distance = std::hypot(
+            system_point.x - point.x,
+            system_point.y - point.y
+        );
+
+        if (distance <= best_distance) {
+            best_system = &system;
+            best_distance = distance;
+        }
+    }
+
+    if (!best_system) {
+        show_status("Выберите систему на стратегической карте");
+        return true;
+    }
+
+    const sim::NavigationBeacon* beacon = interstellar_beacon_for_system(*best_system);
+
+    if (!beacon) {
+        show_status("У системы нет межзвездного маяка");
+        return true;
+    }
+
+    const sim::RoutePreviewResult result = simulation_state.preview_warp_routes_to_beacon(
+        beacon->id,
+        sim::RouteCostMode::Balanced
+    );
+
+    if (!result.success || result.routes.empty()) {
+        show_status(result.error);
+        clear_route_preview();
+        return true;
+    }
+
+    pending_routes = result.routes;
+    pending_target_beacon = beacon->id;
+    selected_pending_route = 0;
+    show_status("Построено маршрутов: " + std::to_string(pending_routes.size())
+        + ". Enter — запуск, Esc — отмена");
+
+    return true;
+}
+
+// Выбирает контакт на РЛС
+bool Application::handle_radar_click(sf::Vector2i mouse) {
+    const sf::FloatRect bounds = radar_bounds();
+    const sf::Vector2f point(static_cast<float>(mouse.x), static_cast<float>(mouse.y));
+    if (!bounds.contains(point)) return false;
+    // Ищем ближайшую к курсору отметку астероида
+    const sim::Asteroid* nearest = nullptr;
+    float nearest_distance = 12.0f * ui_scale();
+    for (const auto& asteroid : simulation_state.asteroids()) {
+        if (asteroid.current_system_id != simulation_state.active_star_system_id_value()) {
+            continue;
+        }
+
+        const auto contact = radar_position(asteroid.body.position);
+        if (!contact) continue;
+        const float dx = contact->x - point.x;
+        const float dy = contact->y - point.y;
+        const float distance = std::sqrt(dx * dx + dy * dy);
+        if (distance < nearest_distance) {
+            nearest = &asteroid;
+            nearest_distance = distance;
+        }
+    }
+    if (nearest) {
+        const auto result = simulation_state.select_target(nearest->id);
+        show_status(result.status == sim::TargetSelectionStatus::Acquired ? "Цель захвачена с РЛС" : "Контакт вне дальности пуска");
+    }
+    return true;
+}
+
+// Переключает камеру на выбранную ракету
+bool Application::handle_missile_panel_click(sf::Vector2i mouse) {
+    if (missile_panel_open < 0.55 || active_system_missile_count() == 0) return false;
+    const sf::FloatRect bounds = missile_panel_bounds();
+    const sf::Vector2f point(static_cast<float>(mouse.x), static_cast<float>(mouse.y));
+    if (!bounds.contains(point)) return false;
+    const int row = static_cast<int>((point.y - bounds.top - 40.0f * ui_scale())
+                                     / (24.0f * ui_scale()));
+    if (row >= 0) {
+        const std::size_t missile_index = static_cast<std::size_t>(row);
+
+        if (const sim::Missile* missile = active_system_missile_at(missile_index)) {
+            camera.follow_missile(
+                missile->id,
+                missile->current_system_id,
+                missile->body.position
+            );
+        }
+    }
+    return true;
+}

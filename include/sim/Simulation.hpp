@@ -27,11 +27,15 @@ public:
     TargetSelectionResult select_target(std::uint32_t target_id);
 
     // Поддерживает заданную плотность астероидов около камеры
-    void maintain_asteroid_field(Vec2 camera_position, double visible_world_radius);
+    void maintain_asteroid_field(
+        std::uint32_t system_id,
+        Vec2 camera_position,
+        double visible_world_radius
+    );
 
     void clear_target();
     void toggle_pan_gravity();
-    void toggle_stationkeeping();
+    bool toggle_stationkeeping(std::uint32_t station_id);
     void cycle_active_spacecraft();
 
     // Вычисляет гравитационное ускорение в точке в текущее время
@@ -39,6 +43,10 @@ public:
 
     // Возвращает вектор локальной круговой орбитальной скорости
     Vec2 circular_orbit_velocity_at(const Vec2& position) const;
+    Vec2 circular_orbit_velocity_at(
+        std::uint32_t system_id,
+        const Vec2& position
+    ) const;
     OrbitalElements orbital_elements(const RigidBody2D& body) const;
 
     const std::vector<Spacecraft>& spacecrafts() const { return spacecraft_list; }
@@ -51,8 +59,16 @@ public:
 
     std::uint32_t active_spacecraft_id_value() const { return active_spacecraft_id; }
 
-    const OrbitalStation& station() const { return station_state; }
-    OrbitalStation& station() { return station_state; }
+    const std::vector<OrbitalStation>& stations() const { return station_list; }
+    std::vector<OrbitalStation>& stations() { return station_list; }
+    const OrbitalStation& solar_station() const;
+    OrbitalStation& solar_station();
+    const OrbitalStation* find_station(std::uint32_t id) const;
+    OrbitalStation* find_station(std::uint32_t id);
+    const OrbitalStation* find_nearest_station(
+        std::uint32_t system_id,
+        const Vec2& position
+    ) const;
 
     const std::vector<Missile>& missiles() const { return missile_list; }
     const std::vector<Projectile>& projectiles() const { return projectile_list; }
@@ -60,7 +76,6 @@ public:
     std::vector<Asteroid>& asteroids() { return asteroid_list; }
     const std::vector<GravitySource>& gravity_sources_value() const { return gravity_sources; }
     const Telemetry& telemetry() const { return ship_telemetry; }
-    const StationTelemetry& station_telemetry_value() const { return station_telemetry; }
 
     // Забирает накопленные события и очищает очередь
     std::vector<SimulationEvent> consume_events();
@@ -75,7 +90,7 @@ public:
     int score() const { return score_value; }
     double time() const { return simulation_time; }
 
-    bool stationkeeping_enabled() const { return station_state.stationkeeping_enabled; }
+    bool stationkeeping_enabled(std::uint32_t station_id) const;
 
     const Missile* find_missile(std::uint32_t id) const;
 
@@ -142,6 +157,12 @@ private:
         const RigidBody2D& body,
         std::uint32_t system_id
     ) const;
+    OrbitalElements orbital_elements_relative_to(
+        const RigidBody2D& body,
+        std::uint32_t system_id,
+        std::uint32_t parent_body_id
+    ) const;
+    StarSystem* find_star_system_mutable(std::uint32_t system_id);
 
     void initialize_gravity_sources();
     void initialize_universe();
@@ -149,11 +170,19 @@ private:
     void initialize_trappist_system(Galaxy& galaxy);
     void initialize_andromeda_system(Galaxy& galaxy);
     void initialize_navigation_graph(Universe& universe);
-    void initialize_station();
+    void initialize_stations();
+    OrbitalStation create_station(
+        StationClass station_class,
+        std::uint32_t system_id,
+        std::uint32_t parent_body_id,
+        const Orbit& orbit
+    );
     void initialize_spacecrafts();
     void initialize_interceptor();
     void initialize_medium_cruiser();
     void initialize_heavy_battleship();
+    void initialize_trappist_cruiser();
+    void initialize_andromeda_battleship();
 
     void update_gravity_sources(); // Обновляет барицентрические положения Сатурна и Пана
     void update_universe();
@@ -161,10 +190,16 @@ private:
     void update_warp_drive(Spacecraft& ship, double time_step);
 
     void generate_asteroids();
-    void spawn_asteroid(AsteroidMotion motion, const Vec2& anchor,
-                double minimum_distance, double maximum_distance);
+    void generate_asteroids_for_system(std::uint32_t system_id, const Vec2& anchor);
+    void spawn_asteroid(
+        std::uint32_t system_id,
+        AsteroidMotion motion,
+        const Vec2& anchor,
+        double minimum_distance,
+        double maximum_distance
+    );
 
-    void update_station(double time_step);
+    void update_stations(double time_step);
     void update_spacecrafts(double time_step, const ControlState& controls);
     void resolve_docking_assists();
 
@@ -188,9 +223,12 @@ private:
     void update_asteroids(double time_step);
     void update_docked_ships();
 
-    void apply_stationkeeping(double time_step);
-    void apply_station_attitude_control(double time_step);
-    void update_station_composite_properties(bool preserve_center_of_mass);
+    void apply_stationkeeping(OrbitalStation& station, double time_step);
+    void apply_station_attitude_control(OrbitalStation& station, double time_step);
+    void update_station_composite_properties(
+        OrbitalStation& station,
+        bool preserve_center_of_mass
+    );
     void resolve_collisions();
     void resolve_spacecraft_asteroid_collisions();
     void resolve_projectile_spacecraft_collisions();
@@ -198,7 +236,10 @@ private:
     void resolve_station_collisions();
     void resolve_shield_boundary_collisions();
     void resolve_station_structure_collisions();
-    bool asteroid_hits_station_structure(const Asteroid& asteroid) const;
+    bool asteroid_hits_station_structure(
+        const OrbitalStation& station,
+        const Asteroid& asteroid
+    ) const;
     void resolve_celestial_collisions();
     void remove_dead_entities();
 
@@ -213,16 +254,31 @@ private:
     DockClass required_dock_class(const Spacecraft& ship) const;
     DockingSolution docking_solution_for(const Spacecraft& ship) const;
 
-    bool docking_port_reserved_by_other(std::size_t port_id, std::uint32_t ship_id ) const;
+    bool docking_port_reserved_by_other(
+        const DockingReference& reference,
+        std::uint32_t ship_id
+    ) const;
 
-    bool collider_in_docking_corridor(const Spacecraft& ship, const CircleCollider& collider, const Vec2& world_center) const;
+    bool collider_in_docking_corridor(
+        const OrbitalStation& station,
+        const Spacecraft& ship,
+        const CircleCollider& collider,
+        const Vec2& world_center
+    ) const;
 
-    void latch_spacecraft(Spacecraft& ship, std::size_t port_id); // Объединяет корабль со станцией с сохранением импульсов
-    void unlatch_spacecraft(Spacecraft& ship, DockingPort& port); // Разделяет корабль и станцию равными противоположными импульсами
+    void latch_spacecraft(Spacecraft& ship, const DockingReference& reference); // Объединяет корабль со станцией с сохранением импульсов
+    void unlatch_spacecraft(
+        Spacecraft& ship,
+        OrbitalStation& station,
+        DockingPort& port
+    ); // Разделяет корабль и станцию равными противоположными импульсами
     void damage_spacecraft(Spacecraft& ship, double damage, const Vec2& impact_position); // Уменьшает прочность и создаёт событие уничтожения
 
     Vec2 point_velocity(const RigidBody2D& body, const Vec2& world_point) const;
-    Vec2 station_point_velocity(const Vec2& world_point) const;
+    Vec2 station_point_velocity(
+        const OrbitalStation& station,
+        const Vec2& world_point
+    ) const;
     double pan_angle_at(double time) const;
     Vec2 saturn_position_at(double time) const;
     Vec2 saturn_velocity_at(double time) const;
@@ -271,16 +327,14 @@ private:
     OrbitalMotionSystem orbital_motion;
     RoutePlanner route_planner;
     std::vector<Spacecraft> spacecraft_list;
-    OrbitalStation station_state;
+    std::vector<OrbitalStation> station_list;
     std::vector<Missile> missile_list;
     std::vector<Projectile> projectile_list;
     std::vector<Asteroid> asteroid_list;
     std::vector<GravitySource> gravity_sources;
     Telemetry ship_telemetry;
-    StationTelemetry station_telemetry;
     std::vector<SimulationEvent> event_queue;
     double pan_angular_velocity{0.0}; // Угловая скорость двухтельной системы
-    double last_asteroid_maintenance_time{-1000.0}; // Время последнего пополнения поля
 };
 
 } // namespace sim

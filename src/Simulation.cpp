@@ -1,6 +1,7 @@
 #include "sim/Simulation.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <unordered_set>
 #include <utility>
@@ -22,17 +23,16 @@ void Simulation::reset(std::uint32_t seed) {
     simulation_time = 0.0;
     last_time_step = constants::fixed_time_step;
     score_value = 0;
-    last_asteroid_maintenance_time = -1'000.0;
 
     // Удаляем объекты предыдущей сцены
     spacecraft_list.clear();
+    station_list.clear();
     missile_list.clear();
     projectile_list.clear();
     asteroid_list.clear();
     gravity_sources.clear();
     event_queue.clear();
     ship_telemetry = {};
-    station_telemetry = {};
     universe_state = {};
     solar_system_id = 0;
     active_star_system_id = 0;
@@ -42,7 +42,7 @@ void Simulation::reset(std::uint32_t seed) {
     // Создаем новую сцену в правильном порядке
     initialize_universe();
     initialize_gravity_sources();
-    initialize_station();
+    initialize_stations();
     initialize_spacecrafts();
     generate_asteroids();
     validate_world();
@@ -59,7 +59,7 @@ void Simulation::step(double time_step, const ControlState& controls) {
     update_universe();
     update_warp_drives(time_step);
     update_spacecrafts(time_step, controls);
-    update_station(time_step);
+    update_stations(time_step);
     resolve_docking_assists();
     update_missiles(time_step);
     update_projectiles(time_step);
@@ -259,6 +259,69 @@ Spacecraft* Simulation::find_spacecraft(std::uint32_t id) {
     return iterator == spacecraft_list.end() ? nullptr : &*iterator;
 }
 
+const OrbitalStation& Simulation::solar_station() const {
+    const auto iterator = std::find_if(
+        station_list.begin(),
+        station_list.end(),
+        [&](const OrbitalStation& station) {
+            return station.current_system_id == solar_system_id;
+        }
+    );
+
+    if (iterator == station_list.end()) {
+        throw std::logic_error("Solar station is not initialized");
+    }
+
+    return *iterator;
+}
+
+OrbitalStation& Simulation::solar_station() {
+    return const_cast<OrbitalStation&>(
+        static_cast<const Simulation&>(*this).solar_station()
+    );
+}
+
+const OrbitalStation* Simulation::find_station(std::uint32_t id) const {
+    const auto iterator = std::find_if(
+        station_list.begin(),
+        station_list.end(),
+        [id](const OrbitalStation& station) {
+            return station.id == id;
+        }
+    );
+
+    return iterator == station_list.end() ? nullptr : &*iterator;
+}
+
+OrbitalStation* Simulation::find_station(std::uint32_t id) {
+    return const_cast<OrbitalStation*>(
+        static_cast<const Simulation&>(*this).find_station(id)
+    );
+}
+
+const OrbitalStation* Simulation::find_nearest_station(
+    std::uint32_t system_id,
+    const Vec2& position
+) const {
+    const OrbitalStation* nearest = nullptr;
+    double nearest_distance = std::numeric_limits<double>::max();
+
+    for (const OrbitalStation& station : station_list) {
+        if (station.current_system_id != system_id) {
+            continue;
+        }
+
+        const double distance = (station.structural_origin() - position).length();
+
+        if (distance < nearest_distance) {
+            nearest = &station;
+            nearest_distance = distance;
+        }
+    }
+
+    return nearest;
+}
+
 // Ищет ракету по ID
 const Missile* Simulation::find_missile(std::uint32_t id) const {
     const auto iterator = std::find_if(
@@ -332,8 +395,20 @@ void Simulation::toggle_pan_gravity() {
 }
 
 // Переключает коррекцию орбиты
-void Simulation::toggle_stationkeeping() {
-    station_state.stationkeeping_enabled = !station_state.stationkeeping_enabled;
+bool Simulation::toggle_stationkeeping(std::uint32_t station_id) {
+    OrbitalStation* station = find_station(station_id);
+
+    if (!station) {
+        return false;
+    }
+
+    station->stationkeeping_enabled = !station->stationkeeping_enabled;
+    return station->stationkeeping_enabled;
+}
+
+bool Simulation::stationkeeping_enabled(std::uint32_t station_id) const {
+    const OrbitalStation* station = find_station(station_id);
+    return station && station->stationkeeping_enabled;
 }
 // Добавляет графическое событие
 // Проверяет ссылки и системную принадлежность начального мира
@@ -385,10 +460,14 @@ void Simulation::validate_world() const {
         }
     }
 
-    require_unique_id(station_state.id, "orbital station");
+    for (const OrbitalStation& station : station_list) {
+        require_unique_id(station.id, "orbital station");
 
-    if (!find_star_system(station_state.current_system_id)) {
-        throw std::logic_error("Станция находится в отсутствующей системе");
+        const StarSystem* system = find_star_system(station.current_system_id);
+
+        if (!system || !find_celestial_body(*system, station.orbit_parent_body_id)) {
+            throw std::logic_error("Station has an invalid system or orbit parent");
+        }
     }
 
     for (const Spacecraft& ship : spacecraft_list) {

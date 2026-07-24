@@ -91,7 +91,7 @@ sim::Spacecraft& select_spacecraft(
     sim::Simulation& simulation,
     sim::SpacecraftClass spacecraft_class
 ) {
-    for (int attempt = 0; attempt < 3; attempt++) {
+    for (std::size_t attempt = 0; attempt < simulation.spacecrafts().size(); attempt++) {
         if (simulation.active_spacecraft().spacecraft_class == spacecraft_class) {
             return simulation.active_spacecraft();
         }
@@ -242,7 +242,7 @@ void test_pan_motion_and_fixed_time_warp() {
     }
 
     check(
-        (warp_one.station().body.position - warp_hundred.station().body.position).length()
+        (warp_one.solar_station().body.position - warp_hundred.solar_station().body.position).length()
             < 1e-9,
         "1x и 100x дают одинаковый результат при одинаковых физических шагах"
     );
@@ -254,7 +254,7 @@ void test_stationkeeping_and_undocked_ship() {
     sim::Simulation disabled(42);
     undock_active_spacecraft(enabled);
     undock_active_spacecraft(disabled);
-    disabled.toggle_stationkeeping();
+    disabled.toggle_stationkeeping(disabled.solar_station().id);
 
     for (int step = 0; step < 120; step++) {
         enabled.step(sim::constants::fixed_time_step, {});
@@ -268,42 +268,42 @@ void test_stationkeeping_and_undocked_ship() {
     );
 
     sim::Simulation correction(42);
-    correction.station().body.position.x += 1'000.0;
-    const double fuel_before = correction.station().stationkeeping_fuel_mass;
+    correction.solar_station().body.position.x += 1'000.0;
+    const double fuel_before = correction.solar_station().stationkeeping_fuel_mass;
     correction.step(sim::constants::fixed_time_step, {});
 
-    check(correction.station_telemetry_value().stationkeeping_state
+    check(correction.solar_station().telemetry.stationkeeping_state
               == sim::StationkeepingState::Correcting,
           "коррекция включается за пределами мёртвой зоны");
-    check(correction.station().stationkeeping_fuel_mass < fuel_before,
+    check(correction.solar_station().stationkeeping_fuel_mass < fuel_before,
           "реальная тяга stationkeeping расходует топливо");
 
     sim::Simulation attitude(42);
-    attitude.station().body.angle = 0.20;
-    const double attitude_fuel_before = attitude.station()
+    attitude.solar_station().body.angle = 0.20;
+    const double attitude_fuel_before = attitude.solar_station()
         .stationkeeping_fuel_mass;
     attitude.step(sim::constants::fixed_time_step, {});
 
-    check(attitude.station_telemetry_value().attitude_control_torque < 0.0
-              && attitude.station().body.angular_velocity < 0.0,
+    check(attitude.solar_station().telemetry.attitude_control_torque < 0.0
+              && attitude.solar_station().body.angular_velocity < 0.0,
           "система ориентации создаёт ограниченный момент против поворота");
-    check(attitude.station_telemetry_value().attitude_control_mass_flow > 0.0
-              && attitude.station().stationkeeping_fuel_mass < attitude_fuel_before,
+    check(attitude.solar_station().telemetry.attitude_control_mass_flow > 0.0
+              && attitude.solar_station().stationkeeping_fuel_mass < attitude_fuel_before,
           "стабилизация ориентации расходует реальное станционное топливо");
 }
 
 // Проверяет физику стыковки
 void test_docking_and_undocking_conservation() {
     sim::Simulation undocking(42);
-    undocking.toggle_stationkeeping();
-    const double total_mass_before = undocking.station().body.mass;
-    const sim::Vec2 momentum_before = undocking.station().body.velocity
+    undocking.toggle_stationkeeping(undocking.solar_station().id);
+    const double total_mass_before = undocking.solar_station().body.mass;
+    const sim::Vec2 momentum_before = undocking.solar_station().body.velocity
         * total_mass_before;
     sim::Spacecraft& ship = undocking.active_spacecraft();
     const sim::DockingResult result = undocking.try_toggle_docking();
-    const double total_mass_after = undocking.station().body.mass + ship.total_mass();
-    const sim::Vec2 momentum_after = undocking.station().body.velocity
-        * undocking.station().body.mass + ship.body.velocity * ship.total_mass();
+    const double total_mass_after = undocking.solar_station().body.mass + ship.total_mass();
+    const sim::Vec2 momentum_after = undocking.solar_station().body.velocity
+        * undocking.solar_station().body.mass + ship.body.velocity * ship.total_mass();
 
     check(result.success && near(total_mass_before, total_mass_after, 1e-12),
           "отстыковка сохраняет массу");
@@ -311,52 +311,52 @@ void test_docking_and_undocking_conservation() {
               / std::max(1.0, momentum_before.length()) < 1e-12,
           "разделительный импульс сохраняет линейный импульс");
 
-    sim::DockingPort& port = undocking.station().ports[2];
-    const sim::Vec2 port_position = undocking.station().world_point(
+    sim::DockingPort& port = undocking.solar_station().ports[2];
+    const sim::Vec2 port_position = undocking.solar_station().world_point(
         port.local_position
     );
-    const sim::Vec2 port_normal = undocking.station().world_direction(
+    const sim::Vec2 port_normal = undocking.solar_station().world_direction(
         port.outward_normal
     );
 
     ship.body.angle = std::atan2(port_normal.y, port_normal.x);
     ship.body.position = port_position + port_normal * (ship.length * 0.5);
     ship.previous_position = ship.body.position;
-    ship.body.velocity = undocking.station().body.velocity
-        + sim::perpendicular(ship.body.position - undocking.station().body.position)
-            * undocking.station().body.angular_velocity;
-    ship.body.angular_velocity = undocking.station().body.angular_velocity
+    ship.body.velocity = undocking.solar_station().body.velocity
+        + sim::perpendicular(ship.body.position - undocking.solar_station().body.position)
+            * undocking.solar_station().body.angular_velocity;
+    ship.body.angular_velocity = undocking.solar_station().body.angular_velocity
         + 3.0 * sim::constants::pi / 180.0;
 
     check(!undocking.docking_solution().can_dock,
           "финальная защёлка блокируется при лишней угловой скорости");
 
-    ship.body.angular_velocity = undocking.station().body.angular_velocity;
+    ship.body.angular_velocity = undocking.solar_station().body.angular_velocity;
 
-    const double mass_before_docking = undocking.station().body.mass
+    const double mass_before_docking = undocking.solar_station().body.mass
         + ship.total_mass();
-    const sim::Vec2 momentum_before_docking = undocking.station().body.velocity
-        * undocking.station().body.mass + ship.body.velocity * ship.total_mass();
-    const double angular_momentum_before_docking = undocking.station().body.inertia
-        * undocking.station().body.angular_velocity
+    const sim::Vec2 momentum_before_docking = undocking.solar_station().body.velocity
+        * undocking.solar_station().body.mass + ship.body.velocity * ship.total_mass();
+    const double angular_momentum_before_docking = undocking.solar_station().body.inertia
+        * undocking.solar_station().body.angular_velocity
         + cross(
-            undocking.station().body.position,
-            undocking.station().body.velocity * undocking.station().body.mass
+            undocking.solar_station().body.position,
+            undocking.solar_station().body.velocity * undocking.solar_station().body.mass
         )
         + ship.body.inertia * ship.body.angular_velocity
         + cross(ship.body.position, ship.body.velocity * ship.total_mass());
     const sim::DockingResult docking_result = undocking.try_toggle_docking();
-    const sim::Vec2 momentum_after_docking = undocking.station().body.velocity
-        * undocking.station().body.mass;
-    const double angular_momentum_after_docking = undocking.station().body.inertia
-        * undocking.station().body.angular_velocity
+    const sim::Vec2 momentum_after_docking = undocking.solar_station().body.velocity
+        * undocking.solar_station().body.mass;
+    const double angular_momentum_after_docking = undocking.solar_station().body.inertia
+        * undocking.solar_station().body.angular_velocity
         + cross(
-            undocking.station().body.position,
-            undocking.station().body.velocity * undocking.station().body.mass
+            undocking.solar_station().body.position,
+            undocking.solar_station().body.velocity * undocking.solar_station().body.mass
         );
 
     check(docking_result.success && docking_result.docked
-              && near(undocking.station().body.mass, mass_before_docking, 1e-12),
+              && near(undocking.solar_station().body.mass, mass_before_docking, 1e-12),
           "стыковка сохраняет массу комплекса");
     check((momentum_after_docking - momentum_before_docking).length()
               / std::max(1.0, momentum_before_docking.length()) < 1e-12,
@@ -371,11 +371,11 @@ void test_docking_and_undocking_conservation() {
 // Проверяет центр масс с линкором
 void test_station_center_of_mass() {
     sim::Simulation simulation(42);
-    const double offset_with_battleship = simulation.station()
+    const double offset_with_battleship = simulation.solar_station()
         .center_of_mass_offset.length();
     select_spacecraft(simulation, sim::SpacecraftClass::HeavyBattleship);
     const sim::DockingResult result = simulation.try_toggle_docking();
-    const double offset_without_battleship = simulation.station()
+    const double offset_without_battleship = simulation.solar_station()
         .center_of_mass_offset.length();
 
     check(result.success && offset_with_battleship > 50.0,
@@ -392,10 +392,10 @@ void test_undocking_geometry_and_station_rotation() {
         sim::SpacecraftClass::MediumCruiser
     );
     const sim::Vec2 cruiser_position_before = cruiser.body.position;
-    const sim::Vec2 structural_origin_before = simulation.station().structural_origin();
-    const double station_angle_before = simulation.station().body.angle;
-    const sim::DockingPort& port = simulation.station().ports[7];
-    const sim::Vec2 outward_normal = simulation.station().world_direction(
+    const sim::Vec2 structural_origin_before = simulation.solar_station().structural_origin();
+    const double station_angle_before = simulation.solar_station().body.angle;
+    const sim::DockingPort& port = simulation.solar_station().ports[7];
+    const sim::Vec2 outward_normal = simulation.solar_station().world_direction(
         port.outward_normal
     );
 
@@ -414,7 +414,7 @@ void test_undocking_geometry_and_station_rotation() {
     check(result.success && dot(separation, outward_normal) > 1.9
               && std::abs(cross(separation, outward_normal)) < 1e-9,
           "крейсер при отстыковке смещается только наружу по нормали порта");
-    check((simulation.station().structural_origin() - structural_origin_before).length()
+    check((simulation.solar_station().structural_origin() - structural_origin_before).length()
               < 1e-7,
           "конструктивный центр станции не телепортируется при отстыковке");
     check((simulation.find_spacecraft(interceptor_id)->body.position
@@ -423,9 +423,9 @@ void test_undocking_geometry_and_station_rotation() {
               - battleship_position_before).length() < 1e-7,
           "оставшиеся пристыкованные корабли не меняют положение скачком");
     check(std::abs(sim::normalize_angle(
-              simulation.station().body.angle - station_angle_before
+              simulation.solar_station().body.angle - station_angle_before
           )) < 1e-12
-              && std::abs(simulation.station().body.angular_velocity) < 1e-3,
+              && std::abs(simulation.solar_station().body.angular_velocity) < 1e-3,
           "отстыковка не создаёт искусственную сильную раскрутку станции");
 
     sim::Simulation battleship_undocking(42);
@@ -457,27 +457,27 @@ bool run_soft_capture_case(
     undock_active_spacecraft(simulation);
     simulation.asteroids().clear();
 
-    const sim::DockingPort& port = simulation.station().ports[port_id];
-    const sim::Vec2 port_position = simulation.station().world_point(
+    const sim::DockingPort& port = simulation.solar_station().ports[port_id];
+    const sim::Vec2 port_position = simulation.solar_station().world_point(
         port.local_position
     );
-    const sim::Vec2 normal = simulation.station().world_direction(
+    const sim::Vec2 normal = simulation.solar_station().world_direction(
         port.outward_normal
     );
     const double target_angle = std::atan2(normal.y, normal.x);
     const sim::Vec2 desired_stern = port_position + normal * 150.0;
 
     ship.body.angle = target_angle + 30.0 * sim::constants::pi / 180.0;
-    ship.body.angular_velocity = simulation.station().body.angular_velocity;
+    ship.body.angular_velocity = simulation.solar_station().body.angular_velocity;
     ship.body.position = desired_stern + sim::rotated(
         {ship.length * 0.5, 0.0},
         ship.body.angle
     );
     ship.previous_position = ship.body.position;
 
-    const sim::Vec2 desired_stern_velocity = simulation.station().body.velocity
-        + sim::perpendicular(desired_stern - simulation.station().body.position)
-            * simulation.station().body.angular_velocity
+    const sim::Vec2 desired_stern_velocity = simulation.solar_station().body.velocity
+        + sim::perpendicular(desired_stern - simulation.solar_station().body.position)
+            * simulation.solar_station().body.angular_velocity
         - normal * 8.0;
     ship.body.velocity = desired_stern_velocity
         - sim::perpendicular(desired_stern - ship.body.position)
@@ -497,23 +497,25 @@ bool run_soft_capture_case(
         simulation.step(sim::constants::fixed_time_step, {});
     }
 
-    const bool success = ship.docked() && ship.docked_port == port_id
-        && simulation.station().ports[port_id].occupied_ship == ship.id;
+    const bool success = ship.docking
+        && ship.docking->station_id == simulation.solar_station().id
+        && ship.docking->port_id == port_id
+        && simulation.solar_station().ports[port_id].occupied_ship == ship.id;
 
     if (!success) {
         const sim::DockingSolution solution = simulation.docking_solution();
-        const sim::Vec2 final_port_position = simulation.station().world_point(
-            simulation.station().ports[port_id].local_position
+        const sim::Vec2 final_port_position = simulation.solar_station().world_point(
+            simulation.solar_station().ports[port_id].local_position
         );
-        const sim::Vec2 final_normal = simulation.station().world_direction(
-            simulation.station().ports[port_id].outward_normal
+        const sim::Vec2 final_normal = simulation.solar_station().world_direction(
+            simulation.solar_station().ports[port_id].outward_normal
         );
         const sim::Vec2 center_error = final_port_position
             + final_normal * (ship.length * 0.5) - ship.body.position;
         std::cerr << "Soft capture diagnostics: class="
                   << static_cast<int>(spacecraft_class)
                   << " port=" << port_id
-                  << " assist=" << ship.docking_assist_port.has_value()
+                  << " assist=" << ship.docking_assist.has_value()
                   << " distance=" << solution.distance
                   << " speed=" << solution.relative_speed
                   << " omega=" << solution.relative_angular_speed
@@ -546,19 +548,19 @@ void test_soft_capture_and_tab_isolation() {
     undock_active_spacecraft(simulation);
     simulation.asteroids().clear();
 
-    const sim::DockingPort& cruiser_port = simulation.station().ports[7];
-    const sim::Vec2 cruiser_port_position = simulation.station().world_point(
+    const sim::DockingPort& cruiser_port = simulation.solar_station().ports[7];
+    const sim::Vec2 cruiser_port_position = simulation.solar_station().world_point(
         cruiser_port.local_position
     );
-    const sim::Vec2 cruiser_normal = simulation.station().world_direction(
+    const sim::Vec2 cruiser_normal = simulation.solar_station().world_direction(
         cruiser_port.outward_normal
     );
     cruiser.body.angle = std::atan2(cruiser_normal.y, cruiser_normal.x);
     cruiser.body.position = cruiser_port_position
         + cruiser_normal * (cruiser.length * 0.5 + 100.0);
     cruiser.previous_position = cruiser.body.position;
-    cruiser.body.velocity = simulation.station().body.velocity;
-    cruiser.body.angular_velocity = simulation.station().body.angular_velocity;
+    cruiser.body.velocity = simulation.solar_station().body.velocity;
+    cruiser.body.angular_velocity = simulation.solar_station().body.angular_velocity;
 
     const sim::DockingResult cruiser_capture = simulation.try_toggle_docking();
     simulation.cycle_active_spacecraft();
@@ -567,9 +569,10 @@ void test_soft_capture_and_tab_isolation() {
 
     simulation.step(sim::constants::fixed_time_step, {});
 
-    const bool cruiser_uses_own_port = cruiser.docking_assist_port == 7
-        || cruiser.docked_port == 7;
-    const bool port_nine_is_not_cruiser = simulation.station().ports[9]
+    const bool cruiser_uses_own_port = (
+        cruiser.docking_assist && cruiser.docking_assist->port_id == 7
+    ) || (cruiser.docking && cruiser.docking->port_id == 7);
+    const bool port_nine_is_not_cruiser = simulation.solar_station().ports[9]
         .occupied_ship != cruiser.id;
 
     check(cruiser_capture.assisting && battleship_undock.success
@@ -705,14 +708,19 @@ void test_asteroid_volume_and_shield() {
     bool valid_mass = true;
 
     for (const sim::Asteroid& asteroid : simulation.asteroids()) {
+        const sim::StarSystem* system = simulation.find_star_system(
+            asteroid.current_system_id
+        );
         const double expected_mass = 4.0 / 3.0 * sim::constants::pi
             * std::pow(asteroid.radius, 3.0) * asteroid.density;
         const double expected_inertia = 0.4 * expected_mass
             * asteroid.radius * asteroid.radius;
 
-        valid_mass = valid_mass
-            && asteroid.density >= 700.0
-            && asteroid.density <= 3'000.0
+        valid_mass = valid_mass && system
+            && asteroid.radius >= system->asteroid_field.minimum_radius
+            && asteroid.radius <= system->asteroid_field.maximum_radius
+            && asteroid.density >= system->asteroid_field.minimum_density
+            && asteroid.density <= system->asteroid_field.maximum_density
             && near(asteroid.body.mass, expected_mass, 1e-12)
             && near(asteroid.body.inertia, expected_inertia, 1e-12);
     }
@@ -722,15 +730,15 @@ void test_asteroid_volume_and_shield() {
     sim::Simulation baseline(42);
     simulation.asteroids().clear();
     baseline.asteroids().clear();
-    simulation.station().stationkeeping_enabled = false;
-    baseline.station().stationkeeping_enabled = false;
-    baseline.station().shield_radius = 0.0;
-    simulation.station().colliders.clear();
-    baseline.station().colliders.clear();
+    simulation.solar_station().stationkeeping_enabled = false;
+    baseline.solar_station().stationkeeping_enabled = false;
+    baseline.solar_station().shield_radius = 0.0;
+    simulation.solar_station().colliders.clear();
+    baseline.solar_station().colliders.clear();
 
     sim::Asteroid asteroid;
     asteroid.id = 90'001;
-    asteroid.current_system_id = simulation.station().current_system_id;
+    asteroid.current_system_id = simulation.solar_station().current_system_id;
     asteroid.motion = sim::AsteroidMotion::Static;
     asteroid.radius = 20.0;
     asteroid.density = 2'000.0;
@@ -738,10 +746,10 @@ void test_asteroid_volume_and_shield() {
         * std::pow(asteroid.radius, 3.0) * asteroid.density;
     asteroid.body.inertia = 0.4 * asteroid.body.mass
         * asteroid.radius * asteroid.radius;
-    asteroid.body.position = simulation.station().structural_origin()
+    asteroid.body.position = simulation.solar_station().structural_origin()
         + sim::Vec2{0.0, 1'000.0};
     asteroid.previous_position = asteroid.body.position;
-    asteroid.body.velocity = simulation.station().body.velocity;
+    asteroid.body.velocity = simulation.solar_station().body.velocity;
     simulation.asteroids().push_back(asteroid);
     baseline.asteroids().push_back(asteroid);
 
@@ -763,8 +771,8 @@ void test_asteroid_volume_and_shield() {
           "щит освобождает статический астероид и передаёт его физике");
 
     const sim::Vec2 station_impulse = (
-        simulation.station().body.velocity - baseline.station().body.velocity
-    ) * simulation.station().body.mass;
+        simulation.solar_station().body.velocity - baseline.solar_station().body.velocity
+    ) * simulation.solar_station().body.mass;
     const sim::Vec2 asteroid_impulse = (
         simulation.asteroids().front().body.velocity
         - baseline.asteroids().front().body.velocity
@@ -1070,22 +1078,22 @@ bool undock_medium_from_port_without_jump(std::size_t port_id) {
     if (port_id != 7) {
         undock_active_spacecraft(simulation);
 
-        const sim::DockingPort& target_port = simulation.station().ports[port_id];
-        const sim::Vec2 port_position = simulation.station().world_point(
+        const sim::DockingPort& target_port = simulation.solar_station().ports[port_id];
+        const sim::Vec2 port_position = simulation.solar_station().world_point(
             target_port.local_position
         );
-        const sim::Vec2 normal = simulation.station().world_direction(
+        const sim::Vec2 normal = simulation.solar_station().world_direction(
             target_port.outward_normal
         );
 
         ship.body.angle = std::atan2(normal.y, normal.x);
-        ship.body.angular_velocity = simulation.station().body.angular_velocity;
+        ship.body.angular_velocity = simulation.solar_station().body.angular_velocity;
         ship.body.position = port_position + normal * (ship.length * 0.5);
         ship.previous_position = ship.body.position;
-        ship.body.velocity = simulation.station().body.velocity
+        ship.body.velocity = simulation.solar_station().body.velocity
             + sim::perpendicular(
-                ship.body.position - simulation.station().body.position
-            ) * simulation.station().body.angular_velocity;
+                ship.body.position - simulation.solar_station().body.position
+            ) * simulation.solar_station().body.angular_velocity;
 
         const sim::DockingResult docking = simulation.try_toggle_docking();
 
@@ -1103,11 +1111,11 @@ bool undock_medium_from_port_without_jump(std::size_t port_id) {
 
     simulation.step(sim::constants::fixed_time_step, {});
 
-    const sim::DockingPort& port = simulation.station().ports[port_id];
-    const sim::Vec2 port_position = simulation.station().world_point(
+    const sim::DockingPort& port = simulation.solar_station().ports[port_id];
+    const sim::Vec2 port_position = simulation.solar_station().world_point(
         port.local_position
     );
-    const sim::Vec2 normal = simulation.station().world_direction(
+    const sim::Vec2 normal = simulation.solar_station().world_direction(
         port.outward_normal
     );
     const sim::Vec2 stern_offset = ship.stern_point() - port_position;
@@ -1134,16 +1142,16 @@ void test_docking_corridor_collision_masks() {
     undock_active_spacecraft(outside_simulation);
     outside_simulation.asteroids().clear();
     outside_ship.body.angle = 0.0;
-    outside_ship.body.position = outside_simulation.station().structural_origin();
+    outside_ship.body.position = outside_simulation.solar_station().structural_origin();
     outside_ship.previous_position = outside_ship.body.position;
-    outside_ship.body.velocity = outside_simulation.station().body.velocity;
+    outside_ship.body.velocity = outside_simulation.solar_station().body.velocity;
     const sim::Vec2 relative_before = outside_ship.body.position
-        - outside_simulation.station().structural_origin();
+        - outside_simulation.solar_station().structural_origin();
 
     outside_simulation.step(sim::constants::fixed_time_step, {});
 
     const sim::Vec2 relative_after = outside_ship.body.position
-        - outside_simulation.station().structural_origin();
+        - outside_simulation.solar_station().structural_origin();
 
     check((relative_after - relative_before).length() > 1.0,
           "вне докового коридора коллайдеры станции продолжают выталкивать корабль");
@@ -1152,17 +1160,17 @@ void test_docking_corridor_collision_masks() {
     sim::Spacecraft& interceptor = occupied_simulation.active_spacecraft();
     undock_active_spacecraft(occupied_simulation);
     occupied_simulation.asteroids().clear();
-    const sim::DockingPort& occupied_port = occupied_simulation.station().ports[7];
-    const sim::Vec2 occupied_position = occupied_simulation.station().world_point(
+    const sim::DockingPort& occupied_port = occupied_simulation.solar_station().ports[7];
+    const sim::Vec2 occupied_position = occupied_simulation.solar_station().world_point(
         occupied_port.local_position
     );
-    const sim::Vec2 occupied_normal = occupied_simulation.station().world_direction(
+    const sim::Vec2 occupied_normal = occupied_simulation.solar_station().world_direction(
         occupied_port.outward_normal
     );
     interceptor.body.angle = std::atan2(occupied_normal.y, occupied_normal.x);
     interceptor.body.position = occupied_position + occupied_normal * 10.0;
     interceptor.previous_position = interceptor.body.position;
-    interceptor.body.velocity = occupied_simulation.station().body.velocity;
+    interceptor.body.velocity = occupied_simulation.solar_station().body.velocity;
     const double distance_before = (
         interceptor.body.position - occupied_position
     ).length();
@@ -1171,7 +1179,7 @@ void test_docking_corridor_collision_masks() {
 
     const double distance_after = (
         interceptor.body.position
-            - occupied_simulation.station().world_point(occupied_port.local_position)
+            - occupied_simulation.solar_station().world_point(occupied_port.local_position)
     ).length();
 
     check(distance_after > distance_before + 1.0,
@@ -1230,11 +1238,11 @@ void test_celestial_collision_and_camera() {
     check(!ship.alive(), "столкновение с поверхностью Сатурна уничтожает корабль");
 
     CameraController camera;
-    camera.follow_ship({25.0, -10.0});
+    camera.follow_ship(1, {25.0, -10.0});
     check(camera.mode == CameraMode::FollowShip
               && camera.position.x == 25.0,
           "Home-режим возвращает камеру к кораблю");
-    camera.follow_station({1'000.0, -2'000.0});
+    camera.follow_station(7, 1, {1'000.0, -2'000.0});
     camera.update_tracked_position(
         {25.0, -10.0},
         std::nullopt,
@@ -1248,27 +1256,189 @@ void test_celestial_collision_and_camera() {
 // Проверяет начальную сцену
 void test_scene_and_names() {
     sim::Simulation simulation(42);
-    int static_count = 0;
-    int inertial_count = 0;
-    int gravitating_count = 0;
+    bool profiles_match = true;
+    std::size_t expected_total = 0;
 
-    for (const sim::Asteroid& asteroid : simulation.asteroids()) {
-        static_count += asteroid.motion == sim::AsteroidMotion::Static;
-        inertial_count += asteroid.motion == sim::AsteroidMotion::Inertial;
-        gravitating_count += asteroid.motion == sim::AsteroidMotion::Gravitating;
+    for (const sim::Galaxy& galaxy : simulation.universe().galaxies) {
+        for (const sim::StarSystem& system : galaxy.star_systems) {
+            const std::size_t count = static_cast<std::size_t>(std::count_if(
+                simulation.asteroids().begin(),
+                simulation.asteroids().end(),
+                [&](const sim::Asteroid& asteroid) {
+                    return asteroid.current_system_id == system.id;
+                }
+            ));
+
+            expected_total += system.asteroid_field.target_population;
+            profiles_match = profiles_match
+                && count == system.asteroid_field.target_population;
+        }
     }
 
-    check(simulation.asteroids().size() == 60
-              && static_count == 20
-              && inertial_count == 20
-              && gravitating_count == 20,
-          "начальная сцена содержит 60 астероидов трёх типов");
+    check(profiles_match && simulation.asteroids().size() == expected_total,
+          "начальные поля соблюдают профиль каждой звёздной системы");
     check(simulation.gravity_sources_value()[0].name == "Сатурн"
               && simulation.gravity_sources_value()[1].name == "Пан",
           "источники гравитации имеют подписи САТУРН и ПАН");
-    check(simulation.station().ports[7].occupied_ship.has_value()
-              && simulation.station().ports[9].occupied_ship.has_value(),
+    check(simulation.solar_station().ports[7].occupied_ship.has_value()
+              && simulation.solar_station().ports[9].occupied_ship.has_value(),
           "средний крейсер и линкор начинают на портах ID 7 и ID 9");
+}
+
+// Проверяет станции, корабли и независимые локальные сцены
+void test_multi_system_local_scenes() {
+    sim::Simulation simulation(42);
+    const sim::StarSystem* solar = find_system_by_name(simulation, "Solar System");
+    const sim::StarSystem* trappist = find_system_by_name(simulation, "TRAPPIST-1");
+    const sim::StarSystem* andromeda = find_system_by_name(
+        simulation,
+        "Andromeda Gateway"
+    );
+
+    check(solar && trappist && andromeda,
+          "три игровые системы доступны локальной симуляции");
+    check(simulation.stations().size() == 3,
+          "в мире создаются три независимые орбитальные станции");
+    check(simulation.spacecrafts().size() == 5,
+          "флот игрока содержит пять кораблей из трех систем");
+
+    const auto station_by_class = [&](sim::StationClass station_class) {
+        return std::find_if(
+            simulation.stations().begin(),
+            simulation.stations().end(),
+            [&](const sim::OrbitalStation& station) {
+                return station.station_class == station_class;
+            }
+        );
+    };
+    const auto trappist_station = station_by_class(sim::StationClass::TrappistResearch);
+    const auto andromeda_station = station_by_class(sim::StationClass::AndromedaBastion);
+
+    check(trappist_station != simulation.stations().end()
+              && trappist
+              && trappist_station->current_system_id == trappist->id
+              && trappist_station->ports.size() == 6,
+          "исследовательский комплекс имеет систему и шесть собственных портов");
+    check(andromeda_station != simulation.stations().end()
+              && andromeda
+              && andromeda_station->current_system_id == andromeda->id
+              && andromeda_station->ports.size() == 7
+              && andromeda_station->ports[6].dock_class == sim::DockClass::Heavy,
+          "бастион Andromeda имеет отдельный тяжелый порт H-1");
+
+    bool docking_references_valid = true;
+    bool trappist_ship_found = false;
+    bool andromeda_ship_found = false;
+
+    for (const sim::Spacecraft& ship : simulation.spacecrafts()) {
+        if (ship.name == "TRAPPIST RESEARCH CRUISER") {
+            trappist_ship_found = trappist
+                && ship.current_system_id == trappist->id;
+        } else if (ship.name == "ANDROMEDA GUARD BATTLESHIP") {
+            andromeda_ship_found = andromeda
+                && ship.current_system_id == andromeda->id;
+        }
+
+        if (!ship.docking) {
+            continue;
+        }
+
+        const sim::OrbitalStation* station = simulation.find_station(
+            ship.docking->station_id
+        );
+        docking_references_valid = docking_references_valid
+            && station
+            && station->current_system_id == ship.current_system_id
+            && ship.docking->port_id < station->ports.size()
+            && station->ports[ship.docking->port_id].occupied_ship == ship.id;
+    }
+
+    check(trappist_ship_found && andromeda_ship_found,
+          "дальние системы получают собственные управляемые корабли");
+    check(docking_references_valid,
+          "каждая начальная стыковка указывает на точную станцию и ее порт");
+
+    bool asteroid_profiles_valid = true;
+
+    for (const sim::Galaxy& galaxy : simulation.universe().galaxies) {
+        for (const sim::StarSystem& system : galaxy.star_systems) {
+            for (const sim::Asteroid& asteroid : simulation.asteroids()) {
+                if (asteroid.current_system_id != system.id) {
+                    continue;
+                }
+
+                asteroid_profiles_valid = asteroid_profiles_valid
+                    && asteroid.radius >= system.asteroid_field.minimum_radius
+                    && asteroid.radius <= system.asteroid_field.maximum_radius
+                    && asteroid.density >= system.asteroid_field.minimum_density
+                    && asteroid.density <= system.asteroid_field.maximum_density;
+            }
+        }
+    }
+
+    check(asteroid_profiles_valid,
+          "размер и плотность астероидов соответствуют профилю их системы");
+
+    if (!solar || trappist_station == simulation.stations().end()) {
+        return;
+    }
+
+    std::vector<std::uint32_t> trappist_asteroid_ids;
+
+    for (const sim::Asteroid& asteroid : simulation.asteroids()) {
+        if (trappist && asteroid.current_system_id == trappist->id) {
+            trappist_asteroid_ids.push_back(asteroid.id);
+        }
+    }
+
+    simulation.asteroids().erase(
+        std::remove_if(
+            simulation.asteroids().begin(),
+            simulation.asteroids().end(),
+            [&](const sim::Asteroid& asteroid) {
+                return asteroid.current_system_id == solar->id;
+            }
+        ),
+        simulation.asteroids().end()
+    );
+    simulation.maintain_asteroid_field(
+        solar->id,
+        simulation.solar_station().structural_origin(),
+        2'000.0
+    );
+
+    const bool trappist_field_preserved = std::all_of(
+        trappist_asteroid_ids.begin(),
+        trappist_asteroid_ids.end(),
+        [&](std::uint32_t asteroid_id) {
+            return std::any_of(
+                simulation.asteroids().begin(),
+                simulation.asteroids().end(),
+                [&](const sim::Asteroid& asteroid) {
+                    return asteroid.id == asteroid_id;
+                }
+            );
+        }
+    );
+    const std::size_t solar_asteroid_count = static_cast<std::size_t>(std::count_if(
+        simulation.asteroids().begin(),
+        simulation.asteroids().end(),
+        [&](const sim::Asteroid& asteroid) {
+            return asteroid.current_system_id == solar->id;
+        }
+    ));
+
+    check(trappist_field_preserved && solar_asteroid_count <= 4,
+          "обслуживание одного поля не удаляет астероиды другой системы");
+
+    CameraController camera;
+    camera.follow_ship(solar->id, simulation.active_spacecraft().body.position);
+    camera.enter_free_mode();
+    camera.viewed_system_id = trappist->id;
+
+    check(camera.viewed_system_id == trappist->id
+              && simulation.active_spacecraft().current_system_id == solar->id,
+          "удаленное наблюдение не меняет управляемый корабль и его систему");
 }
 
 // Проверяет Солнечную систему, граф маяков и базовый варп
@@ -1363,9 +1533,9 @@ void test_background_system_updates_and_warp_isolation() {
         ? simulation.start_warp_route(preview.routes.front())
         : sim::WarpCommandResult{};
 
-    const sim::Vec2 station_position_before = simulation.station().body.position;
+    const sim::Vec2 station_position_before = simulation.solar_station().body.position;
     const double station_radius_before = (
-        simulation.station().body.position - saturn->body.position
+        simulation.solar_station().body.position - saturn->body.position
     ).length();
 
     simulation.cycle_active_spacecraft();
@@ -1384,7 +1554,7 @@ void test_background_system_updates_and_warp_isolation() {
     const sim::Spacecraft* arrived_ship = simulation.find_spacecraft(traveling_ship_id);
     const sim::CelestialBody* current_saturn = find_body_by_name(*solar, "Saturn");
     const double station_radius_after = current_saturn
-        ? (simulation.station().body.position - current_saturn->body.position).length()
+        ? (simulation.solar_station().body.position - current_saturn->body.position).length()
         : 0.0;
 
     check(start.success && arrived_ship && arrived_ship->current_system_id == trappist->id,
@@ -1392,7 +1562,7 @@ void test_background_system_updates_and_warp_isolation() {
     check(simulation.active_spacecraft_id_value() == observed_ship_id
               && simulation.active_star_system_id_value() == solar->id,
           "фоновый варп не переключает систему наблюдаемого корабля");
-    check((simulation.station().body.position - station_position_before).length() > 1.0,
+    check((simulation.solar_station().body.position - station_position_before).length() > 1.0,
           "станция продолжает двигаться в неактивной Солнечной системе");
     check(near(station_radius_before, station_radius_after, 2.0e-4),
           "станция сохраняет орбитальный радиус в фоновой системе");
@@ -1467,7 +1637,10 @@ void test_warp_state_validation() {
         && !docked_preview.routes.empty()
         ? docked_simulation.start_warp_route(docked_preview.routes.front())
         : sim::WarpCommandResult{};
-    docked_ship.docked_port = 0;
+    docked_ship.docking = sim::DockingReference{
+        docked_simulation.solar_station().id,
+        0
+    };
     docked_simulation.step(sim::constants::fixed_time_step, {});
 
     check(docked_start.success && !docked_ship.warp_drive.active(),
@@ -1931,6 +2104,7 @@ int main() {
     test_battleship_parameters_and_weapons();
     test_celestial_collision_and_camera();
     test_scene_and_names();
+    test_multi_system_local_scenes();
     test_system_gravity_and_celestial_collisions();
     test_background_system_updates_and_warp_isolation();
     test_warp_state_validation();

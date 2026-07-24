@@ -65,6 +65,25 @@ enum class DockClass {
     Heavy
 };
 
+enum class StationClass {
+    SaturnComplex,
+    TrappistResearch,
+    AndromedaBastion
+};
+
+struct DockingReference {
+    std::uint32_t station_id{0};
+    std::size_t port_id{0};
+
+    bool operator==(const DockingReference& other) const {
+        return station_id == other.station_id && port_id == other.port_id;
+    }
+
+    bool operator!=(const DockingReference& other) const {
+        return !(*this == other);
+    }
+};
+
 // Показывает режим работы орбитальной коррекции станции
 enum class StationkeepingState {
     Off, // Коррекция отключена пользователем
@@ -126,6 +145,7 @@ struct ControlState {
 // Описывает ближайший подходящий порт относительно выбранного корабля.
 struct DockingSolution {
     bool has_port{false};
+    std::uint32_t station_id{0};
     std::size_t port_id{0};
     double distance{0.0}; // Расстояние от кормы до порта, м
     double relative_speed{0.0}; // Относительная скорость порта, м/с

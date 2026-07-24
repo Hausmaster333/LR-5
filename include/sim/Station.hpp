@@ -2,6 +2,7 @@
 
 #include "sim/Physics.hpp"
 #include "sim/SimulationTypes.hpp"
+#include "sim/World.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -32,7 +33,11 @@ struct DockingPort {
 
 struct OrbitalStation {
     std::uint32_t id{0};
+    std::string name;
+    StationClass station_class{StationClass::SaturnComplex};
     std::uint32_t current_system_id{0};
+    std::uint32_t orbit_parent_body_id{0};
+    Orbit target_orbit;
     RigidBody2D body;
     Vec2 previous_position{};
     Vec2 center_of_mass_offset{}; // Смещение центра масс от центра конструкции
@@ -42,8 +47,7 @@ struct OrbitalStation {
     double height{constants::station_height}; // Высота, м
     double shield_radius{constants::station_shield_radius}; // Радиус силового щита, м
     bool stationkeeping_enabled{true};
-    double target_orbital_radius{constants::pan_orbital_radius}; // Целевой радиус орбиты, м
-    double target_phase_offset{0.0};
+    StationTelemetry telemetry;
     std::vector<StationCollider> colliders; // Круги конструкции станции
     std::vector<DockingPort> ports;
 
