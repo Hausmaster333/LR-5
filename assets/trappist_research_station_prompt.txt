@@ -1,0 +1,10 @@
+Use case: stylized-concept
+Asset type: production-ready 2D game sprite for a top-down orbital simulator
+
+Create one compact hard-science-fiction research orbital complex operating above TRAPPIST-1 e. Exact orthographic top-down view, no perspective, no tilt. The full station is centered on a transparent-ready square canvas and aligned horizontally. It has a dense central laboratory block, two symmetric habitation drums, compact radiator wings, instrument booms, telescope dishes, small fuel tanks and believable truss structure. Include four visibly small docking interfaces, two medium docking modules, and make the main medium docking bay clearly readable on the exact right side. The right docking bay must be open and unobstructed so a 250-meter cruiser can attach nose-out.
+
+Visual style: realistic industrial hard sci-fi, research-focused rather than military, high-detail but clean silhouette, cold ceramic white, titanium gray, muted teal panels, restrained cyan work lights, small warm amber windows. No text, logos or symbols. Neutral technical top-down lighting contained inside the silhouette.
+
+Composition constraints: exact 5:3 overall silhouette, complete station visible, about 82 percent of canvas width, generous padding, no cropped structures, no ships, no exhaust, no weapons fire, no stars, no planets, no shadow, no floating debris. Exactly one station.
+
+Background: perfectly flat solid #ff00ff chroma-key background with no gradient, glow or antialias contamination outside the silhouette.

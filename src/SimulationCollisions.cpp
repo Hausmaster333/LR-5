@@ -111,6 +111,57 @@ void Simulation::resolve_collisions() {
             score_value += 100;
             break;
         }
+
+        if (!missile.alive) {
+            continue;
+        }
+
+        // Затем проверяем попадания ракет по чужим кораблям
+        for (Spacecraft& ship : spacecraft_list) {
+            if (!ship.alive()
+                || ship.current_system_id != missile.current_system_id
+                || ship.id == missile.owner_ship_id
+                || ship.warp_drive.state == WarpState::Transit) {
+                continue;
+            }
+
+            bool collision = false;
+
+            // Проверяем все круги составного корпуса,
+            // неконтактный взрыватель тот же, что у астероидов (+5.0 м)
+            for (const CircleCollider& collider : ship.colliders) {
+                const sim::Vec2 current_center = ship.body.position
+                    + sim::rotated(collider.local_center, ship.body.angle);
+                const sim::Vec2 previous_center = ship.previous_position
+                    + sim::rotated(collider.local_center, ship.body.angle);
+
+                collision = swept_relative_circle_hit(
+                    missile.previous_position - previous_center,
+                    missile.body.position - current_center,
+                    missile.collision_radius + collider.radius + 5.0
+                );
+
+                if (collision) {
+                    break;
+                }
+            }
+
+            if (!collision) {
+                continue;
+            }
+
+            missile.alive = false;
+
+            // Переводим кинетическую энергию ракеты в урон, как у снарядов
+            const double impact_energy = 0.5 * missile.body.mass
+                * (missile.body.velocity - ship.body.velocity).length_squared();
+            damage_spacecraft(
+                ship,
+                impact_energy / ship.impact_energy_per_hit_point,
+                missile.body.position
+            );
+            break;
+        }
     }
 
     // Затем проверяем снаряды рельсотрона

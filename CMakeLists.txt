@@ -6,6 +6,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Для одноконфигурационных генераторов (Makefiles, Ninja) по умолчанию
+# собираем Release, если тип сборки явно не задан.
+get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT _multi_config AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Тип сборки по умолчанию" FORCE)
+endif()
+
 include(FetchContent)
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries" FORCE)
@@ -39,16 +46,25 @@ add_library(sim_core STATIC
 target_include_directories(sim_core PUBLIC include)
 
 if(MSVC)
-    target_compile_options(sim_core PRIVATE /W4 /permissive-)
+    # /utf-8: исходники в UTF-8 без BOM, в строках есть русский текст —
+    # без этого флага MSVC воспринимает исходники как CP1251 и ломает строки (mojibake).
+    target_compile_options(sim_core PRIVATE /W4 /permissive- /utf-8)
 else()
     target_compile_options(sim_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-add_executable(space_sim src/Application.cpp)
+add_executable(space_sim
+    src/Application.cpp
+    src/ApplicationCamera.cpp
+    src/ApplicationInput.cpp
+    src/ApplicationMap.cpp
+    src/ApplicationRendering.cpp
+    src/ApplicationUi.cpp
+)
 target_link_libraries(space_sim PRIVATE sim_core sfml-graphics sfml-window sfml-system)
 
 if(MSVC)
-    target_compile_options(space_sim PRIVATE /W4 /permissive-)
+    target_compile_options(space_sim PRIVATE /W4 /permissive- /utf-8)
 else()
     target_compile_options(space_sim PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -57,11 +73,13 @@ if(MINGW)
     target_link_options(space_sim PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 
-enable_testing()
+# CTest вместо enable_testing(): добавляет опцию BUILD_TESTING (по умолчанию ON)
+# и стандартную инфраструктуру ctest/CDash.
+include(CTest)
 add_executable(sim_tests tests/PhysicsTests.cpp)
 target_link_libraries(sim_tests PRIVATE sim_core)
 if(MSVC)
-    target_compile_options(sim_tests PRIVATE /W4 /permissive-)
+    target_compile_options(sim_tests PRIVATE /W4 /permissive- /utf-8)
 else()
     target_compile_options(sim_tests PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -69,8 +87,10 @@ add_test(NAME physics_tests COMMAND sim_tests)
 add_test(
     NAME snake_case_identifiers
     COMMAND ${CMAKE_COMMAND}
-        -DPROJECT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckNaming.cmake
+        # Кавычки обязательны: при пробелах в пути к проекту
+        # без них команда разваливается на несколько аргументов.
+        -DPROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckNaming.cmake"
 )
 
 install(TARGETS space_sim RUNTIME DESTINATION . COMPONENT Runtime)

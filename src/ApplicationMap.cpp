@@ -40,6 +40,13 @@ bool Application::beacon_in_any_preview_route(std::uint32_t beacon_id) const {
 
 bool Application::beacon_near_active_ship(const sim::NavigationBeacon& beacon) const {
     const sim::Spacecraft& ship = simulation_state.active_spacecraft();
+    // У NavigationBeacon нет current_system_id, поэтому систему маяка ищем по владельцу:
+    // маяк чужой системы с похожими локальными координатами не считается «рядом с кораблём»
+    const sim::StarSystem* beacon_system = simulation_state.find_star_system_for_beacon(beacon.id);
+    if (!beacon_system || beacon_system->id != ship.current_system_id) {
+        return false;
+    }
+
     const double range = std::max(beacon.activation_radius, beacon.safe_exit_radius * 4.0);
     return (beacon.body.position - ship.body.position).length_squared() <= range * range;
 }

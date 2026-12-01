@@ -5,6 +5,29 @@
 
 namespace sim {
 
+namespace {
+
+// Проверяет, включен ли источник гравитации для Сатурна или Пана
+// (для обычных тел всегда возвращает true)
+bool gravity_source_enabled(
+    const std::vector<GravitySource>& gravity_sources,
+    std::uint32_t body_id,
+    std::uint32_t saturn_body_id,
+    std::uint32_t pan_body_id
+) {
+    if (body_id == saturn_body_id) {
+        return gravity_sources.empty() || gravity_sources[0].enabled;
+    }
+
+    if (body_id == pan_body_id) {
+        return gravity_sources.size() < 2 || gravity_sources[1].enabled;
+    }
+
+    return true;
+}
+
+} // namespace
+
 // Ограничивает длину вектора
 sim::Vec2 Simulation::limited(const sim::Vec2& value, double maximum_length) {
     const double value_length = value.length();
@@ -203,6 +226,11 @@ sim::Vec2 Simulation::pan_velocity_at(double time) const {
 
 // Обновляет положение Сатурна и Пана
 void Simulation::update_gravity_sources() {
+    // Защита от обращения за границы массива, если источники еще не созданы
+    if (gravity_sources.size() < 2) {
+        return;
+    }
+
     // Обновляем оба источника для текущего времени
     gravity_sources[0].previous_position = gravity_sources[0].position;
     gravity_sources[0].position = saturn_position_at(simulation_time);
@@ -273,15 +301,12 @@ sim::Vec2 Simulation::gravity_acceleration_from_body_at_time(
         return {};
     }
 
-    if (body_id == saturn_body_id
-        && gravity_sources.size() > 0
-        && !gravity_sources[0].enabled) {
-        return {};
-    }
-
-    if (body_id == pan_body_id
-        && gravity_sources.size() > 1
-        && !gravity_sources[1].enabled) {
+    // Пропускаем тела, чья гравитация отключена (Сатурн или Пан)
+    if (!gravity_source_enabled(
+            gravity_sources,
+            body_id,
+            saturn_body_id,
+            pan_body_id)) {
         return {};
     }
 
@@ -321,24 +346,20 @@ sim::Vec2 Simulation::gravity_acceleration_for_system_at_time(
             continue;
         }
 
-        if ((body.id == saturn_body_id
-                && !gravity_sources.empty()
-                && !gravity_sources[0].enabled)
-            || (body.id == pan_body_id
-                && gravity_sources.size() > 1
-                && !gravity_sources[1].enabled)) {
+        // Пропускаем тела, чья гравитация отключена (Сатурн или Пан)
+        if (!gravity_source_enabled(
+                gravity_sources,
+                body.id,
+                saturn_body_id,
+                pan_body_id)) {
             continue;
         }
 
-        sim::Vec2 body_position;
-
-        if (system_id == solar_system_id && body.id == saturn_body_id) {
-            body_position = saturn_position_at(time);
-        } else if (system_id == solar_system_id && body.id == pan_body_id) {
-            body_position = pan_position_at(time);
-        } else {
-            body_position = celestial_position_in_system_at(*system, body.id, time);
-        }
+        const sim::Vec2 body_position = physical_celestial_position_at(
+            system_id,
+            body.id,
+            time
+        );
 
         const sim::Vec2 delta = body_position - position;
         const double delta_squared = delta.length_squared();
@@ -378,15 +399,21 @@ const CelestialBody* Simulation::dominant_celestial_body_at(
             continue;
         }
 
-        sim::Vec2 body_position;
-
-        if (system_id == solar_system_id && body.id == saturn_body_id) {
-            body_position = saturn_position_at(time);
-        } else if (system_id == solar_system_id && body.id == pan_body_id) {
-            body_position = pan_position_at(time);
-        } else {
-            body_position = celestial_position_in_system_at(*system, body.id, time);
+        // Пропускаем тела, чья гравитация отключена (Сатурн или Пан),
+        // чтобы HUD и круговая орбита соответствовали интегратору
+        if (!gravity_source_enabled(
+                gravity_sources,
+                body.id,
+                saturn_body_id,
+                pan_body_id)) {
+            continue;
         }
+
+        const sim::Vec2 body_position = physical_celestial_position_at(
+            system_id,
+            body.id,
+            time
+        );
 
         const sim::Vec2 relative = position - body_position;
         const double distance_squared = std::max(

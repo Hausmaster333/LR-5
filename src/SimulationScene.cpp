@@ -4,12 +4,30 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 namespace sim {
 
 // Возвращает случайное число из диапазона
 static double random_range(std::mt19937& random, double minimum, double maximum) {
     return std::uniform_real_distribution<double>(minimum, maximum)(random);
+}
+
+// Ищет порт станции по имени; отсутствие порта — ошибка конфигурации сцены
+static DockingPort& require_port_by_name(OrbitalStation& station, const char* name) {
+    const auto iterator = std::find_if(
+        station.ports.begin(),
+        station.ports.end(),
+        [name](const DockingPort& port) { return port.name == name; }
+    );
+
+    if (iterator == station.ports.end()) {
+        throw std::runtime_error(
+            "Station '" + station.name + "' has no docking port '" + name + "'"
+        );
+    }
+
+    return *iterator;
 }
 
 // Создает Сатурн и Пан
@@ -249,11 +267,14 @@ void Simulation::initialize_interceptor() {
     };
     ship.body.mass = ship.total_mass();
     ship.body.inertia = ship.moment_of_inertia();
-    ship.docking = DockingReference{solar_station().id, 2};
+
+    // Привязываем перехватчик к малому порту S-3 по имени
+    DockingPort& port = require_port_by_name(solar_station(), "S-3");
+    ship.docking = DockingReference{solar_station().id, port.id};
 
     spacecraft_list.push_back(ship);
     active_spacecraft_id = ship.id;
-    solar_station().ports[2].occupied_ship = ship.id;
+    port.occupied_ship = ship.id;
 }
 
 // Создает средний крейсер
@@ -299,10 +320,13 @@ void Simulation::initialize_medium_cruiser() {
     ship.turrets = {{{-10.0, 21.0}}, {{-10.0, -21.0}}};
     ship.body.mass = ship.total_mass();
     ship.body.inertia = ship.moment_of_inertia();
-    ship.docking = DockingReference{solar_station().id, 7};
+
+    // Привязываем крейсер к среднему порту M-2 по имени
+    DockingPort& port = require_port_by_name(solar_station(), "M-2");
+    ship.docking = DockingReference{solar_station().id, port.id};
 
     spacecraft_list.push_back(ship);
-    solar_station().ports[7].occupied_ship = ship.id;
+    port.occupied_ship = ship.id;
 }
 
 // Создает тяжелый линкор
@@ -363,10 +387,13 @@ void Simulation::initialize_heavy_battleship() {
     };
     ship.body.mass = ship.total_mass();
     ship.body.inertia = ship.moment_of_inertia();
-    ship.docking = DockingReference{solar_station().id, 9};
+
+    // Привязываем линкор к тяжелому порту H-1 по имени
+    DockingPort& port = require_port_by_name(solar_station(), "H-1");
+    ship.docking = DockingReference{solar_station().id, port.id};
 
     spacecraft_list.push_back(ship);
-    solar_station().ports[9].occupied_ship = ship.id;
+    port.occupied_ship = ship.id;
 }
 
 // Добавляет исследовательский крейсер TRAPPIST-1
@@ -397,9 +424,12 @@ void Simulation::initialize_trappist_cruiser() {
     ship.current_system_id = station_iterator->current_system_id;
     ship.selected_target.reset();
     ship.warp_drive = {};
-    ship.docking = DockingReference{station_iterator->id, 4};
+
+    // Привязываем крейсер к среднему порту M-1 по имени
+    DockingPort& port = require_port_by_name(*station_iterator, "M-1");
+    ship.docking = DockingReference{station_iterator->id, port.id};
     ship.docking_assist.reset();
-    station_iterator->ports[4].occupied_ship = ship.id;
+    port.occupied_ship = ship.id;
     spacecraft_list.push_back(ship);
 }
 
@@ -431,9 +461,12 @@ void Simulation::initialize_andromeda_battleship() {
     ship.current_system_id = station_iterator->current_system_id;
     ship.selected_target.reset();
     ship.warp_drive = {};
-    ship.docking = DockingReference{station_iterator->id, 6};
+
+    // Привязываем линкор к тяжелому порту H-1 по имени
+    DockingPort& port = require_port_by_name(*station_iterator, "H-1");
+    ship.docking = DockingReference{station_iterator->id, port.id};
     ship.docking_assist.reset();
-    station_iterator->ports[6].occupied_ship = ship.id;
+    port.occupied_ship = ship.id;
     spacecraft_list.push_back(ship);
 }
 

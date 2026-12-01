@@ -210,8 +210,8 @@ void test_velocity_verlet_orbits() {
           "избыток скорости поднимает апоцентр");
 }
 
-// Проверяет движение Сатурна и Пана
-void test_pan_motion_and_fixed_time_warp() {
+// Проверяет движение Сатурна и Пана и детерминизм step
+void test_pan_motion_and_step_determinism() {
     sim::Simulation simulation(42);
     const sim::Vec2 initial_pan = simulation.gravity_sources_value()[1].position;
     simulation.step(100.0, {});
@@ -228,24 +228,138 @@ void test_pan_motion_and_fixed_time_warp() {
     check(final_saturn.length() > 0.0,
           "Сатурн совершает барицентрическое движение двухтельной системы");
 
-    sim::Simulation warp_one(7);
-    sim::Simulation warp_hundred(7);
+    // Time warp реализован в Application::run как число вызовов step за кадр,
+    // у Simulation::step warp-параметра нет. Поэтому здесь честно проверяем
+    // детерминизм: одинаковый сид и одинаковые шаги дают одинаковый результат
+    sim::Simulation replay_one(7);
+    sim::Simulation replay_two(7);
 
     for (int step = 0; step < 240; step++) {
-        warp_one.step(sim::constants::fixed_time_step, {});
-    }
-
-    for (int frame = 0; frame < 2; frame++) {
-        for (int substep = 0; substep < 120; substep++) {
-            warp_hundred.step(sim::constants::fixed_time_step, {});
-        }
+        replay_one.step(sim::constants::fixed_time_step, {});
+        replay_two.step(sim::constants::fixed_time_step, {});
     }
 
     check(
-        (warp_one.solar_station().body.position - warp_hundred.solar_station().body.position).length()
+        (replay_one.solar_station().body.position - replay_two.solar_station().body.position).length()
             < 1e-9,
-        "1x и 100x дают одинаковый результат при одинаковых физических шагах"
+        "step детерминирован: 240 одинаковых шагов из одного сида совпадают"
     );
+}
+
+// Проверяет орбитальную стабильность свободного корабля
+// через настоящий Simulation::step на полном орбитальном периоде
+void test_orbital_stability_end_to_end() {
+    sim::Simulation simulation(42);
+    undock_active_spacecraft(simulation);
+    simulation.asteroids().clear();
+    // Отключаем коррекцию станции, чтобы фоновые манёвры не мешали измерению
+    simulation.toggle_stationkeeping(simulation.solar_station().id);
+
+    sim::Spacecraft& ship = simulation.active_spacecraft();
+    // Круговая орбита над Сатурном, вдали от станции, Пана и колец
+    const double orbit_radius = 60.0e6;
+    const sim::Vec2 saturn_position = simulation.gravity_sources_value()[0].position;
+    ship.body.position = saturn_position + sim::Vec2{orbit_radius, 0.0};
+    ship.previous_position = ship.body.position;
+    ship.body.velocity = simulation.circular_orbit_velocity_at(ship.body.position);
+    ship.body.angle = 0.0;
+    ship.body.angular_velocity = 0.0;
+
+    // Период по третьему закону Кеплера; один полный период на шаге
+    // fixed_time_step (~1.8 млн шагов) - разумный предел времени прогона
+    const double gravitational_parameter = sim::constants::gravitational_constant
+        * sim::constants::saturn_mass;
+    const double period = 2.0 * sim::constants::pi * std::sqrt(
+        orbit_radius * orbit_radius * orbit_radius / gravitational_parameter
+    );
+    const int step_count = static_cast<int>(
+        std::ceil(period / sim::constants::fixed_time_step)
+    );
+
+    const sim::OrbitalElements initial_elements = simulation.orbital_elements(ship.body);
+    double minimum_radius = orbit_radius;
+    double maximum_radius = orbit_radius;
+
+    for (int step = 0; step < step_count; step++) {
+        simulation.step(sim::constants::fixed_time_step, {});
+        const double current_radius = (
+            ship.body.position - simulation.gravity_sources_value()[0].position
+        ).length();
+        minimum_radius = std::min(minimum_radius, current_radius);
+        maximum_radius = std::max(maximum_radius, current_radius);
+    }
+
+    const sim::OrbitalElements final_elements = simulation.orbital_elements(ship.body);
+
+    check(near(initial_elements.semi_major_axis, orbit_radius, 1e-3),
+          "корабль без тяги выведен на круговую орбиту вокруг Сатурна");
+    check(ship.alive(),
+          "корабль переживает полный орбитальный период без тяги");
+    check((maximum_radius - minimum_radius) / orbit_radius < 1.0e-3,
+          "реальный Simulation::step удерживает радиус круговой орбиты за период");
+    check(near(
+        final_elements.specific_energy,
+        initial_elements.specific_energy,
+        1e-3
+    ), "удельная орбитальная энергия сохраняется в полной симуляции");
+    check(near(
+        final_elements.semi_major_axis,
+        initial_elements.semi_major_axis,
+        1e-3
+    ), "большая полуось не дрейфует за орбитальный период");
+}
+
+// Регрессионный тест: toggle_pan_gravity реально отключает гравитацию Пана
+// во всех вычислениях (ускорение, доминирующее тело, круговая скорость)
+void test_pan_gravity_toggle_regression() {
+    sim::Simulation simulation(42);
+    const sim::Vec2 saturn_position = simulation.gravity_sources_value()[0].position;
+    const sim::Vec2 saturn_velocity = simulation.gravity_sources_value()[0].velocity;
+    const sim::Vec2 pan_position = simulation.gravity_sources_value()[1].position;
+    // Точка в 50 км от Пана: его вклад в ускорение измерим на фоне Сатурна
+    const sim::Vec2 sample = pan_position + sim::Vec2{50'000.0, 0.0};
+
+    const sim::Vec2 gravity_with_pan = simulation.gravity_acceleration_at(sample);
+
+    simulation.toggle_pan_gravity();
+    check(!simulation.gravity_sources_value()[1].enabled,
+          "toggle_pan_gravity снимает флаг enabled у источника Пана");
+
+    // Разность ускорений в той же точке и в то же время - в точности
+    // тяготение Пана; если флаг enabled игнорируется, разность нулевая
+    const sim::Vec2 gravity_without_pan = simulation.gravity_acceleration_at(sample);
+    const sim::Vec2 expected_pan_pull = (pan_position - sample).normalized()
+        * (sim::constants::gravitational_constant * sim::constants::pan_mass
+            / (50'000.0 * 50'000.0));
+
+    check(near(gravity_with_pan.x - gravity_without_pan.x, expected_pan_pull.x, 1e-9)
+              && near(gravity_with_pan.y - gravity_without_pan.y, expected_pan_pull.y, 1e-9),
+          "после toggle_pan_gravity Пан не вносит вклад в ускорение");
+
+    // Пан намного легче Сатурна и нигде не выигрывает сравнение ускорений,
+    // поэтому доминирующим телом обязан оставаться Сатурн: круговая скорость
+    // после отключения Пана остаётся "сатурнианской", а не пановской
+    const sim::Vec2 relative_to_saturn = sample - saturn_position;
+    const sim::Vec2 saturn_circular = saturn_velocity
+        + sim::perpendicular(relative_to_saturn).normalized()
+            * std::sqrt(
+                sim::constants::gravitational_constant * sim::constants::saturn_mass
+                    / relative_to_saturn.length()
+            );
+    const sim::Vec2 circular_after_toggle = simulation.circular_orbit_velocity_at(sample);
+
+    check(near(circular_after_toggle.x, saturn_circular.x, 1e-9)
+              && near(circular_after_toggle.y, saturn_circular.y, 1e-9),
+          "отключённый Пан не становится доминирующим телом круговой орбиты");
+
+    simulation.toggle_pan_gravity();
+    check(simulation.gravity_sources_value()[1].enabled,
+          "повторный toggle_pan_gravity возвращает флаг enabled Пана");
+
+    const sim::Vec2 gravity_restored = simulation.gravity_acceleration_at(sample);
+    check(near(gravity_restored.x, gravity_with_pan.x, 1e-12)
+              && near(gravity_restored.y, gravity_with_pan.y, 1e-12),
+          "вклад Пана в ускорение полностью восстанавливается");
 }
 
 // Проверяет коррекцию орбиты станции
@@ -366,6 +480,80 @@ void test_docking_and_undocking_conservation() {
         angular_momentum_before_docking,
         1e-10
     ), "стыковка сохраняет угловой импульс");
+}
+
+// Регрессионный тест: полный цикл стыковка-расстыковка сохраняет
+// суммарные линейный импульс и момент импульса системы «станция + корабль»
+void test_dock_undock_roundtrip_conservation() {
+    sim::Simulation simulation(42);
+    // Отключаем коррекцию, чтобы фоновая тяга не мешала измерению
+    simulation.toggle_stationkeeping(simulation.solar_station().id);
+    sim::Spacecraft& ship = simulation.active_spacecraft();
+    undock_active_spacecraft(simulation);
+
+    // Ставим корабль в точную стыковочную позу порта ID 2
+    sim::DockingPort& port = simulation.solar_station().ports[2];
+    const sim::Vec2 port_position = simulation.solar_station().world_point(
+        port.local_position
+    );
+    const sim::Vec2 port_normal = simulation.solar_station().world_direction(
+        port.outward_normal
+    );
+    ship.body.angle = std::atan2(port_normal.y, port_normal.x);
+    ship.body.position = port_position + port_normal * (ship.length * 0.5);
+    ship.previous_position = ship.body.position;
+    ship.body.velocity = simulation.solar_station().body.velocity
+        + sim::perpendicular(
+            ship.body.position - simulation.solar_station().body.position
+        ) * simulation.solar_station().body.angular_velocity;
+    ship.body.angular_velocity = simulation.solar_station().body.angular_velocity;
+
+    // Суммарные p и L системы «станция + корабль» относительно мирового начала
+    const auto system_momentum = [&]() {
+        return simulation.solar_station().body.velocity
+                * simulation.solar_station().body.mass
+            + ship.body.velocity * ship.total_mass();
+    };
+    const auto system_angular_momentum = [&]() {
+        return simulation.solar_station().body.inertia
+                * simulation.solar_station().body.angular_velocity
+            + cross(
+                simulation.solar_station().body.position,
+                simulation.solar_station().body.velocity
+                    * simulation.solar_station().body.mass
+            )
+            + ship.body.inertia * ship.body.angular_velocity
+            + cross(ship.body.position, ship.body.velocity * ship.total_mass());
+    };
+
+    const double mass_before = simulation.solar_station().body.mass
+        + ship.total_mass();
+    const sim::Vec2 momentum_before = system_momentum();
+    const double angular_before = system_angular_momentum();
+
+    const sim::DockingResult docking = simulation.try_toggle_docking();
+    check(docking.success && docking.docked,
+          "корабль стыкуется к порту из точной позы");
+    const sim::DockingResult undocking = simulation.try_toggle_docking();
+    check(undocking.success && !undocking.docked,
+          "корабль расстыковывается сразу после стыковки");
+
+    const double mass_after = simulation.solar_station().body.mass
+        + ship.total_mass();
+    const sim::Vec2 momentum_after = system_momentum();
+    const double angular_after = system_angular_momentum();
+
+    check(near(mass_before, mass_after, 1e-12),
+          "цикл стыковка-расстыковка сохраняет суммарную массу");
+    check(near(momentum_after.x, momentum_before.x, 1e-9)
+              && near(momentum_after.y, momentum_before.y, 1e-9),
+          "цикл стыковка-расстыковка сохраняет суммарный линейный импульс");
+    // После исправления разделительный импульс приложен в точке порта:
+    // корабль получает собственный угловой импульс, поэтому ω корабля
+    // и станции после расстыковки различаются и проверять можно только
+    // суммарный момент импульса системы
+    check(near(angular_after, angular_before, 1e-9),
+          "цикл стыковка-расстыковка сохраняет суммарный момент импульса");
 }
 
 // Проверяет центр масс с линкором
@@ -893,8 +1081,8 @@ void test_spacecraft_asteroid_continuous_collision() {
           "импульс CCD прикладывается в фактической точке первого контакта");
 }
 
-// Проверяет внецентренный удар и warp
-void test_battleship_impact_and_warp_grouping() {
+// Проверяет внецентренный удар и детерминизм step
+void test_battleship_impact_and_step_determinism() {
     sim::Simulation initial(42);
     sim::Spacecraft& ship = select_spacecraft(
         initial,
@@ -955,27 +1143,25 @@ void test_battleship_impact_and_warp_grouping() {
           ) > 1e-8,
           "внецентренный удар сообщает линкору угловую скорость");
 
-    sim::Simulation warp_one = initial;
-    sim::Simulation warp_hundred = initial;
+    // Time warp реализован в Application::run и просто повторяет вызовы step,
+    // поэтому здесь проверяем честный детерминизм: две копии одного состояния
+    // после идентичных 240 шагов остаются битово одинаковыми
+    sim::Simulation replay_one = initial;
+    sim::Simulation replay_two = initial;
 
     for (int step = 0; step < 240; step++) {
-        warp_one.step(sim::constants::fixed_time_step, {});
+        replay_one.step(sim::constants::fixed_time_step, {});
+        replay_two.step(sim::constants::fixed_time_step, {});
     }
 
-    for (int frame = 0; frame < 2; frame++) {
-        for (int substep = 0; substep < 120; substep++) {
-            warp_hundred.step(sim::constants::fixed_time_step, {});
-        }
-    }
+    const sim::RigidBody2D& first_body = replay_one.active_spacecraft().body;
+    const sim::RigidBody2D& second_body = replay_two.active_spacecraft().body;
 
-    const sim::RigidBody2D& one_body = warp_one.active_spacecraft().body;
-    const sim::RigidBody2D& hundred_body = warp_hundred.active_spacecraft().body;
-
-    check((one_body.position - hundred_body.position).length() < 1e-9
-              && (one_body.velocity - hundred_body.velocity).length() < 1e-9
-              && std::abs(sim::normalize_angle(one_body.angle - hundred_body.angle)) < 1e-12
-              && std::abs(one_body.angular_velocity - hundred_body.angular_velocity) < 1e-12,
-          "warp не изменяет столкновение при одинаковых физических шагах");
+    check((first_body.position - second_body.position).length() < 1e-9
+              && (first_body.velocity - second_body.velocity).length() < 1e-9
+              && std::abs(sim::normalize_angle(first_body.angle - second_body.angle)) < 1e-12
+              && std::abs(first_body.angular_velocity - second_body.angular_velocity) < 1e-12,
+          "столкновение детерминировано при одинаковых физических шагах");
 }
 
 // Проверяет столкновение со статическим астероидом
@@ -1222,6 +1408,88 @@ void test_battleship_parameters_and_weapons() {
           "FireResult возвращает ID и списывает полную массу тяжёлой ракеты");
 }
 
+// Регрессионный тест: ракета поражает чужой корабль и не задевает
+// корабль-владелец (проверка owner_ship_id в попаданиях ракет)
+void test_missile_hits_enemy_but_not_owner() {
+    // Сценарий 1: чужой крейсер на траектории получает урон, ракета погибает
+    sim::Simulation hit_simulation(42);
+    hit_simulation.asteroids().clear();
+    sim::Spacecraft& target = select_spacecraft(
+        hit_simulation,
+        sim::SpacecraftClass::MediumCruiser
+    );
+    undock_active_spacecraft(hit_simulation);
+    sim::Spacecraft& shooter = select_spacecraft(
+        hit_simulation,
+        sim::SpacecraftClass::Interceptor
+    );
+    undock_active_spacecraft(hit_simulation);
+
+    // Ставим оба корабля вдали от станции на одну прямую с общей скоростью
+    const sim::Vec2 base = hit_simulation.solar_station().body.position
+        + sim::Vec2{50'000.0, 0.0};
+    shooter.body.angle = 0.0;
+    shooter.body.angular_velocity = 0.0;
+    shooter.body.position = base;
+    shooter.previous_position = base;
+    shooter.body.velocity = hit_simulation.solar_station().body.velocity;
+    target.body.angle = 0.0;
+    target.body.angular_velocity = 0.0;
+    target.body.position = base + sim::Vec2{2'000.0, 0.0};
+    target.previous_position = target.body.position;
+    target.body.velocity = shooter.body.velocity;
+
+    const double target_hit_points_before = target.hit_points;
+    const sim::FireResult fire = hit_simulation.try_fire(
+        sim::WeaponType::StandardMissile
+    );
+    check(fire.success && fire.missile_id.has_value(),
+          "перехватчик запускает обычную ракету по чужому кораблю");
+
+    // Ждём попадания или естественного сгорания ракеты
+    bool missile_removed = false;
+    for (int step = 0; step < 6'000 && !missile_removed; step++) {
+        hit_simulation.step(sim::constants::fixed_time_step, {});
+        missile_removed = fire.missile_id
+            && hit_simulation.find_missile(*fire.missile_id) == nullptr;
+    }
+
+    check(missile_removed && target.hit_points < target_hit_points_before,
+          "ракета поражает чужой корабль и погибает при попадании");
+    check(near(shooter.hit_points, shooter.maximum_hit_points, 1e-12),
+          "ракета не наносит урон кораблю-владельцу при вылете из шахты");
+
+    // Сценарий 2: без чужих кораблей на траектории ракета пролетает
+    // сквозь позицию владельца без урона и продолжает полёт
+    sim::Simulation owner_simulation(42);
+    owner_simulation.asteroids().clear();
+    sim::Spacecraft& owner = select_spacecraft(
+        owner_simulation,
+        sim::SpacecraftClass::Interceptor
+    );
+    undock_active_spacecraft(owner_simulation);
+
+    owner.body.angle = 0.0;
+    owner.body.angular_velocity = 0.0;
+    owner.body.position = owner_simulation.solar_station().body.position
+        + sim::Vec2{50'000.0, 0.0};
+    owner.previous_position = owner.body.position;
+    owner.body.velocity = owner_simulation.solar_station().body.velocity;
+
+    const sim::FireResult owner_fire = owner_simulation.try_fire(
+        sim::WeaponType::StandardMissile
+    );
+
+    for (int step = 0; step < 600; step++) {
+        owner_simulation.step(sim::constants::fixed_time_step, {});
+    }
+
+    check(owner_fire.success && owner_fire.missile_id.has_value()
+              && near(owner.hit_points, owner.maximum_hit_points, 1e-12)
+              && owner_simulation.find_missile(*owner_fire.missile_id) != nullptr,
+          "ракета пролетает мимо владельца без урона и продолжает полёт");
+}
+
 // Проверяет Сатурн и режимы камеры
 void test_celestial_collision_and_camera() {
     sim::Simulation simulation(42);
@@ -1441,7 +1709,6 @@ void test_multi_system_local_scenes() {
           "удаленное наблюдение не меняет управляемый корабль и его систему");
 }
 
-// Проверяет Солнечную систему, граф маяков и базовый варп
 // Проверяет гравитацию и поверхность планет общей модели мира
 void test_system_gravity_and_celestial_collisions() {
     sim::Simulation gravity_simulation(42);
@@ -1566,8 +1833,20 @@ void test_background_system_updates_and_warp_isolation() {
           "станция продолжает двигаться в неактивной Солнечной системе");
     check(near(station_radius_before, station_radius_after, 2.0e-4),
           "станция сохраняет орбитальный радиус в фоновой системе");
-    check(!fire.success || !fire.missile_id
-              || simulation.find_missile(*fire.missile_id) == nullptr,
+
+    // Ракета обновляется независимо от выбранной системы, поэтому дожидаемся
+    // её естественного старения: 12'000 шагов заведомо больше времени жизни
+    if (fire.missile_id) {
+        for (int step = 0; step < 12'000
+             && simulation.find_missile(*fire.missile_id) != nullptr; step++) {
+            simulation.step(sim::constants::fixed_time_step, {});
+        }
+    }
+
+    check(fire.success && fire.missile_id.has_value(),
+          "перед варпом запущена обычная ракета для проверки старения");
+    check(fire.missile_id
+              && simulation.find_missile(*fire.missile_id) == nullptr,
           "ракета в фоновой системе продолжает стареть и удаляется");
 }
 
@@ -1647,6 +1926,7 @@ void test_warp_state_validation() {
           "стыковка отменяет уже начатую подготовку варпа");
 }
 
+// Проверяет Солнечную систему, граф маяков и базовый варп
 void test_solar_system_navigation_and_warp() {
     sim::Simulation simulation(42);
     const sim::StarSystem& system = simulation.solar_system();
@@ -2087,9 +2367,12 @@ void test_solar_system_navigation_and_warp() {
 // Запускает все проверки
 int main() {
     test_velocity_verlet_orbits();
-    test_pan_motion_and_fixed_time_warp();
+    test_pan_motion_and_step_determinism();
+    test_orbital_stability_end_to_end();
+    test_pan_gravity_toggle_regression();
     test_stationkeeping_and_undocked_ship();
     test_docking_and_undocking_conservation();
+    test_dock_undock_roundtrip_conservation();
     test_station_center_of_mass();
     test_undocking_geometry_and_station_rotation();
     test_soft_capture_and_tab_isolation();
@@ -2098,10 +2381,11 @@ int main() {
     test_asteroid_volume_and_shield();
     test_compound_collision_and_survivability();
     test_spacecraft_asteroid_continuous_collision();
-    test_battleship_impact_and_warp_grouping();
+    test_battleship_impact_and_step_determinism();
     test_static_asteroid_release_and_stable_contact();
     test_docking_corridor_collision_masks();
     test_battleship_parameters_and_weapons();
+    test_missile_hits_enemy_but_not_owner();
     test_celestial_collision_and_camera();
     test_scene_and_names();
     test_multi_system_local_scenes();

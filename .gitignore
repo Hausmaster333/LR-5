@@ -7,8 +7,17 @@
 /tmp/
 /.vscode/
 
+# Игнорируем все markdown, но оставляем в репозитории документацию,
+# которая реально нужна: корневой README, план работ и README ассетов.
 *.md
 !/README.md
+!/plan.md
+!/assets/README.md
+
+# Сборочные/IDE-артефакты, которые не должны попадать в репозиторий
+/dist-ubuntu/
+compile_commands.json
+CMakeUserPresets.json
 
 /assets/*_source.png
 

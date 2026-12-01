@@ -19,6 +19,32 @@ static bool dock_compatible(DockClass required, DockClass offered) {
     return offered == DockClass::Heavy;
 }
 
+// Ищет порт станции по идентификатору порта (не по индексу массива)
+static DockingPort* find_port_by_id(OrbitalStation& station, std::size_t port_id) {
+    const auto iterator = std::find_if(
+        station.ports.begin(),
+        station.ports.end(),
+        [port_id](const DockingPort& port) { return port.id == port_id; }
+    );
+
+    return iterator != station.ports.end() ? &*iterator : nullptr;
+}
+
+// Ищет порт станции по идентификатору порта (не по индексу массива)
+// [[maybe_unused]]: const-перегрузка оставлена для симметрии API
+[[maybe_unused]] static const DockingPort* find_port_by_id(
+    const OrbitalStation& station,
+    std::size_t port_id
+) {
+    const auto iterator = std::find_if(
+        station.ports.begin(),
+        station.ports.end(),
+        [port_id](const DockingPort& port) { return port.id == port_id; }
+    );
+
+    return iterator != station.ports.end() ? &*iterator : nullptr;
+}
+
 // Фиксирует корабли, завершившие мягкий захват
 void Simulation::resolve_docking_assists() {
     for (Spacecraft& ship : spacecraft_list) {
@@ -47,22 +73,23 @@ void Simulation::apply_docking_assist(Spacecraft& ship) {
     OrbitalStation* station = find_station(reference.station_id);
 
     if (!station
-        || station->current_system_id != ship.current_system_id
-        || reference.port_id >= station->ports.size()) {
+        || station->current_system_id != ship.current_system_id) {
         ship.docking_assist.reset();
         return;
     }
 
-    const DockingPort& port = station->ports[reference.port_id];
+    // Порт ищем по идентификатору, а не по индексу массива
+    const DockingPort* port = find_port_by_id(*station, reference.port_id);
 
-    if ((port.occupied_ship && *port.occupied_ship != ship.id)
+    if (!port
+        || (port->occupied_ship && *port->occupied_ship != ship.id)
         || docking_port_reserved_by_other(reference, ship.id)) {
         ship.docking_assist.reset();
         return;
     }
 
-    const Vec2 port_position = station->world_point(port.local_position);
-    const Vec2 normal = station->world_direction(port.outward_normal);
+    const Vec2 port_position = station->world_point(port->local_position);
+    const Vec2 normal = station->world_direction(port->outward_normal);
     const Vec2 stern_offset = ship.stern_point() - port_position;
     const double orientation_error = std::abs(normalize_angle(
         ship.body.angle - angle_of(normal)
@@ -80,7 +107,7 @@ void Simulation::apply_docking_assist(Spacecraft& ship) {
     );
     const double lateral_clearance = std::max(
         0.0,
-        port.corridor_half_width - maximum_collider_radius
+        port->corridor_half_width - maximum_collider_radius
     );
     const bool aligned_for_corridor = orientation_error
         <= 8.0 * constants::pi / 180.0
@@ -88,7 +115,7 @@ void Simulation::apply_docking_assist(Spacecraft& ship) {
         && std::abs(cross(normal, stern_offset)) <= lateral_clearance;
     const double staging_distance = std::min(
         150.0,
-        port.corridor_length * 0.5
+        port->corridor_length * 0.5
     );
     const Vec2 target_stern = port_position
         + normal * (aligned_for_corridor ? 0.0 : staging_distance);
@@ -133,13 +160,14 @@ void Simulation::update_station_composite_properties(
             continue;
         }
 
-        if (ship.docking->port_id >= station.ports.size()) {
+        const DockingPort* port = find_port_by_id(station, ship.docking->port_id);
+
+        if (!port) {
             continue;
         }
 
-        const DockingPort& port = station.ports[ship.docking->port_id];
-        const Vec2 local_ship_center = port.local_position
-            + port.outward_normal.normalized() * (ship.length * 0.5);
+        const Vec2 local_ship_center = port->local_position
+            + port->outward_normal.normalized() * (ship.length * 0.5);
 
         total_mass += ship.total_mass();
         weighted_offset += local_ship_center * ship.total_mass();
@@ -154,15 +182,18 @@ void Simulation::update_station_composite_properties(
     total_inertia += base_mass * new_offset.length_squared();
 
     for (const Spacecraft& ship : spacecraft_list) {
-        if (!ship.docking
-            || ship.docking->station_id != station.id
-            || ship.docking->port_id >= station.ports.size()) {
+        if (!ship.docking || ship.docking->station_id != station.id) {
             continue;
         }
 
-        const DockingPort& port = station.ports[ship.docking->port_id];
-        const Vec2 local_ship_center = port.local_position
-            + port.outward_normal.normalized() * (ship.length * 0.5);
+        const DockingPort* port = find_port_by_id(station, ship.docking->port_id);
+
+        if (!port) {
+            continue;
+        }
+
+        const Vec2 local_ship_center = port->local_position
+            + port->outward_normal.normalized() * (ship.length * 0.5);
         const Vec2 relative = local_ship_center - new_offset;
 
         total_inertia += ship.moment_of_inertia()
@@ -187,15 +218,17 @@ void Simulation::update_docked_ships() {
         }
 
         OrbitalStation* station = find_station(ship.docking->station_id);
+        const DockingPort* port = station
+            ? find_port_by_id(*station, ship.docking->port_id)
+            : nullptr;
 
-        if (!station || ship.docking->port_id >= station->ports.size()) {
+        if (!port) {
             ship.docking.reset();
             continue;
         }
 
-        const DockingPort& port = station->ports[ship.docking->port_id];
-        const Vec2 normal = station->world_direction(port.outward_normal);
-        const Vec2 port_position = station->world_point(port.local_position);
+        const Vec2 normal = station->world_direction(port->outward_normal);
+        const Vec2 port_position = station->world_point(port->local_position);
 
         ship.current_system_id = station->current_system_id;
         ship.body.angle = angle_of(normal);
@@ -351,13 +384,15 @@ DockingResult Simulation::try_toggle_docking() {
 
     if (ship.docking) {
         OrbitalStation* station = find_station(ship.docking->station_id);
+        DockingPort* port = station
+            ? find_port_by_id(*station, ship.docking->port_id)
+            : nullptr;
 
-        if (!station || ship.docking->port_id >= station->ports.size()) {
+        if (!port) {
             return {false, true, "Invalid docking reference"};
         }
 
-        DockingPort& port = station->ports[ship.docking->port_id];
-        unlatch_spacecraft(ship, *station, port);
+        unlatch_spacecraft(ship, *station, *port);
         return {true, false, {}};
     }
 
@@ -396,17 +431,23 @@ void Simulation::latch_spacecraft(
     const DockingReference& reference
 ) {
     OrbitalStation* station = find_station(reference.station_id);
+    DockingPort* port = station
+        ? find_port_by_id(*station, reference.port_id)
+        : nullptr;
 
-    if (!station || reference.port_id >= station->ports.size()) {
+    if (!port) {
         return;
     }
 
-    DockingPort& port = station->ports[reference.port_id];
     const double station_mass = station->body.mass;
     const double ship_mass = ship.total_mass();
     const double total_mass = station_mass + ship_mass;
+    // Центр масс и момент считаем по пристыкованной позиции корабля:
+    // именно её задаст update_docked_ships после объединения
+    const Vec2 docked_ship_position = station->world_point(port->local_position)
+        + station->world_direction(port->outward_normal) * (ship.length * 0.5);
     const Vec2 new_center = (
-        station->body.position * station_mass + ship.body.position * ship_mass
+        station->body.position * station_mass + docked_ship_position * ship_mass
     ) / total_mass;
     const Vec2 new_velocity = (
         station->body.velocity * station_mass + ship.body.velocity * ship_mass
@@ -418,9 +459,12 @@ void Simulation::latch_spacecraft(
             station->body.velocity * station_mass
         )
         + ship.body.inertia * ship.body.angular_velocity
-        + cross(ship.body.position - new_center, ship.body.velocity * ship_mass);
+        + cross(
+            docked_ship_position - new_center,
+            ship.body.velocity * ship_mass
+        );
 
-    port.occupied_ship = ship.id;
+    port->occupied_ship = ship.id;
     ship.current_system_id = station->current_system_id;
     ship.docking = reference;
     ship.docking_assist.reset();
@@ -441,13 +485,21 @@ void Simulation::unlatch_spacecraft(
     const double ship_mass = ship.total_mass();
     const double remaining_mass = total_mass - ship_mass;
     const double common_angular_velocity = station.body.angular_velocity;
+    const Vec2 composite_center = station.body.position;
+    // Полный момент импульса композита относительно его центра масс
+    const double total_angular_momentum = station.body.inertia
+        * common_angular_velocity;
     const Vec2 structural_origin = station.structural_origin();
     const Vec2 ship_position = ship.body.position;
     const Vec2 ship_velocity = station_point_velocity(station, ship_position);
-    const Vec2 remaining_velocity = (
-        station.body.velocity * total_mass - ship_velocity * ship_mass
-    ) / remaining_mass;
+    // Защита от деления на ноль при вычитании массы корабля
+    const Vec2 remaining_velocity = remaining_mass > 0.0
+        ? (station.body.velocity * total_mass - ship_velocity * ship_mass)
+            / remaining_mass
+        : station.body.velocity;
     const Vec2 normal = station.world_direction(port.outward_normal);
+    // Разделительный толчок физически приложен в точке порта
+    const Vec2 port_position = station.world_point(port.local_position);
 
     port.occupied_ship.reset();
     ship.docking.reset();
@@ -459,17 +511,41 @@ void Simulation::unlatch_spacecraft(
     );
     station.body.velocity = remaining_velocity;
     station.body.angular_velocity = common_angular_velocity;
+    ship.body.velocity = ship_velocity;
     ship.body.angular_velocity = common_angular_velocity;
+
+    // Делим момент импульса с учётом переносных членов m·r×v:
+    // остаток отдаём станции как телу с наибольшей инерцией
+    const double residual_angular_momentum = total_angular_momentum
+        - ship.body.inertia * ship.body.angular_velocity
+        - cross(
+            ship.body.position - composite_center,
+            ship.body.velocity * ship_mass
+        )
+        - station.body.inertia * station.body.angular_velocity
+        - cross(
+            station.body.position - composite_center,
+            station.body.velocity * station.body.mass
+        );
+
+    station.body.angular_velocity += residual_angular_momentum
+        / station.body.inertia;
 
     const double separation_impulse = 1.0 / (
         1.0 / ship_mass + 1.0 / station.body.mass
     );
     const Vec2 impulse = normal * separation_impulse;
 
-    ship.body.velocity = ship_velocity + impulse / ship_mass;
+    // Импульс прикладываем к обоим телам в точке порта,
+    // чтобы не создавать фантомный момент на станции
+    ship.body.velocity += impulse / ship_mass;
+    ship.body.angular_velocity += cross(
+        port_position - ship.body.position,
+        impulse
+    ) / ship.body.inertia;
     station.body.velocity -= impulse / station.body.mass;
     station.body.angular_velocity -= cross(
-        ship_position - station.body.position,
+        port_position - station.body.position,
         impulse
     ) / station.body.inertia;
     ship.body.position += normal * 2.0;

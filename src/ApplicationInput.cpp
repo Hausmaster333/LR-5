@@ -58,12 +58,18 @@ void Application::process_events() {
             if (strategic_map_visible()) {
                 handle_strategic_map_click(point);
             } else if (!handle_missile_panel_click(point) && !handle_radar_click(point)) {
-                const auto result = simulation_state.select_target(
-                    screen_to_world(point),
-                    std::max(5.0, 18.0 / zoom)
-                );
-                if (result.status == sim::TargetSelectionStatus::OutOfRange) {
-                    show_status("Цель вне дальности: " + fixed(result.distance / 1000.0, 2) + " км");
+                // Координаты клика относятся к наблюдаемой системе: в свободной камере
+                // по чужой системе цель не выбираем (по образцу фильтрации в handle_radar_click)
+                if (camera.viewed_system_id != simulation_state.active_star_system_id_value()) {
+                    show_status("Выбор цели возможен только в активной системе");
+                } else {
+                    const auto result = simulation_state.select_target(
+                        screen_to_world(point),
+                        std::max(5.0, 18.0 / zoom)
+                    );
+                    if (result.status == sim::TargetSelectionStatus::OutOfRange) {
+                        show_status("Цель вне дальности: " + fixed(result.distance / 1000.0, 2) + " км");
+                    }
                 }
             }
         }
@@ -315,7 +321,11 @@ void Application::handle_key(sf::Keyboard::Key key) {
         simulation_state.reset(seed);
         observed_active_system_id = simulation_state.active_star_system_id_value();
         particles.clear();
-        follow_ship();
+        // При открытой стратегической карте сбрасываем картографический zoom
+        // (return_to_ship делает это сам) и устаревший контекст карты
+        strategic_system_id = 0;
+        strategic_galaxy_id = 0;
+        return_to_ship();
         show_status("Сцена создана, seed " + std::to_string(seed));
     }
 }

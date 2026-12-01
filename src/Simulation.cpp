@@ -391,6 +391,11 @@ bool Simulation::selected_target_in_range() const {
 
 // Переключает гравитацию Пана
 void Simulation::toggle_pan_gravity() {
+    // Защита от обращения за границы массива, если источники еще не созданы
+    if (gravity_sources.size() < 2) {
+        return;
+    }
+
     gravity_sources[1].enabled = !gravity_sources[1].enabled;
 }
 

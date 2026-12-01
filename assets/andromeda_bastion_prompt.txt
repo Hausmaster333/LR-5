@@ -1,0 +1,10 @@
+Use case: stylized-concept
+Asset type: production-ready 2D game sprite for a top-down orbital simulator
+
+Create one enormous armored orbital bastion guarding the Andromeda Gateway system. Exact orthographic top-down view, no perspective, no tilt. The complete station is centered and aligned horizontally. Build a broad layered citadel with a reinforced central command core, armored longitudinal spine, massive reactor housings, defensive sensor arrays, recessed hangars, heavy radiator blocks and symmetric structural trusses. Include four small docking interfaces, two medium docks, and one unmistakably huge heavy docking bay centered on the exact right edge. The right heavy bay must be open, unobstructed and visually capable of accepting an 800-meter battleship.
+
+Visual style: realistic military hard sci-fi, imposing and functional, highly detailed continuous silhouette, dark gunmetal, graphite armor, desaturated blue-gray panels, restrained electric-blue status lights, a few muted orange service markings. No text, logos or symbols. Neutral top-down technical lighting contained inside the silhouette.
+
+Composition constraints: exact 20:11 overall silhouette, full station visible, about 84 percent of canvas width, generous padding, no cropping, no attached ships, no exhaust, no weapons fire, no stars, no planets, no shadow, no floating debris. Exactly one station.
+
+Background: perfectly flat solid #ff00ff chroma-key background with no gradient, glow or antialias contamination outside the silhouette.
