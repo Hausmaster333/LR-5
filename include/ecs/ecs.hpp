@@ -1,5 +1,5 @@
 #pragma once
 
-#include "ecs/Entity.hpp"
-#include "ecs/EntityCommandBuffer.hpp"
-#include "ecs/Registry.hpp"
+#include "ecs/entity.hpp"
+#include "ecs/entity_command_buffer.hpp"
+#include "ecs/registry.hpp"
