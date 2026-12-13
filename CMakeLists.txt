@@ -13,6 +13,42 @@ if(NOT _multi_config AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Тип сборки по умолчанию" FORCE)
 endif()
 
+option(BUILD_SIMULATOR "Build the LR-5 simulator, physics tests and SFML" ON)
+option(ECS_BUILD_BENCHMARKS "Build the standalone ECS benchmark" OFF)
+include(CTest)
+
+add_library(ecs_core INTERFACE)
+target_include_directories(ecs_core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(ecs_core INTERFACE cxx_std_20)
+
+function(add_ecs_program target source)
+    add_executable(${target} ${source})
+    target_link_libraries(${target} PRIVATE ecs_core)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+if(BUILD_TESTING)
+    add_ecs_program(ecs_tests tests/EcsTests.cpp)
+    add_ecs_program(ecs_model_tests tests/EcsModelTests.cpp)
+    add_test(NAME ecs_tests COMMAND ecs_tests)
+    add_test(NAME ecs_model_tests COMMAND ecs_model_tests)
+    add_test(NAME snake_case_identifiers COMMAND ${CMAKE_COMMAND}
+        "-DPROJECT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckNaming.cmake")
+endif()
+
+if(ECS_BUILD_BENCHMARKS)
+    add_ecs_program(ecs_benchmark benchmarks/EcsBenchmark.cpp)
+endif()
+
+if(NOT BUILD_SIMULATOR)
+    return()
+endif()
+
 include(FetchContent)
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries" FORCE)
@@ -73,25 +109,20 @@ if(MINGW)
     target_link_options(space_sim PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 
-# CTest вместо enable_testing(): добавляет опцию BUILD_TESTING (по умолчанию ON)
-# и стандартную инфраструктуру ctest/CDash.
-include(CTest)
-add_executable(sim_tests tests/PhysicsTests.cpp)
-target_link_libraries(sim_tests PRIVATE sim_core)
-if(MSVC)
-    target_compile_options(sim_tests PRIVATE /W4 /permissive- /utf-8)
-else()
-    target_compile_options(sim_tests PRIVATE -Wall -Wextra -Wpedantic)
+if(BUILD_TESTING)
+    add_executable(sim_tests tests/PhysicsTests.cpp)
+    target_link_libraries(sim_tests PRIVATE sim_core)
+    if(MSVC)
+        target_compile_options(sim_tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(sim_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME physics_tests COMMAND sim_tests)
+
+    add_ecs_program(ecs_orbit_tests tests/EcsOrbitTests.cpp)
+    target_link_libraries(ecs_orbit_tests PRIVATE sim_core)
+    add_test(NAME ecs_orbit_tests COMMAND ecs_orbit_tests)
 endif()
-add_test(NAME physics_tests COMMAND sim_tests)
-add_test(
-    NAME snake_case_identifiers
-    COMMAND ${CMAKE_COMMAND}
-        # Кавычки обязательны: при пробелах в пути к проекту
-        # без них команда разваливается на несколько аргументов.
-        -DPROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckNaming.cmake"
-)
 
 install(TARGETS space_sim RUNTIME DESTINATION . COMPONENT Runtime)
 install(FILES README.md DESTINATION . COMPONENT Runtime)
