@@ -1,6 +1,6 @@
 # Saturn Orbital Complex Simulator
 
-Ветка `nexus` содержит самостоятельные библиотеки ECS, плотного хранилища и графов на C++20. [Документация NEXUS](docs/README.md) · [Задача на реализацию поиска](.agents/search_task.md) · [Стиль C++](.agents/AGENTS.md).
+NEXUS содержит самостоятельные библиотеки ECS, контейнеров, графов и поиска на C++20. [Документация NEXUS](docs/README.md) · [Задача на реализацию поиска](.agents/search_task.md) · [Стиль C++](.agents/AGENTS.md).
 
 Для проверки библиотек без симулятора и загрузки SFML выполните из корня репозитория
 
@@ -330,6 +330,103 @@ int main() {
 
 Неизвестный ID или позиция вне графа приводят к `std::out_of_range` в проверяемых операциях. Для проверки присутствия используйте `contains_vertex` и `contains_edge`. Исчерпание диапазона ID сообщает `std::length_error`. Подробнее об [интерфейсе графов](docs/algorithms/GRAPH_CORE.md#adr-041) и [плотном хранилище](docs/algorithms/DATA_STRUCTURES.md#adr-040).
 
+## Поиск NEXUS
+
+Для C++20 подключите `<search/search.hpp>` и укажите `target_link_libraries(my_target PRIVATE search_core)`.
+Для отдельной минимальной кучи есть цель `binary_heap` и заголовок `<containers/binary_heap.hpp>`.
+Обе библиотеки работают с `BUILD_SIMULATOR=OFF` и не требуют SFML.
+
+### Поиск по графу
+
+Для числового веса достаточно вызвать `search::dijkstra(graph, from, to)`. Если на ребре хранятся разные
+величины, четвёртым аргументом передайте функцию от **данных ребра**. Её результат задаёт тип стоимости.
+В пути остаются ID конкретных рёбер, а не позиции вершин.
+
+```cpp
+#include <graph/graph.hpp>
+#include <search/search.hpp>
+
+struct Link {
+    int minutes;
+    double fee;
+};
+
+int main() {
+    graph::DirectedGraph<Link> routes;
+    const auto a = routes.add_vertex();
+    const auto b = routes.add_vertex();
+    const auto fast = routes.add_edge(a, b, {2, 8.0});
+    const auto cheap = routes.add_edge(a, b, {6, 3.5});
+
+    const auto by_time = search::dijkstra(routes, a, b, &Link::minutes);
+    const auto fee = [](const Link& link) { return link.fee; };
+    const search::GraphSearch problem(routes, a, b, fee);
+    const auto estimate = [&](search::StateIndex i) {
+        return routes.id_at(i) == b ? 0.0 : 3.0;
+    };
+    search::SearchSolver<graph::EdgeId, double> solver;
+    const auto route = solver.a_star(problem, estimate, {.max_expansions = 1});
+    return by_time.is_found() && by_time.path.front() == fast
+        && route.is_found() && route.cost == 3.5 && route.path.front() == cheap ? 0 : 1;
+}
+```
+
+Эвристика A* принимает **плотный индекс состояния** `search::StateIndex`, не `VertexId` и не данные ребра.
+В примере `routes.id_at(i)` переводит индекс в стабильный ID. Для оптимального пути оценка не завышает
+оставшуюся цену и равна нулю в каждой цели. Граф живёт дольше адаптера и не меняется во время поиска.
+Запись `search::a_star(routes, a, b, fee, estimate)` создаёт такой же адаптер и временный решатель;
+для числовых рёбер аргумент `fee` можно опустить.
+
+### Поиск без явного графа
+
+У задачи есть типы `Transition`, `Cost`, методы `start()`, `is_goal(i)` и обход `neighbors(i).next()`.
+Плотный индекс стабилен в пределах запроса; `search::invalid_index` зарезервирован. Число состояний
+заранее не требуется. Встроенный метод `heuristic(i)` нужен только для `a_star(problem)`.
+
+```cpp
+#include <search/search.hpp>
+#include <optional>
+
+struct Counter {
+    using Transition = char;
+    using Cost = int;
+
+    struct Cursor {
+        search::StateIndex index;
+        bool done = false;
+
+        std::optional<search::SearchStep<Transition, Cost>> next() {
+            if (done) return std::nullopt;
+            done = true;
+            return search::SearchStep<Transition, Cost>{index + 1, '+', 1};
+        }
+    };
+
+    search::StateIndex start() const { return 0; }
+    bool is_goal(search::StateIndex i) const { return i >= 3; }
+    Cursor neighbors(search::StateIndex i) const { return {i}; }
+    int heuristic(search::StateIndex i) const { return i < 3 ? 3 - static_cast<int>(i) : 0; }
+};
+
+int main() {
+    const Counter task;
+    const auto route = search::a_star(task);
+    const auto baseline = search::dijkstra(task);
+    return route.is_found() && route.cost == 3 && route.path == baseline.path ? 0 : 1;
+}
+```
+
+Внешняя оценка имеет приоритет над встроенной, а Дейкстра не вызывает ни одну из них. Каждый запуск
+принимает необязательный последний аргумент `search::SearchLimits`. Лимит считает раскрытия, не извлечения
+из очереди: цель на старте найдётся и при нуле. Решатель сохраняет рабочую память между последовательными
+запросами, результат владеет своим путём. Для вложенного запроса нужен второй решатель.
+
+Проверяйте `is_found()`: пустой путь также возможен при успехе. `NoPath` означает, что пути нет,
+`BudgetExceeded` и `CostLimitReached` оставляют достижимость неизвестной. Отрицательные и неконечные
+цены и оценки дают `InvalidCost` при обнаружении, неверные ID дают `InvalidQuery`.
+Все суммы цен сохраняют тип `Cost` задачи. Значение `max()` допустимо. Переполнение стоимости пути
+исключает только этот шаг; переполнение приоритета A* ограничивает только приоритет. Подробности и счётчики — в [контракте поиска](docs/algorithms/GRAPH_CORE.md#adr-046).
+
 ## Сборка в Windows
 
 ```powershell
@@ -392,6 +489,7 @@ CTest проверяет круговую, эллиптическую и пов�
 ## Структура
 
 - `include/ecs/` — самостоятельная библиотека ECS, `tests/ecs_*.cpp` — её проверки, `benchmarks/ecs_benchmark.cpp` — замеры;
+- `include/search/` и `include/containers/binary_heap.hpp` — Дейкстра, A* и куча; проверки в `tests/search_*.cpp` и `tests/binary_heap_tests.cpp`;
 - `include/graph/` и `include/containers/dense_storage.hpp` — графовое ядро и плотное хранилище, `tests/graph_*.cpp` и `tests/dense_storage_tests.cpp` — их проверки;
 - `include/sim/Simulation.hpp` — единый фасад и полный класс `Simulation`;
 - `include/sim/Physics.hpp`, `SimulationTypes.hpp`, `Entities.hpp`, `Station.hpp` — базовые типы физики, сущностей и станции;

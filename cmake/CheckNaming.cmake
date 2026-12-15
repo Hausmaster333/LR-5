@@ -42,8 +42,8 @@ set(allowed_external_identifiers
 
 foreach(project_file IN LISTS project_files)
     get_filename_component(file_name "${project_file}" NAME)
-    if(project_file MATCHES "/include/(ecs|graph|containers)/"
-       OR file_name MATCHES "^([Ee][Cc][Ss]|[Gg]raph|[Dd]ense[_]?[Ss]torage)")
+    if(project_file MATCHES "/include/(ecs|graph|containers|search)/"
+       OR file_name MATCHES "^([Ee][Cc][Ss]|[Gg]raph|[Dd]ense[_]?[Ss]torage|[Bb]inary[_]?[Hh]eap|[Ss]earch)")
         if(NOT file_name MATCHES "^[a-z][a-z0-9]*(_[a-z0-9]+)*[.](hpp|tpp|cpp)$")
             message(FATAL_ERROR "Library file name must use snake_case: ${project_file}")
         endif()
