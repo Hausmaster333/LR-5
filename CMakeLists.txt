@@ -71,12 +71,13 @@ if(BUILD_TESTING)
     add_library_test(search_solver_tests search_core)
     add_library_test(search_cost_tests search_core)
     add_library_test(search_model_tests search_core)
+    add_library_test(search_traversal_tests search_core)
 
     # Каждый публичный заголовок проверяем в отдельной единице трансляции.
     add_library(search_headers OBJECT)
     target_link_libraries(search_headers PRIVATE search_core)
     foreach(header IN ITEMS containers/binary_heap search/types search/concepts
-            search/graph_search search/search_solver search/algorithms search/search)
+            search/graph_search search/graph_traversal search/search_solver search/algorithms search/search)
         set(source "${CMAKE_CURRENT_BINARY_DIR}/headers/${header}.cpp")
         file(GENERATE OUTPUT "${source}" CONTENT "#include <${header}.hpp>\n")
         target_sources(search_headers PRIVATE "${source}")

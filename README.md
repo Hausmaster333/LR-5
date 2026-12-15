@@ -431,6 +431,38 @@ int main() {
 Все суммы цен сохраняют тип `Cost` задачи. Значение `max()` допустимо. Переполнение стоимости пути
 исключает только этот шаг; переполнение приоритета A* ограничивает только приоритет. Подробности и счётчики — в [контракте поиска](docs/algorithms/GRAPH_CORE.md#adr-046).
 
+### Невзвешенный BFS и DFS
+
+`search::bfs(graph, from, to)` ищет путь с минимальным числом переходов, а не с минимальной суммой весов.
+Он возвращает `std::nullopt` для недостижимой цели и пустой путь для старта в цели.
+`search::dfs(graph, start)` возвращает `VertexId` всех достижимых вершин в порядке первого посещения,
+без рекурсии. Оба обхода следуют порядку `neighbors_at(i).next()` и сообщают `std::out_of_range`
+для неверных ID. Используйте тот же `search_core` и заголовок `<search/search.hpp>`
+или подключите только `<search/graph_traversal.hpp>`.
+
+```cpp
+#include <graph/graph.hpp>
+#include <search/graph_traversal.hpp>
+
+#include <vector>
+
+int main() {
+    graph::DirectedGraph<int> routes;
+    const auto a = routes.add_vertex();
+    const auto b = routes.add_vertex();
+    const auto c = routes.add_vertex();
+    routes.add_edge(a, b, 1);
+    routes.add_edge(b, c, 1);
+    const auto direct = routes.add_edge(a, c, 50);
+
+    const auto path = search::bfs(routes, a, c);
+    const auto order = search::dfs(routes, a);
+    return path && *path == std::vector{direct} && order == std::vector{a, b, c} ? 0 : 1;
+}
+```
+
+См. [ADR-048](docs/algorithms/GRAPH_CORE.md#adr-048) о порядке обхода и сроке жизни графа.
+
 ## Сборка в Windows
 
 ```powershell
