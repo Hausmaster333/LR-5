@@ -16,7 +16,7 @@ const ComponentPool<T>* Registry::find_pool() const noexcept {
 
 template <Component T, class... Args>
 T& Registry::emplace(Entity entity, Args&&... args) {
-    const Mutation mutation{*this};
+    const MutationGuard mutation{*this};
     if (!valid(entity)) {
         throw InvalidEntity{};
     }
@@ -40,7 +40,7 @@ T& Registry::emplace(Entity entity, Args&&... args) {
 
 template <Component T>
 bool Registry::remove(Entity entity) {
-    const Mutation mutation{*this};
+    const MutationGuard mutation{*this};
     if (!valid(entity)) {
         return false;
     }

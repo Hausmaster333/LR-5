@@ -5,7 +5,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -24,6 +23,7 @@ class View {
         using MaybeConst = std::conditional_t<IsConst, const T, T>;
 
         using RegistryType = MaybeConst<Registry>;
+        using Row = std::tuple<Entity, MaybeConst<Ts>&...>;
         using Pools = std::tuple<MaybeConst<ComponentPool<Ts>>*...>;
         using PoolAddresses = std::array<const ComponentPoolBase*, sizeof...(Ts)>;
         using Columns = std::index_sequence_for<Ts...>;
@@ -39,22 +39,17 @@ class View {
     public:
         class Iterator {
             public:
-                using iterator_concept = std::forward_iterator_tag;
-                using value_type = std::tuple<Entity, MaybeConst<Ts>&...>;
-                using difference_type = std::ptrdiff_t;
-
                 Iterator() = default;
 
-                value_type operator*() const noexcept;
+                Row operator*() const noexcept;
                 Iterator& operator++() noexcept;
                 Iterator operator++(int) noexcept;
                 bool operator==(const Iterator& other) const noexcept;
-                bool operator==(std::default_sentinel_t) const noexcept;
 
             private:
                 friend class View;
 
-                typename RegistryType::Traversal traversal;
+                typename RegistryType::TraversalGuard traversal;
                 Pools pools{};
                 PoolAddresses addresses{};
                 const ComponentPoolBase* driver = nullptr;
@@ -64,14 +59,14 @@ class View {
                 explicit Iterator(RegistryType& owner);
 
                 template <std::size_t... Indices>
-                value_type row(std::index_sequence<Indices...>) const noexcept;
+                Row row(std::index_sequence<Indices...>) const noexcept;
 
                 bool matches(Entity entity) noexcept;
                 void advance_to_match() noexcept;
         };
 
         Iterator begin() const;
-        std::default_sentinel_t end() const noexcept;
+        Iterator end() const noexcept;
 
         // Размер минимального пула до проверки остальных компонентов.
         std::size_t size_hint() const;

@@ -47,7 +47,7 @@ class Registry {
         Registry& operator=(Registry&&) = delete;
 
         Entity create() {
-            const Mutation mutation{*this};
+            const MutationGuard mutation{*this};
             return entities.create();
         }
 
@@ -56,7 +56,7 @@ class Registry {
         }
 
         bool destroy(Entity entity) {
-            const Mutation mutation{*this};
+            const MutationGuard mutation{*this};
             if (!valid(entity)) return false;
 
             for (auto& entry : pools) {
@@ -100,48 +100,48 @@ class Registry {
 
     private:
         // Запрещает повторный вход из конструктора компонента.
-        class Mutation {
+        class MutationGuard {
             private:
                 Registry& registry;
 
             public:
-                explicit Mutation(Registry& owner) : registry(owner) {
+                explicit MutationGuard(Registry& owner) : registry(owner) {
                     registry.require_structural_access();
                     registry.mutating = true;
                 }
 
-                Mutation(const Mutation&) = delete;
-                Mutation& operator=(const Mutation&) = delete;
+                MutationGuard(const MutationGuard&) = delete;
+                MutationGuard& operator=(const MutationGuard&) = delete;
 
-                ~Mutation() { registry.mutating = false; }
+                ~MutationGuard() { registry.mutating = false; }
         };
 
         // Каждая живая копия итератора удерживает запрет структурных изменений.
-        class Traversal {
+        class TraversalGuard {
             private:
                 const Registry* registry = nullptr;
 
             public:
-                Traversal() = default;
+                TraversalGuard() = default;
 
-                explicit Traversal(const Registry& owner) : registry(&owner) {
+                explicit TraversalGuard(const Registry& owner) : registry(&owner) {
                     if (registry->mutating) throw StructuralMutationError{};
                     ++registry->traversals;
                 }
 
-                Traversal(const Traversal& other) noexcept : registry(other.registry) {
+                TraversalGuard(const TraversalGuard& other) noexcept : registry(other.registry) {
                     if (registry) ++registry->traversals;
                 }
 
-                Traversal(Traversal&& other) noexcept
+                TraversalGuard(TraversalGuard&& other) noexcept
                     : registry(std::exchange(other.registry, nullptr)) {}
 
-                Traversal& operator=(Traversal other) noexcept {
+                TraversalGuard& operator=(TraversalGuard other) noexcept {
                     std::swap(registry, other.registry);
                     return *this;
                 }
 
-                ~Traversal() {
+                ~TraversalGuard() {
                     if (registry) --registry->traversals;
                 }
 

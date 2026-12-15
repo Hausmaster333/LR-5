@@ -1,5 +1,17 @@
 # Saturn Orbital Complex Simulator
 
+Ветка `nexus` содержит самостоятельные библиотеки ECS, плотного хранилища и графов на C++20. [Документация NEXUS](docs/README.md) · [Задача на реализацию поиска](.agents/search_task.md) · [Стиль C++](.agents/AGENTS.md).
+
+Для проверки библиотек без симулятора и загрузки SFML выполните из корня репозитория
+
+```sh
+cmake -S . -B build -DBUILD_SIMULATOR=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 2 --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+## Симулятор LR-5
+
 Расширяемый двумерный космический симулятор на C++17. Локальная боевая сцена у кольца A Сатурна входит в общую модель Солнечной системы, Млечного Пути и соседних систем. SFML 2.6.2 отвечает только за окно, ввод и графику; физика и модель мира находятся в независимой библиотеке `sim_core`.
 
 ## Что реализовано
@@ -271,7 +283,7 @@ int main() {
         }
     }
     const auto results = changes.apply(registry);
-    return results.size() == 1 && results[0].status == ecs::CommandStatus::applied
+    return results.size() == 1 && results[0].is_applied()
         && registry.get<Position>(ship).x == 2.0 && !registry.has<Velocity>(ship) ? 0 : 1;
 }
 ```
@@ -281,13 +293,42 @@ int main() {
 - Для чтения используйте константный реестр. Отсутствие компонента или устаревший идентификатор дают `nullptr` в `try_get` и `false` в `has`. Метод `get` различает `InvalidEntity` и `MissingComponent`. Повторный `emplace` выбрасывает `DuplicateComponent`.
 - `view<A, B>().size_hint()` даёт размер меньшего пула до проверки пересечения. Порядок обхода может меняться после удаления. Ссылки на компоненты действуют только до структурных изменений. Во время обхода меняйте поля, а создание и удаление сущностей и компонентов откладывайте до конца фазы.
 - Буфер сохраняет аргументы по значению. Если передать указатель или `std::string_view`, данные по ссылке должны дожить до применения. Попытка `apply` при активном обходе выбрасывает `StructuralMutationError` и сохраняет очередь.
-- `apply` возвращает результаты в порядке записи. Проверяйте каждый `status`. Для `CommandStatus::exception` исходное исключение доступно в `exception`. Успешные команды сохраняют эффект при сбое следующей. При `create` с несколькими компонентами неудачное создание откатывается целиком, успешное возвращает новый идентификатор в `entity`.
+- `apply` возвращает результаты в порядке записи. Проверяйте `is_applied()` у каждой команды. Причину отказа можно узнать по `status`. Метод `has_exception()` показывает, сохранил ли буфер исключение. Метод `rethrow_exception()` повторно выбрасывает его и ничего не делает при отсутствии исключения.
+- Сбой очередной команды сохраняет эффект предыдущих команд. При `create` с несколькими компонентами неудачное создание откатывается целиком, успешное возвращает новый идентификатор в `entity`.
 
 В полной сборке `ecs_orbit_tests` использует интегратор LR-5 для проверки орбиты, исключения тела из локальной физики при транзите и возврата с тем же идентификатором. В самой игре переключение на ECS ещё не выполнено. См. [контракт ECS](docs/architecture/ECS.md) и [границу доступа к миру](docs/architecture/WORLD_STATE.md#adr-035).
 
 Для замеров добавьте `-DECS_BUILD_BENCHMARKS=ON` при конфигурации и запустите `ecs_benchmark` из каталога сборки Release. Программа печатает CSV для 1 000–1 000 000 сущностей при заполнении второго пула на 1, 10, 50 и 100%. После прогрева проверяются контрольные суммы девяти повторов. Время указано для всего прохода в микросекундах. Сопоставляйте проходы при одинаковых `n` и `density_pct`. Линейный поиск ограничен 10 000 сущностей.
 
 В `full_join` для каждой позиции вызывается `try_get<Velocity>`. В `min_pool_join` представление один раз находит оба пула и идёт по меньшему. На разницу влияют и количество кандидатов, и стоимость поиска пула по типу. В `remove_reinsert` одна операция включает чтение, удаление и повторную вставку компонента.
+
+## Графовое ядро NEXUS
+
+`graph_core` предоставляет два мультиграфа C++20 с петлями и отдельными типами `VertexId` и `EdgeId`. Подключите `<graph/graph.hpp>` и укажите `graph_core` в `target_link_libraries`. Самостоятельное хранилище `containers::DenseStorage<T, Id>` доступно через цель `dense_storage` и заголовок `<containers/dense_storage.hpp>`. Обе цели доступны при сборке с `-DBUILD_SIMULATOR=OFF`.
+
+```cpp
+#include <graph/graph.hpp>
+
+int main() {
+    graph::DirectedGraph<double> routes;
+    const auto start = routes.add_vertex();
+    const auto spare = routes.add_vertex();
+    const auto finish = routes.add_vertex();
+    const auto route = routes.add_edge(start, finish, 5.0);
+    routes.remove_vertex(spare);
+
+    auto neighbors = routes.neighbors_at(routes.index_of(start));
+    const auto step = neighbors.next();
+    return step && step->id == route && routes.id_at(step->to) == finish
+        && step->data == 5.0 ? 0 : 1;
+}
+```
+
+Для обхода со стабильными ID вызовите `neighbors(start)`. Методы `vertices()`, `edges()` и оба обхода смежности выдают по одному элементу через `next()`. В неориентированном графе `UndirectedGraph` петля встречается один раз при обходе и даёт две единицы степени. Каждый граф выдаёт ID последовательно, включая вставки после `clear()`. После структурного изменения получите обходы, плотные индексы и ссылки заново.
+
+Данные вершины и ребра можно передавать по значению, в том числе с передачей владения. Плотное удаление требует `noexcept` у перемещающего присваивания и деструктора. При росте используется безопасное перемещающее конструирование или копирование. Если перемещающий конструктор данных ориентированной вершины может выбросить исключение, данные исходящих рёбер тоже должны копироваться. У каждого хранилища и графа своя история выдачи ID, поэтому операции копирования и перемещения целого объекта удалены.
+
+Неизвестный ID или позиция вне графа приводят к `std::out_of_range` в проверяемых операциях. Для проверки присутствия используйте `contains_vertex` и `contains_edge`. Исчерпание диапазона ID сообщает `std::length_error`. Подробнее об [интерфейсе графов](docs/algorithms/GRAPH_CORE.md#adr-041) и [плотном хранилище](docs/algorithms/DATA_STRUCTURES.md#adr-040).
 
 ## Сборка в Windows
 
@@ -350,7 +391,8 @@ CTest проверяет круговую, эллиптическую и пов�
 
 ## Структура
 
-- `include/ecs/` — самостоятельная библиотека ECS, `tests/Ecs*.cpp` — её проверки, `benchmarks/EcsBenchmark.cpp` — замеры;
+- `include/ecs/` — самостоятельная библиотека ECS, `tests/ecs_*.cpp` — её проверки, `benchmarks/ecs_benchmark.cpp` — замеры;
+- `include/graph/` и `include/containers/dense_storage.hpp` — графовое ядро и плотное хранилище, `tests/graph_*.cpp` и `tests/dense_storage_tests.cpp` — их проверки;
 - `include/sim/Simulation.hpp` — единый фасад и полный класс `Simulation`;
 - `include/sim/Physics.hpp`, `SimulationTypes.hpp`, `Entities.hpp`, `Station.hpp` — базовые типы физики, сущностей и станции;
 - `include/sim/World.hpp`, `Navigation.hpp`, `Warp.hpp` — звёздные системы, маяки, граф маршрутов и состояния варпа;

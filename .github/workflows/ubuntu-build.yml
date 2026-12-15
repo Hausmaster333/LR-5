@@ -19,7 +19,7 @@ jobs:
             build-essential cmake git \
             libfreetype6-dev libgl1-mesa-dev libudev-dev \
             libx11-dev libx11-xcb-dev libxrandr-dev libxcursor-dev libxi-dev \
-            fonts-dejavu-core
+            fonts-dejavu-core xvfb
 
       - name: Configure
         run: cmake -S . -B build-ubuntu -DCMAKE_BUILD_TYPE=Release
@@ -29,3 +29,9 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build-ubuntu --output-on-failure
+
+      - name: Install runtime
+        run: cmake --install build-ubuntu --prefix dist-ubuntu --component Runtime
+
+      - name: Smoke test executable
+        run: timeout 3s xvfb-run -a ./dist-ubuntu/space_sim || test $? -eq 124

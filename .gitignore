@@ -6,13 +6,18 @@
 /output/
 /tmp/
 /.vscode/
+/.codex-remote-attachments/
 
-# Игнорируем все markdown, но оставляем в репозитории документацию,
-# которая реально нужна: корневой README, план работ и README ассетов.
+# Markdown проекта и архив документации NEXUS
 *.md
+!/AGENTS.md
+!/.agents/AGENTS.md
+!/.agents/search_task.md
 !/README.md
 !/plan.md
 !/assets/README.md
+!/docs/**/*.md
+!/review/NEXUS_AUDIT.md
 
 # Сборочные/IDE-артефакты, которые не должны попадать в репозиторий
 /dist-ubuntu/

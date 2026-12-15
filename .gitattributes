@@ -1,0 +1,4 @@
+# The NEXUS migration manifest verifies original bytes, including line endings.
+docs/**/*.md text eol=lf
+docs/**/*.json text eol=lf
+docs/**/*.py text eol=lf

@@ -21,7 +21,7 @@ void require(bool ok, const char* message) {
     }
 }
 
-template<class T>
+template <class T>
 void check_pool(const ecs::Registry& registry, const Table& expected) {
     Table actual;
     for (auto [entity, component] : registry.view<T>()) {
@@ -32,7 +32,7 @@ void check_pool(const ecs::Registry& registry, const Table& expected) {
     require(actual == expected, "pool differs from reference");
 }
 
-// The reference model has no sparse arrays, swap-and-pop or recycled keys.
+// Эталон хранит полные идентификаторы и не повторяет алгоритмы пула.
 void run(std::uint32_t seed) {
     std::mt19937 random(seed);
     ecs::Registry registry;

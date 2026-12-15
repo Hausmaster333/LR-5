@@ -6,10 +6,8 @@
 #include <cstdint>
 #include <exception>
 #include <iostream>
-#include <iterator>
 #include <limits>
 #include <memory>
-#include <ranges>
 #include <source_location>
 #include <stdexcept>
 #include <tuple>
@@ -51,7 +49,7 @@ void expect(bool condition, const char* message,
     }
 }
 
-template<class Error, class Action>
+template <class Error, class Action>
 void expect_throws(Action&& action, const char* message,
     std::source_location location = std::source_location::current()) {
     try {
@@ -62,20 +60,12 @@ void expect_throws(Action&& action, const char* message,
     throw TestFailure{message, location};
 }
 
-using MutableView = decltype(std::declval<ecs::Registry&>().view<Position, Velocity>());
-using ConstView = decltype(std::declval<const ecs::Registry&>().view<Position, Velocity>());
-
 static_assert(sizeof(ecs::Entity) == 2 * sizeof(std::uint32_t));
+static_assert(!std::is_default_constructible_v<ecs::CommandResult>);
 static_assert(!std::is_copy_constructible_v<ecs::Registry>);
 static_assert(!std::is_move_constructible_v<ecs::Registry>);
 static_assert(ecs::Component<Label>);
 static_assert(!ecs::Component<const Position>);
-static_assert(std::ranges::forward_range<MutableView>);
-static_assert(std::ranges::forward_range<ConstView>);
-static_assert(std::same_as<std::ranges::range_reference_t<MutableView>,
-    std::tuple<ecs::Entity, Position&, Velocity&>>);
-static_assert(std::same_as<std::ranges::range_reference_t<ConstView>,
-    std::tuple<ecs::Entity, const Position&, const Velocity&>>);
 static_assert(std::same_as<decltype(std::declval<const ecs::Registry&>().try_get<Position>({})),
     const Position*>);
 
@@ -189,6 +179,7 @@ void test_view() {
     registry.emplace<Velocity>(right, 20);
 
     const auto joined = registry.view<Position, Velocity>();
+    static_assert(std::same_as<decltype(*joined.begin()), std::tuple<ecs::Entity, Position&, Velocity&>>);
     expect(joined.size_hint() == 2, "view chooses the smaller second pool");
     std::vector<ecs::Entity> found;
     for (auto [entity, position, velocity] : joined) {
@@ -199,14 +190,19 @@ void test_view() {
 
     {
         const auto read = std::as_const(registry).view<Velocity, Position>();
-        expect(read.size_hint() == 2 && std::ranges::distance(read) == 1, "const view returns the same intersection");
-        const auto [entity, velocity, position] = *read.begin();
-        expect(entity == common && velocity.value == 10 && position.value == 12,
-            "view projects references in the requested type order");
+        static_assert(std::same_as<decltype(*read.begin()), std::tuple<ecs::Entity, const Velocity&, const Position&>>);
+        int matches = 0;
+        for (auto [entity, velocity, position] : read) {
+            expect(entity == common && velocity.value == 10 && position.value == 12,
+                "view projects references in the requested type order");
+            ++matches;
+        }
+        expect(read.size_hint() == 2 && matches == 1, "const view returns the same intersection");
     }
 
     registry.remove<Velocity>(common);
-    expect(std::ranges::distance(registry.view<Position, Velocity>()) == 0, "disjoint pools yield no matches");
+    const auto disjoint = registry.view<Position, Velocity>();
+    expect(disjoint.begin() == disjoint.end(), "disjoint pools yield no matches");
     registry.remove<Velocity>(right);
     const auto empty = registry.view<Position, Velocity>();
     expect(empty.size_hint() == 0 && empty.begin() == empty.end(), "an existing empty pool yields no matches");
@@ -219,8 +215,12 @@ void test_traversal_guard() {
     ecs::EntityCommandBuffer commands;
     const auto view = registry.view<Position>();
     for (auto [current, position] : view) {
-        const auto read = std::as_const(registry).view<Position>();
-        expect(std::ranges::distance(read) == 1, "a read view can nest inside an active traversal");
+        int matches = 0;
+        for (auto [id, value] : std::as_const(registry).view<Position>()) {
+            expect(id == current && &value == &position, "nested traversal reads the same component");
+            ++matches;
+        }
+        expect(matches == 1, "a read view can nest inside an active traversal");
         expect_throws<ecs::StructuralMutationError>([&] { registry.create(); }, "create is blocked in a view");
         expect_throws<ecs::StructuralMutationError>([&] { registry.destroy(current); }, "destroy is blocked in a view");
         expect_throws<ecs::StructuralMutationError>([&] { registry.remove<Position>(current); }, "remove is blocked in a view");
@@ -251,11 +251,11 @@ void test_traversal_guard() {
     ++copy;
 
     const auto results = commands.apply(registry);
-    expect(results.size() == 1 && results[0].status == ecs::CommandStatus::applied,
+    expect(results.size() == 1 && results[0].is_applied(),
         "the queue applies after the last iterator finishes");
     expect(registry.get<Position>(entity).value == 8 && registry.get<Velocity>(entity).value == 8,
         "field updates and deferred changes take effect");
-    expect(from == std::default_sentinel, "a moved-from iterator stays exhausted across structural changes");
+    expect(from == view.end(), "a moved-from iterator stays exhausted across structural changes");
 
     const auto const_view = std::as_const(registry).view<Position>();
     for (auto [current, position] : const_view) {
@@ -291,6 +291,37 @@ void test_constructor_rollback() {
         "retry and swap-and-pop work after rollback");
 }
 
+void test_command_result() {
+    using ecs::CommandKind;
+    using ecs::CommandResult;
+    using ecs::CommandStatus;
+
+    constexpr ecs::Entity entity{0, 1};
+    const CommandResult success{CommandKind::Create, entity, CommandStatus::Applied};
+    expect(success.is_applied() && !success.has_exception(), "successful result");
+    success.rethrow_exception();
+
+    const CommandResult rejected{CommandKind::Destroy, ecs::null_entity, CommandStatus::InvalidEntity};
+    expect(!rejected.is_applied() && !rejected.has_exception(), "ordinary rejection is not an exception");
+    rejected.rethrow_exception();
+
+    expect_throws<std::invalid_argument>([&] {
+        CommandResult{CommandKind::Emplace, entity, CommandStatus::Exception};
+    }, "exception status requires an exception");
+    expect_throws<std::invalid_argument>([&] {
+        CommandResult{CommandKind::Emplace, entity, std::exception_ptr{}};
+    }, "empty exception pointer is rejected");
+    expect_throws<std::invalid_argument>([] {
+        CommandResult{CommandKind::Create, ecs::null_entity, CommandStatus::Applied};
+    }, "a successful command must have a target");
+
+    const auto error = std::make_exception_ptr(std::runtime_error("construction failed"));
+    const CommandResult failure{CommandKind::Emplace, entity, error};
+    expect(!failure.is_applied() && failure.has_exception() && failure.exception == error
+        && failure.status == CommandStatus::Exception, "failure preserves the original exception");
+    expect_throws<std::runtime_error>([&] { failure.rethrow_exception(); }, "rethrow original type");
+}
+
 void test_command_order() {
     using ecs::CommandKind;
     using ecs::CommandStatus;
@@ -314,12 +345,12 @@ void test_command_order() {
 
     expect(registry.valid(original) && !registry.has<Velocity>(survivor), "enqueue only records changes");
     const auto results = commands.apply(registry);
-    constexpr std::array kinds{CommandKind::destroy, CommandKind::create, CommandKind::emplace,
-        CommandKind::remove, CommandKind::destroy, CommandKind::remove, CommandKind::emplace,
-        CommandKind::emplace, CommandKind::create};
-    constexpr std::array statuses{CommandStatus::applied, CommandStatus::applied, CommandStatus::invalid_entity,
-        CommandStatus::invalid_entity, CommandStatus::invalid_entity, CommandStatus::missing_component,
-        CommandStatus::applied, CommandStatus::duplicate_component, CommandStatus::applied};
+    constexpr std::array kinds{CommandKind::Destroy, CommandKind::Create, CommandKind::Emplace,
+        CommandKind::Remove, CommandKind::Destroy, CommandKind::Remove, CommandKind::Emplace,
+        CommandKind::Emplace, CommandKind::Create};
+    constexpr std::array statuses{CommandStatus::Applied, CommandStatus::Applied, CommandStatus::InvalidEntity,
+        CommandStatus::InvalidEntity, CommandStatus::InvalidEntity, CommandStatus::MissingComponent,
+        CommandStatus::Applied, CommandStatus::DuplicateComponent, CommandStatus::Applied};
 
     expect(results.size() == statuses.size() && commands.empty(), "one result per command, queue consumed");
     for (std::size_t index = 0; index < results.size(); ++index) {
@@ -340,8 +371,8 @@ void test_command_order() {
     commands.remove<Velocity>(survivor);
     commands.remove<Velocity>(survivor);
     const auto removals = commands.apply(registry);
-    expect(removals.size() == 2 && removals[0].status == CommandStatus::applied
-        && removals[1].status == CommandStatus::missing_component && !registry.has<Velocity>(survivor),
+    expect(removals.size() == 2 && removals[0].status == CommandStatus::Applied
+        && removals[1].status == CommandStatus::MissingComponent && !registry.has<Velocity>(survivor),
         "repeated deferred removal diagnoses the missing component");
 }
 
@@ -359,13 +390,13 @@ void test_command_rollback() {
     const auto results = commands.apply(registry);
 
     expect(results.size() == 4 && commands.empty(), "commands continue after a failed create and emplace");
-    expect(results[0].status == CommandStatus::duplicate_component && results[0].entity == ecs::null_entity,
+    expect(results[0].status == CommandStatus::DuplicateComponent && results[0].entity == ecs::null_entity,
         "a failed create reports its error and publishes no handle");
-    expect(results[1].status == CommandStatus::exception && results[1].exception,
+    expect(results[1].status == CommandStatus::Exception && results[1].has_exception(),
         "a failed deferred constructor retains its exception");
-    expect_throws<std::runtime_error>([&] { std::rethrow_exception(results[1].exception); },
+    expect_throws<std::runtime_error>([&] { results[1].rethrow_exception(); },
         "the diagnostic exception is the original constructor error");
-    expect(results[2].status == CommandStatus::applied && results[3].status == CommandStatus::applied,
+    expect(results[2].is_applied() && results[3].is_applied(),
         "subsequent commands succeed after failures");
 
     const auto created = results[2].entity;
@@ -391,6 +422,7 @@ int main() {
         Test{"view intersection and const access", test_view},
         Test{"view mutation guard", test_traversal_guard},
         Test{"constructor rollback", test_constructor_rollback},
+        Test{"command result invariants", test_command_result},
         Test{"command ordering and diagnostics", test_command_order},
         Test{"command rollback", test_command_rollback},
     };

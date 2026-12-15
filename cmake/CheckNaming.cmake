@@ -1,9 +1,11 @@
 file(GLOB_RECURSE project_files
     "${PROJECT_ROOT}/include/*.hpp"
+    "${PROJECT_ROOT}/include/*.tpp"
     "${PROJECT_ROOT}/src/*.hpp"
     "${PROJECT_ROOT}/src/*.cpp"
     "${PROJECT_ROOT}/tests/*.hpp"
     "${PROJECT_ROOT}/tests/*.cpp"
+    "${PROJECT_ROOT}/benchmarks/*.cpp"
 )
 
 # SFML 2.6 использует camelCase API, изменить эти внешние имена проект не может.
@@ -39,6 +41,14 @@ set(allowed_external_identifiers
 )
 
 foreach(project_file IN LISTS project_files)
+    get_filename_component(file_name "${project_file}" NAME)
+    if(project_file MATCHES "/include/(ecs|graph|containers)/"
+       OR file_name MATCHES "^([Ee][Cc][Ss]|[Gg]raph|[Dd]ense[_]?[Ss]torage)")
+        if(NOT file_name MATCHES "^[a-z][a-z0-9]*(_[a-z0-9]+)*[.](hpp|tpp|cpp)$")
+            message(FATAL_ERROR "Library file name must use snake_case: ${project_file}")
+        endif()
+    endif()
+
     file(READ "${project_file}" source_text)
     string(REGEX MATCHALL
         "(^|[^A-Za-z0-9_])[a-z][A-Za-z0-9_]*[A-Z][A-Za-z0-9_]*"

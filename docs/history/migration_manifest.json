@@ -1,0 +1,788 @@
+{
+  "format": 1,
+  "sources": {
+    "T": {
+      "filename": "NEXUS_Technical_Design_v0.7.md",
+      "archive": "history/originals/NEXUS_Technical_Design_v0.7.md",
+      "bytes": 190313,
+      "lines": 1615,
+      "sha256": "3652aefe74be4edc41cec3afed5aeafd6fd6bf0dab9dda2296d93646446bb745"
+    },
+    "D": {
+      "filename": "NEXUS_Domain_Simulation_Design_v0.6.md",
+      "archive": "history/originals/NEXUS_Domain_Simulation_Design_v0.6.md",
+      "bytes": 53690,
+      "lines": 382,
+      "sha256": "e7503eff933fc6b4cafc95ed052c73fb003fa3b88660312961df3380b3ac4752"
+    }
+  },
+  "blocks": [
+    {
+      "id": "T-0001-0045",
+      "source": "T",
+      "start": 1,
+      "end": 45,
+      "destination": "history/CHANGELOG.md",
+      "label": "История версий и исходные оговорки",
+      "bytes": 7797,
+      "sha256": "3caea8f214396138d8986ff9a4cc5fd51a0dbc91974da6c551a49a3d69638e1f"
+    },
+    {
+      "id": "T-0046-0077",
+      "source": "T",
+      "start": 46,
+      "end": 77,
+      "destination": "history/LEGACY_TOC.md",
+      "label": "Исходное оглавление (архивная навигация)",
+      "bytes": 3183,
+      "sha256": "7a0fc9902c26222d6372b1244e83adfed816f1266141e20c5e14062f9fc55d83"
+    },
+    {
+      "id": "T-0078-0116",
+      "source": "T",
+      "start": 78,
+      "end": 116,
+      "destination": "PROJECT_SCOPE.md",
+      "label": "1. Концепция и цели",
+      "bytes": 4099,
+      "sha256": "6555f74352f926ce4509835fa1f44c78eebda9c03b766b096595d5525c15f638"
+    },
+    {
+      "id": "T-0117-0151",
+      "source": "T",
+      "start": 117,
+      "end": 151,
+      "destination": "planning/MIGRATION_LR5.md",
+      "label": "2. Состояние LR-5 и стратегия миграции",
+      "bytes": 4798,
+      "sha256": "daedecc8bef89e82c0708cfe320cb5035797919795fc3acf850139a0a9a04d90"
+    },
+    {
+      "id": "T-0152-0207",
+      "source": "T",
+      "start": 152,
+      "end": 207,
+      "destination": "TECHNICAL_DESIGN.md",
+      "label": "3. Архитектура движка",
+      "bytes": 4301,
+      "sha256": "c3e45217ffc8755fa8c7695e38065deb56e0befa1221955243606fe51b6aacac"
+    },
+    {
+      "id": "T-0208-0256",
+      "source": "T",
+      "start": 208,
+      "end": 256,
+      "destination": "architecture/WORLD_STATE.md",
+      "label": "4. Модель Вселенной и координаты",
+      "bytes": 3776,
+      "sha256": "0cbcbd5a75233dc5854e0f2b264eaf9d1ea856d7ad78feb031d1a98af605e19f"
+    },
+    {
+      "id": "T-0257-0279",
+      "source": "T",
+      "start": 257,
+      "end": 279,
+      "destination": "architecture/WORLD_STATE.md",
+      "label": "5, 5.1. Сущности и DOD",
+      "bytes": 3043,
+      "sha256": "b3d929445797c4059e112c09868908305c2c76d9682a19254b2e5b666af101e3"
+    },
+    {
+      "id": "T-0280-0401",
+      "source": "T",
+      "start": 280,
+      "end": 401,
+      "destination": "architecture/ECS.md",
+      "label": "5.1.1. ECS Core (все шесть подразделов)",
+      "bytes": 16110,
+      "sha256": "27cd2fb75fea7f5cbf7ac880be05fa2d32b0a6fd1735179a74cf9f9781d5c461"
+    },
+    {
+      "id": "T-0402-0420",
+      "source": "T",
+      "start": 402,
+      "end": 420,
+      "destination": "algorithms/DATA_STRUCTURES.md",
+      "label": "5.2. Обязательные индексы и структуры данных",
+      "bytes": 3681,
+      "sha256": "142334fab455d1d3d780e1074413e5b37047a4b4155bce5691da719e055ae009"
+    },
+    {
+      "id": "T-0421-0434",
+      "source": "T",
+      "start": 421,
+      "end": 434,
+      "destination": "architecture/WORLD_STATE.md",
+      "label": "5.3. Внешние ID и производные индексы",
+      "bytes": 1564,
+      "sha256": "cbc6da728278fade70e4c8161616a95d97af915682195d9448fa21a9b35f8c46"
+    },
+    {
+      "id": "T-0435-0459",
+      "source": "T",
+      "start": 435,
+      "end": 459,
+      "destination": "algorithms/SPATIAL_SEARCH.md",
+      "label": "5.4. Пространственные индексы",
+      "bytes": 4882,
+      "sha256": "856f7b1a6d2dd11dc526ce724816e58bfc02344c3f0497e8b7c9ced55a1247ae"
+    },
+    {
+      "id": "T-0460-0488",
+      "source": "T",
+      "start": 460,
+      "end": 488,
+      "destination": "algorithms/DATA_STRUCTURES.md",
+      "label": "5.5. Собственные структуры и эталоны",
+      "bytes": 3294,
+      "sha256": "634a4c71b78c33b7d6d5c33139bf6ba69a7398a29a9aaadc37b69c4159aa30e2"
+    },
+    {
+      "id": "T-0489-0515",
+      "source": "T",
+      "start": 489,
+      "end": 515,
+      "destination": "domain/ENVIRONMENT.md",
+      "label": "6. Физическая модель",
+      "bytes": 3044,
+      "sha256": "4314fa8beb177f98423155ff42cc070a527ad78ddc42915e152bde185a2eb736"
+    },
+    {
+      "id": "T-0516-0604",
+      "source": "T",
+      "start": 516,
+      "end": 604,
+      "destination": "algorithms/GRAPH_CORE.md",
+      "label": "7. Навигационный граф",
+      "bytes": 5950,
+      "sha256": "62f20732480a082dd9b3ad97f9d86b84724c7dc1c93b5d255a78fd19d9cfbf6b"
+    },
+    {
+      "id": "T-0605-0656",
+      "source": "T",
+      "start": 605,
+      "end": 656,
+      "destination": "domain/TRAVEL.md",
+      "label": "8. Способы перемещения и свободный варп",
+      "bytes": 6134,
+      "sha256": "bc9653e41d2c84a02140a7f9b616cbf33547e52ed50a4678a46b9c682e781271"
+    },
+    {
+      "id": "T-0657-0728",
+      "source": "T",
+      "start": 657,
+      "end": 728,
+      "destination": "algorithms/NAVIGATION.md",
+      "label": "9. Стоимость маршрутов и риск",
+      "bytes": 7821,
+      "sha256": "bb49e87d43670a812d2ff8d49a2c3fbde2bd9b5cea10fe97f9da1aec24af68b6"
+    },
+    {
+      "id": "T-0729-0776",
+      "source": "T",
+      "start": 729,
+      "end": 776,
+      "destination": "algorithms/GRAPH_CORE.md",
+      "label": "10, 10.1–10.2. Алгоритмы и абстрактный интерфейс",
+      "bytes": 4246,
+      "sha256": "de02a24a80f7bb95a8f274c2e721d7ce1fe61f5c399d06de762ab0d9444cd33c"
+    },
+    {
+      "id": "T-0777-0794",
+      "source": "T",
+      "start": 777,
+      "end": 794,
+      "destination": "algorithms/NAVIGATION.md",
+      "label": "10.3–10.4. A* и трассировка",
+      "bytes": 2779,
+      "sha256": "b97aac0ffbb163c1555e6c430113e9526e128115513ce0468d71796d9ccee390"
+    },
+    {
+      "id": "T-0795-0827",
+      "source": "T",
+      "start": 795,
+      "end": 827,
+      "destination": "algorithms/NAVIGATION.md",
+      "label": "11. Иерархическая навигация",
+      "bytes": 3893,
+      "sha256": "886ef9c33a45241a99e670bf2f51b961b357c775cf76c7e3be701f6f19ed21e9"
+    },
+    {
+      "id": "T-0828-0851",
+      "source": "T",
+      "start": 828,
+      "end": 851,
+      "destination": "algorithms/NAVIGATION.md",
+      "label": "12. Динамический граф и перепланирование",
+      "bytes": 2810,
+      "sha256": "b0b5aacd88835cb358fc2eb3da927ffb88212911bd0d195b2c30547b5a76e18c"
+    },
+    {
+      "id": "T-0852-0920",
+      "source": "T",
+      "start": 852,
+      "end": 920,
+      "destination": "domain/TRAVEL.md",
+      "label": "13. Исполнение маршрутов и варп",
+      "bytes": 4058,
+      "sha256": "b331cc920b2da918696d2eac2dc5fb37e6652e0e9400957f7ee5a03de63fc0bb"
+    },
+    {
+      "id": "T-0921-0948",
+      "source": "T",
+      "start": 921,
+      "end": 948,
+      "destination": "algorithms/WORLD_GENERATION.md",
+      "label": "14. Генерация Вселенной",
+      "bytes": 3691,
+      "sha256": "c8ff38bea2e20765a6e365413b8cadec7549b02ff31c0cfca1d9d86681deb3a8"
+    },
+    {
+      "id": "T-0949-0975",
+      "source": "T",
+      "start": 949,
+      "end": 975,
+      "destination": "architecture/COMMANDS_AND_EVENTS.md",
+      "label": "15, 15.1. Общие команды игрока и ИИ",
+      "bytes": 1466,
+      "sha256": "d165f59533f301eb74149c2d77b9afb3fdf7f22e1017fba7c8e4625b2ef28d47"
+    },
+    {
+      "id": "T-0976-0981",
+      "source": "T",
+      "start": 976,
+      "end": 981,
+      "destination": "domain/SPACECRAFT.md",
+      "label": "15.2. Корабли и модули",
+      "bytes": 1923,
+      "sha256": "a9784683b40c7401d9198a12b504a6cbd446c0e69b974eeb770ba3baf0b98793"
+    },
+    {
+      "id": "T-0982-0987",
+      "source": "T",
+      "start": 982,
+      "end": 987,
+      "destination": "domain/STATIONS.md",
+      "label": "15.3. Станции и игровые взаимодействия",
+      "bytes": 1703,
+      "sha256": "9df29bda520b3cc11ba178d0e5443c78cb12c4f317f256447eceef4a40a57d23"
+    },
+    {
+      "id": "T-0988-1007",
+      "source": "T",
+      "start": 988,
+      "end": 1007,
+      "destination": "architecture/AGENTS.md",
+      "label": "16, 16.1. Уровни принятия решений",
+      "bytes": 1722,
+      "sha256": "acfba74da532f778ac9aae2e881ffe2bd9edf8ab9c1ba973a6fb2e2a087005c9"
+    },
+    {
+      "id": "T-1008-1013",
+      "source": "T",
+      "start": 1008,
+      "end": 1013,
+      "destination": "algorithms/UTILITY_AI.md",
+      "label": "16.2. Иерархия потребностей и Utility AI",
+      "bytes": 2553,
+      "sha256": "33ab98a501da4d1256f265e2a2730961f5bc5753dfb0642a3ec8c9ad18fa4963"
+    },
+    {
+      "id": "T-1014-1030",
+      "source": "T",
+      "start": 1014,
+      "end": 1030,
+      "destination": "architecture/AGENTS.md",
+      "label": "16.3. FSM для исполнения действий",
+      "bytes": 1066,
+      "sha256": "8a2afe5f46d3e4c580b7a596e593fb060873a838db15ea97cb178a170e9a8ebd"
+    },
+    {
+      "id": "T-1031-1058",
+      "source": "T",
+      "start": 1031,
+      "end": 1058,
+      "destination": "algorithms/GOAP.md",
+      "label": "16.4. GOAP",
+      "bytes": 3326,
+      "sha256": "ea22f2e290c6bf6be86a52d9c51a1cc9df62338bfa6d37437cc01fe99304308d"
+    },
+    {
+      "id": "T-1059-1068",
+      "source": "T",
+      "start": 1059,
+      "end": 1068,
+      "destination": "architecture/AGENTS.md",
+      "label": "16.5. Аудит стыков подсистем — предложения",
+      "bytes": 4411,
+      "sha256": "6142be85af7b6933a435c9f613578bb39be91e34b33cf01833cec1cf1be48482"
+    },
+    {
+      "id": "T-1069-1131",
+      "source": "T",
+      "start": 1069,
+      "end": 1131,
+      "destination": "domain/FACTIONS.md",
+      "label": "17. Фракции, территория и безопасность",
+      "bytes": 6132,
+      "sha256": "272097bc12af6cc4efb6bbea76452118165911d6f6d86dd9f91a05f3b36db274"
+    },
+    {
+      "id": "T-1132-1169",
+      "source": "T",
+      "start": 1132,
+      "end": 1169,
+      "destination": "domain/RESOURCES.md",
+      "label": "18. Экономика и логистика",
+      "bytes": 3870,
+      "sha256": "42b5768177b8222cc5ba053e0e05eafb20573a3812a5d352a0fca179ae81a8a1"
+    },
+    {
+      "id": "T-1170-1175",
+      "source": "T",
+      "start": 1170,
+      "end": 1175,
+      "destination": "architecture/SIMULATION_LOOP.md",
+      "label": "19, 19.1. Время и Simulation Clock",
+      "bytes": 848,
+      "sha256": "23999489fc88274d56c9e19907aed6b257889fc63d130fc8db11758abe559777"
+    },
+    {
+      "id": "T-1176-1197",
+      "source": "T",
+      "start": 1176,
+      "end": 1197,
+      "destination": "architecture/SIMULATION_LOD.md",
+      "label": "19.2. Simulation LOD",
+      "bytes": 2390,
+      "sha256": "8a0d576bda68014db412a5e3cde3cab4bb778ee7ecf498a1a767095d5b8870e5"
+    },
+    {
+      "id": "T-1198-1210",
+      "source": "T",
+      "start": 1198,
+      "end": 1210,
+      "destination": "architecture/COMMANDS_AND_EVENTS.md",
+      "label": "19.3. Планировщик событий",
+      "bytes": 1536,
+      "sha256": "afd5969914cfb4f50bbdf2aaa1324184e8d67fca2db6cebe43e5baef0d37b90e"
+    },
+    {
+      "id": "T-1211-1227",
+      "source": "T",
+      "start": 1211,
+      "end": 1227,
+      "destination": "architecture/SIMULATION_LOOP.md",
+      "label": "19.4. Порядок выполнения шага",
+      "bytes": 1386,
+      "sha256": "992236f092e41374bb55abacd6d87067cc98e773a0fe8e786e6c1139ccf181fc"
+    },
+    {
+      "id": "T-1228-1269",
+      "source": "T",
+      "start": 1228,
+      "end": 1269,
+      "destination": "architecture/DATA_AND_PERSISTENCE.md",
+      "label": "20. Контент, сохранения и воспроизводимость",
+      "bytes": 3108,
+      "sha256": "411a5db1fc02fb026ef22524212135b690e1cdae136f6083ba24c9df488dcf01"
+    },
+    {
+      "id": "T-1270-1328",
+      "source": "T",
+      "start": 1270,
+      "end": 1328,
+      "destination": "architecture/INTERFACE.md",
+      "label": "21. Интерфейс и наблюдение за алгоритмами",
+      "bytes": 6724,
+      "sha256": "72e17329b9fc3968375e0b3e1765f3c3d9bd2df77e4cbe397c6bb826e6337f64"
+    },
+    {
+      "id": "T-1329-1398",
+      "source": "T",
+      "start": 1329,
+      "end": 1398,
+      "destination": "TECHNICAL_DESIGN.md",
+      "label": "22. Структура репозитория и зависимости",
+      "bytes": 5105,
+      "sha256": "84c54f9487b0777b827acbf2032ed99f5f388df0f5558a8657b28596c96d4943"
+    },
+    {
+      "id": "T-1399-1431",
+      "source": "T",
+      "start": 1399,
+      "end": 1431,
+      "destination": "research/TESTING.md",
+      "label": "23, 23.1. Проверки и контрпримеры",
+      "bytes": 4646,
+      "sha256": "c5ffe0acb91ecabd9f0046cd4d3e06ddbcb499541f3289c146f7064f7c36d955"
+    },
+    {
+      "id": "T-1432-1473",
+      "source": "T",
+      "start": 1432,
+      "end": 1473,
+      "destination": "research/BENCHMARKS.md",
+      "label": "23.2–23.4. Эксперименты, методика, матрица",
+      "bytes": 9636,
+      "sha256": "cabceff268ca36b99682e9f95c62911527abdbcf6bb246eda0a2946e19cdc167"
+    },
+    {
+      "id": "T-1474-1515",
+      "source": "T",
+      "start": 1474,
+      "end": 1515,
+      "destination": "planning/ROADMAP.md",
+      "label": "24. План разработки и критерии готовности",
+      "bytes": 6403,
+      "sha256": "8490468a4e50a8f6c201bccaccdb28bfbba290841aece6d03250885b4fcfeb41"
+    },
+    {
+      "id": "T-1516-1539",
+      "source": "T",
+      "start": 1516,
+      "end": 1539,
+      "destination": "planning/DEMONSTRATION.md",
+      "label": "25. Сценарий демонстрации",
+      "bytes": 3297,
+      "sha256": "fce50129ab4b8414f9398da6eea4106ed68559fe2d0c5c44ea9fdc81e5ab4cd1"
+    },
+    {
+      "id": "T-1540-1573",
+      "source": "T",
+      "start": 1540,
+      "end": 1573,
+      "destination": "adr/INDEX.md",
+      "label": "26, 26.1. Реестр ADR",
+      "bytes": 5675,
+      "sha256": "4359ef9bff128b79c26633e6dee2b455e74ffec0e9726aed28a1581f278eb52f"
+    },
+    {
+      "id": "T-1574-1590",
+      "source": "T",
+      "start": 1574,
+      "end": 1590,
+      "destination": "planning/OPEN_QUESTIONS.md",
+      "label": "26.2. Открытые вопросы механик",
+      "bytes": 2768,
+      "sha256": "32134ee52c777e4dd17de78052644596735d7bd1ce575fcf487e41af3a0bce2a"
+    },
+    {
+      "id": "T-1591-1608",
+      "source": "T",
+      "start": 1591,
+      "end": 1608,
+      "destination": "research/REFERENCES.md",
+      "label": "27. Материалы для изучения",
+      "bytes": 2025,
+      "sha256": "3aa9f3396156305e52aa62bbb5e0adb8790e7a097d050bffbcdef5e218768d6c"
+    },
+    {
+      "id": "T-1609-1615",
+      "source": "T",
+      "start": 1609,
+      "end": 1615,
+      "destination": "PROJECT_SCOPE.md",
+      "label": "Формулировка для преподавателя",
+      "bytes": 1640,
+      "sha256": "f8de06d4ce6bb01b3b42f71343e0bdf826eaf127d7aa2ed022d3ea9501454e2c"
+    },
+    {
+      "id": "D-0001-0006",
+      "source": "D",
+      "start": 1,
+      "end": 6,
+      "destination": "history/CHANGELOG.md",
+      "label": "Вводные сведения Domain Design",
+      "bytes": 1069,
+      "sha256": "d69dbd2c546edfc7c90d460cf6861aff827734897a6b571ce8d187616a4c88b6"
+    },
+    {
+      "id": "D-0007-0038",
+      "source": "D",
+      "start": 7,
+      "end": 38,
+      "destination": "adr/DOMAIN_DECISIONS.md",
+      "label": "0. DOM-001–019 и уточнение ECS",
+      "bytes": 4549,
+      "sha256": "c8ee3bf5e57c5931bf53620fc42d402fea0be3cc4d6e06af6e4ff75d91399a44"
+    },
+    {
+      "id": "D-0039-0056",
+      "source": "D",
+      "start": 39,
+      "end": 56,
+      "destination": "DOMAIN_DESIGN.md",
+      "label": "1. Принципы мира и три режима",
+      "bytes": 2906,
+      "sha256": "775cecb17427c8acb8d293747134f3ff1116f47f55b60983757b0ef7d4094a92"
+    },
+    {
+      "id": "D-0057-0087",
+      "source": "D",
+      "start": 57,
+      "end": 87,
+      "destination": "architecture/WORLD_STATE.md",
+      "label": "2. Сущности и пространственная структура",
+      "bytes": 2706,
+      "sha256": "b0cc5d3aa9d19b7febefb68512ccfc1708cb9f044b205d00e7ded24d7b0562a1"
+    },
+    {
+      "id": "D-0088-0142",
+      "source": "D",
+      "start": 88,
+      "end": 142,
+      "destination": "domain/SPACECRAFT.md",
+      "label": "3. Корабли: каталог, модули, состояния",
+      "bytes": 6493,
+      "sha256": "50f9427d98327a1d792404e88fefb0602967f4a1c73aae9b2c1c60fa7ffe5d09"
+    },
+    {
+      "id": "D-0143-0178",
+      "source": "D",
+      "start": 143,
+      "end": 178,
+      "destination": "domain/STATIONS.md",
+      "label": "4. Станции, стыковка и сервис",
+      "bytes": 3010,
+      "sha256": "548470cf4e0f1a639717b01fb2e0ba3ffdbb2e58771d83ed57b1189aca0d11ee"
+    },
+    {
+      "id": "D-0179-0191",
+      "source": "D",
+      "start": 179,
+      "end": 191,
+      "destination": "domain/ENVIRONMENT.md",
+      "label": "5. Природная среда",
+      "bytes": 1503,
+      "sha256": "755ba2b9ce643cb11b6491712e761f1ed6d7deb0607b3413dc0524a3d88122c7"
+    },
+    {
+      "id": "D-0192-0234",
+      "source": "D",
+      "start": 192,
+      "end": 234,
+      "destination": "domain/TRAVEL.md",
+      "label": "6. Перемещения, ресурсы, риск, выполнение",
+      "bytes": 6796,
+      "sha256": "6d6a331bb6a22c6d35bccc59b7a9a7ce853e4bdf268d505636c76b9ea5806ac0"
+    },
+    {
+      "id": "D-0235-0265",
+      "source": "D",
+      "start": 235,
+      "end": 265,
+      "destination": "domain/INTERACTIONS.md",
+      "label": "7. Взаимодействие корабля со средой",
+      "bytes": 2452,
+      "sha256": "a2caf0b22d4b28279d751f49d530b572135f46a79e73c20a23fd89dd0be0c879"
+    },
+    {
+      "id": "D-0266-0271",
+      "source": "D",
+      "start": 266,
+      "end": 271,
+      "destination": "domain/INTERACTIONS.md",
+      "label": "8. Восприятие и игровой конфликт",
+      "bytes": 2023,
+      "sha256": "e7bbff2e64fa493a7eca7656ef1629308c331c96400717f02de9b3f3211523c7"
+    },
+    {
+      "id": "D-0272-0285",
+      "source": "D",
+      "start": 272,
+      "end": 285,
+      "destination": "architecture/AGENTS.md",
+      "label": "9. Роли и базовая логика агентов",
+      "bytes": 2144,
+      "sha256": "b90eac3441dc42b6f0751948cfbcbe92f780089987afbb7a4b063cf7340c6747"
+    },
+    {
+      "id": "D-0286-0299",
+      "source": "D",
+      "start": 286,
+      "end": 299,
+      "destination": "algorithms/UTILITY_AI.md",
+      "label": "9.1. Пирамида потребностей и самосохранение",
+      "bytes": 1810,
+      "sha256": "0f37df0921488d0ef82fb067b097fdede060da9d48f07384a58ffb0831a0f855"
+    },
+    {
+      "id": "D-0300-0305",
+      "source": "D",
+      "start": 300,
+      "end": 305,
+      "destination": "algorithms/GOAP.md",
+      "label": "9.2. Планирование и исполнение",
+      "bytes": 1863,
+      "sha256": "84794dfedd73602c984dd2674672d2a34f2563a335695b7627d00bc9363d6395"
+    },
+    {
+      "id": "D-0306-0311",
+      "source": "D",
+      "start": 306,
+      "end": 311,
+      "destination": "domain/FACTIONS.md",
+      "label": "10. Фракции",
+      "bytes": 1885,
+      "sha256": "2400e9e658440e349d4f95b5602a8a43eb68110747b7cccb23a3b162acd46ad9"
+    },
+    {
+      "id": "D-0312-0322",
+      "source": "D",
+      "start": 312,
+      "end": 322,
+      "destination": "domain/RESOURCES.md",
+      "label": "11. Ресурсы и минимальная логистика",
+      "bytes": 1232,
+      "sha256": "7a8da7ae22ef10c6c987eb05f77139dbcfa094b2bdf124e1461f0e182f30fb95"
+    },
+    {
+      "id": "D-0323-0332",
+      "source": "D",
+      "start": 323,
+      "end": 332,
+      "destination": "architecture/SIMULATION_LOD.md",
+      "label": "12. Уровни симуляции и события",
+      "bytes": 1664,
+      "sha256": "aef045efa2d22a1a77ac73b62d7ee1782a7e3fdc15581ef6fd7c77324ff8931c"
+    },
+    {
+      "id": "D-0333-0342",
+      "source": "D",
+      "start": 333,
+      "end": 342,
+      "destination": "algorithms/WORLD_GENERATION.md",
+      "label": "13. Генерация мира",
+      "bytes": 2234,
+      "sha256": "95eaa502d64bfaa0753ec0dff2122d4262800a5dfce3935f0937626ae0d3d2a7"
+    },
+    {
+      "id": "D-0343-0346",
+      "source": "D",
+      "start": 343,
+      "end": 346,
+      "destination": "architecture/WORLD_STATE.md",
+      "label": "13.1. Связь объектов с ECS и жизненным циклом",
+      "bytes": 1850,
+      "sha256": "5a03b2ec598ea298983252dfe1f407d6ec8af9a24f6157ebc027646fc6bf7f1d"
+    },
+    {
+      "id": "D-0347-0361",
+      "source": "D",
+      "start": 347,
+      "end": 361,
+      "destination": "research/TESTING.md",
+      "label": "14. Сквозные сценарии приёмки",
+      "bytes": 1762,
+      "sha256": "02174474b12df49b84b80dc56ec946f51ed60f60c73039fc3f383209124527d7"
+    },
+    {
+      "id": "D-0362-0365",
+      "source": "D",
+      "start": 362,
+      "end": 365,
+      "destination": "DOMAIN_DESIGN.md",
+      "label": "15. Связь с технической и исследовательской частью",
+      "bytes": 1052,
+      "sha256": "bcffe187725e42f0fd42497cccddcd93c7d8f51a4c7a2feb556e2ee1ae5b84bd"
+    },
+    {
+      "id": "D-0366-0382",
+      "source": "D",
+      "start": 366,
+      "end": 382,
+      "destination": "planning/OPEN_QUESTIONS.md",
+      "label": "16. Следующие решения для согласования",
+      "bytes": 2687,
+      "sha256": "1c0e03b11fed8fe9ad3207ace26d8b01d982c49e502c0fb56ef062b56c8e5f98"
+    }
+  ],
+  "archives": [
+    {
+      "path": "history/originals/NEXUS_Domain_Simulation_Design_v0.1.md",
+      "bytes": 36940,
+      "sha256": "28f8efd05cecad1bfe6b152e19cacced4d34375ba6a8a3667f2a91592af385c4"
+    },
+    {
+      "path": "history/originals/NEXUS_Domain_Simulation_Design_v0.2.md",
+      "bytes": 43745,
+      "sha256": "f321f688a7888f2178afa333eaac3ebd17d77d36e937c85de2d7109b2b5b38ee"
+    },
+    {
+      "path": "history/originals/NEXUS_Domain_Simulation_Design_v0.3.md",
+      "bytes": 43811,
+      "sha256": "16ea339c4fa914ccbcf7dd165c17f2b96db5acb012f9e643ec07ad4d3651efdc"
+    },
+    {
+      "path": "history/originals/NEXUS_Domain_Simulation_Design_v0.4.md",
+      "bytes": 49483,
+      "sha256": "632d39b38b32074c235299bf3ab046b857299d3d5b0d6cb2d72986e8038260de"
+    },
+    {
+      "path": "history/originals/NEXUS_Domain_Simulation_Design_v0.5.md",
+      "bytes": 51234,
+      "sha256": "73a320ebbdad6e7acebf1519283b5cd4f66a13d040365615d1c7178ab39b9727"
+    },
+    {
+      "path": "history/originals/NEXUS_Domain_Simulation_Design_v0.6.md",
+      "bytes": 53690,
+      "sha256": "e7503eff933fc6b4cafc95ed052c73fb003fa3b88660312961df3380b3ac4752"
+    },
+    {
+      "path": "history/originals/NEXUS_Technical_Design_v0.1.md",
+      "bytes": 130541,
+      "sha256": "7e5398c903ffcef9d6a46e0991f73e7dc7b58f11114ef6387b086546987dd0ac"
+    },
+    {
+      "path": "history/originals/NEXUS_Technical_Design_v0.2.md",
+      "bytes": 154732,
+      "sha256": "eaa96f1fff996cb8d704ffcab3a2e28ec6660cf5fa3ba462427f63d05e5e3dc7"
+    },
+    {
+      "path": "history/originals/NEXUS_Technical_Design_v0.3.md",
+      "bytes": 162789,
+      "sha256": "76b0bdb025c7fc824f1735526561e09f64fa3a211c85279ba5a8211dda6db94a"
+    },
+    {
+      "path": "history/originals/NEXUS_Technical_Design_v0.4.md",
+      "bytes": 163807,
+      "sha256": "219a494c253731f6d2b4755e7261e30aa435f65f3d4ebc3f895c104460d0dfeb"
+    },
+    {
+      "path": "history/originals/NEXUS_Technical_Design_v0.5.md",
+      "bytes": 170988,
+      "sha256": "8d22ca5c4e76311f5eade4d79138decc05f1f95dcbecbc27dc36c797a1259104"
+    },
+    {
+      "path": "history/originals/NEXUS_Technical_Design_v0.6.md",
+      "bytes": 175596,
+      "sha256": "04e3955ff66edaca10ef6f29ab498889d3f55203b78d4b8ea8a76091e4c2d5a7"
+    },
+    {
+      "path": "history/originals/NEXUS_Technical_Design_v0.7.md",
+      "bytes": 190313,
+      "sha256": "3652aefe74be4edc41cec3afed5aeafd6fd6bf0dab9dda2296d93646446bb745"
+    },
+    {
+      "path": "history/originals/NEXUS_DESIGN.pdf",
+      "bytes": 111431,
+      "sha256": "d5a4771b7a4fa9df7774cf99d353804d5070a2c42c8d2a46b3f4d61e1a45e5cd"
+    },
+    {
+      "path": "history/originals/NEXUS_DESIGN_v0.2.pdf",
+      "bytes": 111835,
+      "sha256": "48a40c000aacb3baaeb4620aaff94926f23f990074f7240e1b3d2a58dc21b934"
+    },
+    {
+      "path": "history/originals/DESIGN (1).pdf",
+      "bytes": 147855,
+      "sha256": "0dd0df319ded900d0f88251548655bb8e53541c8d912f0f7a2c9644c6da0b605"
+    }
+  ],
+  "teacher_pdf": {
+    "path": "DESIGN.pdf",
+    "original": "history/originals/NEXUS_DESIGN_v0.2.pdf",
+    "sha256": "48a40c000aacb3baaeb4620aaff94926f23f990074f7240e1b3d2a58dc21b934"
+  }
+}

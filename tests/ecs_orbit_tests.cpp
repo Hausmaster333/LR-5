@@ -11,7 +11,7 @@ struct InTransit { int destination; };
 
 constexpr double mu = sim::constants::gravitational_constant * sim::constants::saturn_mass;
 constexpr double radius = sim::constants::pan_orbital_radius;
-constexpr double dt = 10.0; // Same control orbit and sampling as test_velocity_verlet_orbits.
+constexpr double dt = 10.0; // Шаг контрольной орбиты из test_velocity_verlet_orbits.
 
 sim::Vec2 gravity(sim::Vec2 position) {
     return -position.normalized() * (mu / position.length_squared());
@@ -43,7 +43,7 @@ int main() {
     registry.emplace<LocalMotion>(ship);
     registry.emplace<LocalMotion>(other);
 
-    // Remove the first local member to exercise swap-and-pop before the orbit.
+    // Удаляем первый элемент пула, чтобы проверить перенос последнего на его место.
     ecs::EntityCommandBuffer changes;
     for (auto [entity, local] : registry.view<LocalMotion>()) {
         if (entity == ship) {
@@ -52,8 +52,7 @@ int main() {
         }
     }
     const auto departure = changes.apply(registry);
-    if (departure.size() != 2 || departure[0].status != ecs::CommandStatus::applied
-        || departure[1].status != ecs::CommandStatus::applied) {
+    if (departure.size() != 2 || !departure[0].is_applied() || !departure[1].is_applied()) {
         std::cerr << "Departure failed\n";
         return 1;
     }
@@ -85,7 +84,8 @@ int main() {
     changes.remove<InTransit>(ship);
     changes.emplace<LocalMotion>(ship);
     const auto arrival = changes.apply(registry);
-    if (arrival.size() != 2 || !registry.valid(ship) || registry.has<InTransit>(ship)
+    if (arrival.size() != 2 || !arrival[0].is_applied() || !arrival[1].is_applied()
+        || !registry.valid(ship) || registry.has<InTransit>(ship)
         || advance_local_bodies(registry) != 2
         || !(registry.get<sim::RigidBody2D>(ship).position.y > 0.0)) {
         std::cerr << "Failed to resume local motion with the original handle\n";

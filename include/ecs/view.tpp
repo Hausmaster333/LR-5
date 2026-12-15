@@ -37,13 +37,13 @@ auto View<IsConst, Ts...>::begin() const -> Iterator {
 }
 
 template <bool IsConst, Component... Ts>
-std::default_sentinel_t View<IsConst, Ts...>::end() const noexcept {
+auto View<IsConst, Ts...>::end() const noexcept -> Iterator {
     return {};
 }
 
 template <bool IsConst, Component... Ts>
 std::size_t View<IsConst, Ts...>::size_hint() const {
-    const typename RegistryType::Traversal traversal{*registry};
+    const typename RegistryType::TraversalGuard traversal{*registry};
     const auto* pool = smallest_pool(pool_addresses(find_pools(*registry)));
     return pool ? pool->size() : 0;
 }
@@ -58,13 +58,13 @@ View<IsConst, Ts...>::Iterator::Iterator(RegistryType& owner)
 }
 
 template <bool IsConst, Component... Ts>
-auto View<IsConst, Ts...>::Iterator::operator*() const noexcept -> value_type {
+auto View<IsConst, Ts...>::Iterator::operator*() const noexcept -> Row {
     return row(Columns{});
 }
 
 template <bool IsConst, Component... Ts>
 template <std::size_t... Indices>
-auto View<IsConst, Ts...>::Iterator::row(std::index_sequence<Indices...>) const noexcept -> value_type {
+auto View<IsConst, Ts...>::Iterator::row(std::index_sequence<Indices...>) const noexcept -> Row {
     return {driver->entity_at(offset),
             std::get<Indices>(pools)->component_at(positions[Indices])...};
 }
@@ -89,11 +89,6 @@ bool View<IsConst, Ts...>::Iterator::operator==(const Iterator& other) const noe
         return !other.traversal;
     }
     return other.traversal && driver == other.driver && offset == other.offset;
-}
-
-template <bool IsConst, Component... Ts>
-bool View<IsConst, Ts...>::Iterator::operator==(std::default_sentinel_t) const noexcept {
-    return !traversal;
 }
 
 // Запоминаем найденные позиции, чтобы при разыменовании не искать их повторно.
