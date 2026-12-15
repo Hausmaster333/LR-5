@@ -6,7 +6,7 @@
 namespace search {
 
 template <graph::Graph G, class Price>
-GraphSearch<G, Price>::GraphSearch(const G& graph, graph::VertexId from, graph::VertexId to, Price get_price)
+GraphSearch<G, Price>::GraphSearch(const Graph& graph, graph::VertexId from, graph::VertexId to, Price get_price)
     : source(graph), origin(from), destination(to), price(std::move(get_price)) {}
 
 template <graph::Graph G, class Price>
@@ -32,7 +32,7 @@ bool GraphSearch<G, Price>::is_goal(StateIndex index) const {
 }
 
 template <graph::Graph G, class Price>
-auto GraphSearch<G, Price>::neighbors(StateIndex index) const -> Neighbors {
+auto GraphSearch<G, Price>::neighbors(StateIndex index) const & -> Neighbors {
     return Neighbors(source.neighbors_at(index), price);
 }
 

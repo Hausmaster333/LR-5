@@ -31,6 +31,24 @@ static_assert(search::SearchProblem<Problem> && search::SearchProblem<const Prob
 static_assert(!search::SearchProblem<Graph> && !search::SearchProblem<int>);
 static_assert(std::same_as<Problem::Cost, int> && std::same_as<Problem::Transition, EdgeId>);
 
+template <class G>
+constexpr bool can_deduce_graph_search = requires (G&& graph, VertexId from, VertexId to) {
+    GraphSearch(std::forward<G>(graph), from, to);
+    GraphSearch(std::forward<G>(graph), from, to, [](int price) { return price; });
+};
+
+template <class P>
+constexpr bool can_get_cursor = requires (P&& problem, StateIndex index) {
+    std::forward<P>(problem).neighbors(index);
+};
+
+static_assert(can_deduce_graph_search<Graph&> && can_deduce_graph_search<const Graph&>);
+static_assert(!can_deduce_graph_search<Graph> && !can_deduce_graph_search<const Graph>);
+static_assert(!std::constructible_from<Problem, Graph&&, VertexId, VertexId>);
+static_assert(!std::constructible_from<GraphSearch<const Graph&>, Graph&&, VertexId, VertexId>);
+static_assert(can_get_cursor<Problem&> && can_get_cursor<const Problem&>);
+static_assert(!can_get_cursor<Problem> && !can_get_cursor<const Problem>);
+
 template <class Result>
 void check(const Result& result, SearchStatus status, SearchMetrics metrics,
     std::source_location location = std::source_location::current()) {
@@ -145,6 +163,9 @@ void test_graph_adapter() {
     expect(b.value != graph.index_of(b) && c.value != graph.index_of(c), "stable IDs differ from indices");
     const auto result = dijkstra(query);
     expect(result.is_found() && result.cost == 3 && result.path == std::vector{cheap}, "relocated target");
+    const auto temporary_query = dijkstra(GraphSearch(source, a, b));
+    expect(temporary_query.is_found() && temporary_query.cost == 3 && temporary_query.path == result.path,
+        "an rvalue query is safe for a synchronous search");
     const auto reverse = dijkstra(source, b, a);
     if constexpr (graph::Directed<G>) {
         check(reverse, SearchStatus::NoPath, {1, 1, 1, 0, 1, 1, 1});

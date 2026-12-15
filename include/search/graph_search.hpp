@@ -35,12 +35,18 @@ class GraphSearch {
                 std::optional<SearchStep<Transition, Cost>> next();
         };
 
-        GraphSearch(const G& graph, graph::VertexId from, graph::VertexId to, Price get_price = {});
+        // Адаптер заимствует граф, а курсор заимствует ещё и функцию цены.
+        GraphSearch(const Graph& graph, graph::VertexId from, graph::VertexId to, Price get_price = {});
+        GraphSearch(const Graph&& graph, graph::VertexId from, graph::VertexId to, Price get_price = {}) = delete;
 
         StateIndex start() const;
         bool is_goal(StateIndex index) const;
-        Neighbors neighbors(StateIndex index) const;
+        Neighbors neighbors(StateIndex index) const &;
+        Neighbors neighbors(StateIndex index) const && = delete;
 };
+
+template <graph::Graph G, class Price = std::identity>
+GraphSearch(const G&, graph::VertexId, graph::VertexId, Price = {}) -> GraphSearch<G, Price>;
 
 } // namespace search
 

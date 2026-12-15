@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -15,7 +17,7 @@ void BinaryMinHeap<T, Compare>::push(T value) {
     // Сравниваем до вставки: исключение компаратора не меняет очередь.
     while (index != 0) {
         const auto parent = (index - 1) / 2;
-        if (!compare(value, items[parent].value)) break;
+        if (!compare(std::as_const(value), std::as_const(items[parent].value))) break;
         index = parent;
     }
     items.push_back({std::move(value)});
@@ -37,19 +39,33 @@ const T& BinaryMinHeap<T, Compare>::peek() const {
 template <class T, class Compare>
 T BinaryMinHeap<T, Compare>::pop() {
     if (empty()) throw std::out_of_range("pop on empty heap");
-    auto result = std::move(items.front().value);
     const auto count = items.size() - 1;
+    std::array<std::size_t, std::numeric_limits<std::size_t>::digits> path;
+    std::size_t depth = 0;
+    std::size_t hole = 0;
+    const auto less_at = [&](std::size_t left, std::size_t right) {
+        return static_cast<bool>(compare(std::as_const(items[left].value), std::as_const(items[right].value)));
+    };
+
+    // Сначала ищем место хвоста, не изменяя элементы до конца сравнений.
+    while (hole < count / 2) {
+        auto child = hole * 2 + 1;
+        if (child + 1 < count && less_at(child + 1, child)) ++child;
+        if (!less_at(child, count)) break;
+        path[depth++] = child;
+        hole = child;
+    }
+
+    // После сравнений переносим элементы без исключений и без выделения памяти.
+    auto result = std::move(items.front().value);
     if (count != 0) {
-        std::size_t index = 0;
-        // Проверяем наличие потомка до умножения индекса.
-        while (index < count / 2) {
-            auto child = index * 2 + 1;
-            if (child + 1 < count && compare(items[child + 1].value, items[child].value)) ++child;
-            if (!compare(items[child].value, items.back().value)) break;
-            items[index] = std::move(items[child]);
-            index = child;
+        std::size_t parent = 0;
+        for (std::size_t i = 0; i < depth; ++i) {
+            const auto child = path[i];
+            items[parent] = std::move(items[child]);
+            parent = child;
         }
-        items[index] = std::move(items.back());
+        items[parent] = std::move(items.back());
     }
     items.pop_back();
     return result;

@@ -6,10 +6,12 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <queue>
 #include <random>
 #include <stdexcept>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -59,6 +61,56 @@ void test_boundaries() {
     expect(*owned.pop() == 4 && *owned.pop() == 2 && *owned.pop() == 1, "stateful order and move-only values");
 }
 
+template <class Make, class KeyOf>
+void check_comparison_exceptions(Make make, KeyOf key_of) {
+    using Key = std::invoke_result_t<Make&, int>;
+    constexpr int count = 63;
+    std::size_t comparisons = 0;
+    std::optional<std::size_t> fail_at;
+    const auto compare = [&](const Key& left, const Key& right) {
+        const auto step = comparisons++;
+        if (fail_at && step == *fail_at) throw std::runtime_error("heap comparison failed");
+        return key_of(left) < key_of(right);
+    };
+    const auto make_heap = [&] {
+        BinaryMinHeap<Key, decltype(compare)> heap(compare);
+        for (int i = 1; i <= count; ++i) heap.push(make(i));
+        return heap;
+    };
+    const auto verify = [&](auto operation) {
+        auto baseline = make_heap();
+        comparisons = 0;
+        operation(baseline);
+        const auto steps = comparisons;
+        expect(steps > 2, "exercise more than one level of the heap");
+        for (std::size_t step = 0; step < steps; ++step) {
+            auto heap = make_heap();
+            comparisons = 0;
+            fail_at = step;
+            expect_throws<std::runtime_error>([&] { operation(heap); }, "throw at each comparison");
+            fail_at.reset();
+
+            expect(heap.size() == count && key_of(heap.peek()) == 1, "same size and root after exception");
+            for (int expected = 1; expected <= count; ++expected) {
+                expect(key_of(heap.pop()) == expected, "all keys survive in the same order");
+            }
+            expect(heap.empty(), "fully drained after exception");
+        }
+    };
+    verify([](auto& heap) { (void)heap.pop(); });
+    verify([&](auto& heap) { heap.push(make(0)); });
+}
+
+void test_comparison_exceptions() {
+    check_comparison_exceptions([](int value) { return value; }, std::identity{});
+    check_comparison_exceptions(
+        [](int value) { return std::make_unique<int>(value); },
+        [](const std::unique_ptr<int>& value) {
+            expect(value != nullptr, "heap still owns the original value");
+            return *value;
+        });
+}
+
 void test_against_reference() {
     using Key = std::tuple<int, int, int>;
     BinaryMinHeap<Key> heap;
@@ -92,6 +144,7 @@ void test_against_reference() {
 int main() {
     return graph_tests::run([] {
         test_boundaries();
+        test_comparison_exceptions();
         test_against_reference();
     });
 }
