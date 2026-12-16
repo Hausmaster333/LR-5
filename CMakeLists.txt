@@ -15,6 +15,7 @@ endif()
 
 option(BUILD_SIMULATOR "Build the LR-5 simulator, physics tests and SFML" ON)
 option(ECS_BUILD_BENCHMARKS "Build the standalone ECS benchmark" OFF)
+option(SEARCH_BUILD_BENCHMARKS "Build the standalone routing benchmark" OFF)
 include(CTest)
 
 add_library(ecs_core INTERFACE)
@@ -72,6 +73,8 @@ if(BUILD_TESTING)
     add_library_test(search_cost_tests search_core)
     add_library_test(search_model_tests search_core)
     add_library_test(search_traversal_tests search_core)
+    add_library_test(search_yen_tests search_core)
+    add_library_test(search_algorithms_header_tests search_core)
 
     # Каждый публичный заголовок проверяем в отдельной единице трансляции.
     add_library(search_headers OBJECT)
@@ -90,6 +93,16 @@ endif()
 
 if(ECS_BUILD_BENCHMARKS)
     add_ecs_program(ecs_benchmark benchmarks/ecs_benchmark.cpp)
+endif()
+
+if(SEARCH_BUILD_BENCHMARKS)
+    add_executable(search_route_benchmark benchmarks/search_route_benchmark.cpp)
+    target_link_libraries(search_route_benchmark PRIVATE search_core)
+    if(MSVC)
+        target_compile_options(search_route_benchmark PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(search_route_benchmark PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
 endif()
 
 if(NOT BUILD_SIMULATOR)

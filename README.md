@@ -463,6 +463,37 @@ int main() {
 
 См. [ADR-048](docs/algorithms/GRAPH_CORE.md#adr-048) о порядке обхода и сроке жизни графа.
 
+### Альтернативные маршруты Йена
+
+`search::yen(graph, from, to, k)` возвращает до `k` простых маршрутов по возрастанию цены.
+Вариант с проекцией цены и фильтром позволяет исключить конкретное ребро без редактирования графа.
+Алгоритм доступен через `<search/algorithms.hpp>` и общий заголовок `<search/search.hpp>`.
+
+```cpp
+#include <graph/graph.hpp>
+#include <search/algorithms.hpp>
+
+#include <vector>
+
+int main() {
+    graph::DirectedGraph<int> routes;
+    const auto a = routes.add_vertex();
+    const auto b = routes.add_vertex();
+    const auto cheap = routes.add_edge(a, b, 10);
+    const auto backup = routes.add_edge(a, b, 50);
+
+    const auto before = search::yen(routes, a, b, 2);
+    const auto after = search::yen(routes, a, b, 2, [](int price) { return price; },
+        [cheap](graph::EdgeId id) { return id != cheap; });
+    return before.status == search::YenStatus::Complete && before.routes[0].path == std::vector{cheap}
+        && after.status == search::YenStatus::Exhausted && after.routes.size() == 1
+        && after.routes[0].path == std::vector{backup} ? 0 : 1;
+}
+```
+
+[Контракт и исходы](docs/algorithms/GRAPH_CORE.md#adr-049) ·
+[воспроизвести сравнительные замеры](docs/research/BENCHMARKS.md#routing-m1-benchmark).
+
 ## Сборка в Windows
 
 ```powershell
