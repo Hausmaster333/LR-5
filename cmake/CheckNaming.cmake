@@ -38,6 +38,14 @@ set(allowed_external_identifiers
     setKeyRepeatEnabled
     setVerticalSyncEnabled
     setView
+    # Имена внешних DOM/SVG API в автономном учебном HTML-демо.
+    viewBox
+    querySelectorAll
+    getElementById
+    forEach
+    textContent
+    clearInterval
+    setInterval
 )
 
 foreach(project_file IN LISTS project_files)

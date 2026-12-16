@@ -167,7 +167,16 @@ bool Simulation::route_is_valid(const Route& route) const {
         || route.legs.size() != route.beacon_ids.size() - 1
         || !travel::valid_quantity(route.total_estimated_time)) return false;
 
+    if ((!route.implicit_legs.empty() && route.implicit_legs.size() != route.legs.size())
+        || (!route.implicit_legs.empty() && !route.hybrid_profile)) return false;
+
     for (std::size_t i = 0; i < route.legs.size(); ++i) {
+        if (const auto* implicit = route.implicit_at(i)) {
+            if (route.legs[i].edge.value != std::numeric_limits<std::uint32_t>::max()
+                || implicit->departure != route.beacon_ids[i] || implicit->arrival != route.beacon_ids[i + 1]
+                || !find_beacon(implicit->departure) || !find_beacon(implicit->arrival)) return false;
+            continue;
+        }
         const auto* edge = route_graph().find_edge(route.legs[i].edge);
         const auto* from = route_node_for_beacon(route.beacon_ids[i]);
         const auto* to = route_node_for_beacon(route.beacon_ids[i + 1]);

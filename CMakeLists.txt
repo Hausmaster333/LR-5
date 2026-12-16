@@ -75,6 +75,8 @@ if(BUILD_TESTING)
     add_library_test(search_model_tests search_core)
     add_library_test(search_traversal_tests search_core)
     add_library_test(search_yen_tests search_core)
+    add_library_test(search_lab_tests search_core)
+    add_library_test(worldgen_tests search_core)
     add_library_test(travel_core_tests search_core)
     add_library_test(search_algorithms_header_tests search_core)
 
@@ -98,6 +100,10 @@ if(ECS_BUILD_BENCHMARKS)
 endif()
 
 if(SEARCH_BUILD_BENCHMARKS)
+    add_executable(search_lab benchmarks/search_lab.cpp)
+    target_link_libraries(search_lab PRIVATE search_core)
+    add_executable(world_lab benchmarks/world_lab.cpp)
+    target_link_libraries(world_lab PRIVATE search_core)
     add_executable(search_route_benchmark benchmarks/search_route_benchmark.cpp)
     target_link_libraries(search_route_benchmark PRIVATE search_core)
     if(MSVC)
@@ -141,6 +147,7 @@ add_library(sim_core STATIC
     src/SimulationWeapons.cpp
     src/SimulationWarp.cpp
     src/SimulationWorld.cpp
+    src/simulation_generation.cpp
     src/World.cpp
 )
 target_include_directories(sim_core PUBLIC include)
@@ -158,6 +165,7 @@ if(BUILD_SIMULATOR_UI)
     add_executable(space_sim
         src/Application.cpp
         src/ApplicationCamera.cpp
+        src/application_world_demo.cpp
         src/ApplicationInput.cpp
         src/ApplicationMap.cpp
         src/ApplicationRendering.cpp
@@ -186,6 +194,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME physics_tests COMMAND sim_tests)
     add_library_test(travel_sim_tests sim_core)
+    add_library_test(worldgen_sim_tests sim_core)
 
     add_ecs_program(ecs_orbit_tests tests/ecs_orbit_tests.cpp)
     target_link_libraries(ecs_orbit_tests PRIVATE sim_core)
@@ -195,6 +204,7 @@ endif()
 if(BUILD_SIMULATOR_UI)
     install(TARGETS space_sim RUNTIME DESTINATION . COMPONENT Runtime)
     install(FILES README.md DESTINATION . COMPONENT Runtime)
+    install(FILES data/m4_catalog.csv DESTINATION data COMPONENT Runtime)
     install(FILES ${sfml_SOURCE_DIR}/license.md DESTINATION .
             RENAME SFML_LICENSE.md COMPONENT Runtime)
     install(DIRECTORY assets DESTINATION . COMPONENT Runtime

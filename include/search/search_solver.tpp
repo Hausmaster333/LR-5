@@ -84,7 +84,7 @@ std::optional<Cost> SearchSolver<Transition, Cost>::priority_for(Cost cost, Valu
 
 template <class Transition, class Cost>
 template <class Problem, class Heuristic>
-auto SearchSolver<Transition, Cost>::search(Problem& problem, Heuristic&& heuristic, SearchLimits limits) -> Result {
+auto SearchSolver<Transition, Cost>::search(Problem& problem, Heuristic&& heuristic, SearchLimits limits, SearchObserver<Cost> observer) -> Result {
     static_assert(std::same_as<Transition, typename Problem::Transition>);
     static_assert(std::same_as<Cost, typename Problem::Cost>);
     reset();
@@ -92,10 +92,12 @@ auto SearchSolver<Transition, Cost>::search(Problem& problem, Heuristic&& heuris
     bool overflow_detected = false;
 
     const auto fail = [&](SearchStatus status) {
+        observer({SearchEventKind::Finished, invalid_index, invalid_index, {}, {}, status});
         return Result{status, {}, Cost{}, metrics};
     };
     const auto enqueue = [&](Entry entry) {
         queue.push(entry);
+        observer({SearchEventKind::QueuePush, entry.index, invalid_index, entry.cost, entry.priority, {}});
         ++metrics.queue_pushes;
         metrics.peak_queue_size = std::max(metrics.peak_queue_size, queue.size());
         metrics.discovered = touched.size();
@@ -109,18 +111,24 @@ auto SearchSolver<Transition, Cost>::search(Problem& problem, Heuristic&& heuris
     record_at(start).cost = Cost{};
     touched.push_back(start);
     records[start].previous = start;
+    observer({SearchEventKind::Discovered, start, invalid_index, {}, *initial_priority, {}});
     enqueue({*initial_priority, Cost{}, start});
 
     while (!queue.empty()) {
         // Копия переживёт рост records и хранилища задачи внутри next().
         const auto current = queue.pop();
         ++metrics.queue_pops;
+        observer({SearchEventKind::QueuePop, current.index, invalid_index, current.cost, current.priority, {}});
         if (current.cost > records[current.index].cost) continue;
         if (problem.is_goal(current.index)) {
-            return Result{SearchStatus::Found, restore_path(start, current.index), current.cost, metrics};
+            auto path = restore_path(start, current.index);
+            observer({SearchEventKind::PathFound, current.index, invalid_index, current.cost, current.priority, {}});
+            observer({SearchEventKind::Finished, current.index, invalid_index, current.cost, current.priority, SearchStatus::Found});
+            return Result{SearchStatus::Found, std::move(path), current.cost, metrics};
         }
         if (metrics.expanded == limits.max_expansions) return fail(SearchStatus::BudgetExceeded);
         ++metrics.expanded;
+        observer({SearchEventKind::Expanded, current.index, invalid_index, current.cost, current.priority, {}});
         auto&& neighbors = problem.neighbors(current.index);
         while (auto step = neighbors.next()) {
             ++metrics.transitions_checked;
@@ -138,10 +146,21 @@ auto SearchSolver<Transition, Cost>::search(Problem& problem, Heuristic&& heuris
             if (!priority) return fail(SearchStatus::InvalidCost);
 
             // Записываем индекс до публикации previous, в том числе при исключениях.
-            if (record.previous == invalid_index) touched.push_back(step->to);
+            const auto discovered = record.previous == invalid_index;
+            if (discovered) touched.push_back(step->to);
+            std::optional<std::uint64_t> trace_id;
+            if (observer.notify) {
+                if constexpr (std::unsigned_integral<Transition>) trace_id = step->transition;
+                else if constexpr (requires (const Transition& value) {
+                    { value.value } -> std::convertible_to<std::uint64_t>;
+                }) trace_id = static_cast<std::uint64_t>(step->transition.value);
+            }
             record.transition.emplace(std::move(step->transition));
             record.cost = *candidate;
             record.previous = current.index;
+            if (discovered)
+                observer({SearchEventKind::Discovered, step->to, current.index, *candidate, *priority, {}, trace_id});
+            observer({SearchEventKind::Relaxed, step->to, current.index, *candidate, *priority, {}, trace_id});
             ++metrics.relaxations;
             enqueue({*priority, *candidate, step->to});
         }
@@ -151,22 +170,22 @@ auto SearchSolver<Transition, Cost>::search(Problem& problem, Heuristic&& heuris
 
 template <class Transition, class Cost>
 template <SearchProblem Problem>
-auto SearchSolver<Transition, Cost>::dijkstra(Problem&& problem, SearchLimits limits) -> Result {
-    return search(problem, [](StateIndex) { return Cost{}; }, limits);
+auto SearchSolver<Transition, Cost>::dijkstra(Problem&& problem, SearchLimits limits, SearchObserver<Cost> observer) -> Result {
+    return search(problem, [](StateIndex) { return Cost{}; }, limits, observer);
 }
 
 template <class Transition, class Cost>
 template <SearchProblem Problem>
 requires requires (Problem& task, StateIndex index) { task.heuristic(index); }
-auto SearchSolver<Transition, Cost>::a_star(Problem&& problem, SearchLimits limits) -> Result {
-    return search(problem, [&](StateIndex index) { return problem.heuristic(index); }, limits);
+auto SearchSolver<Transition, Cost>::a_star(Problem&& problem, SearchLimits limits, SearchObserver<Cost> observer) -> Result {
+    return search(problem, [&](StateIndex index) { return problem.heuristic(index); }, limits, observer);
 }
 
 template <class Transition, class Cost>
 template <SearchProblem Problem, class Heuristic>
 requires std::invocable<Heuristic&, StateIndex>
-auto SearchSolver<Transition, Cost>::a_star(Problem&& problem, Heuristic&& heuristic, SearchLimits limits) -> Result {
-    return search(problem, heuristic, limits);
+auto SearchSolver<Transition, Cost>::a_star(Problem&& problem, Heuristic&& heuristic, SearchLimits limits, SearchObserver<Cost> observer) -> Result {
+    return search(problem, heuristic, limits, observer);
 }
 
 } // namespace search

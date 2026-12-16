@@ -1,0 +1,242 @@
+#include "sim/Simulation.hpp"
+
+#include "worldgen/connectivity.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <map>
+#include <stdexcept>
+#include <utility>
+
+namespace sim {
+
+std::vector<Simulation::GeneratedSystemRef> Simulation::install_generated_region(const worldgen::World& region) {
+    static_cast<void>(worldgen::analyze(region));
+    if (std::ranges::any_of(spacecraft_list, [](const auto& ship) { return ship.warp_drive.active(); }))
+        throw std::logic_error("cannot install a region during travel");
+
+    Universe next = universe_state;
+    auto serial = next_entity_id;
+    const auto allocate_id = [&] {
+        if (serial == std::numeric_limits<std::uint32_t>::max()) throw std::overflow_error("world ID");
+        return serial++;
+    };
+    auto& graph = next.navigation_network.route_graph;
+    std::vector<GeneratedSystemRef> result;
+    std::map<std::uint32_t, std::size_t> galleries;
+    std::map<spatial::Id, std::uint32_t> nodes;
+    std::map<std::uint32_t, std::uint32_t> entries;
+    for (const auto& item : region.systems) {
+        if (!spatial::valid(item.location.point) || item.name.empty()) throw std::invalid_argument("generated system");
+        if (!galleries.contains(item.galaxy)) {
+            galleries.emplace(item.galaxy, next.galaxies.size());
+            Galaxy galaxy;
+            galaxy.id = allocate_id();
+            galaxy.name = "Generated region " + std::to_string(item.galaxy);
+            // Не помещаем учебные галактики поверх Млечного Пути на общей карте.
+            const auto lane = next.galaxies.size();
+            galaxy.universe_position_ly = {3.8e6 + 6.0e5 * static_cast<double>(lane),
+                4.0e5 * static_cast<double>(lane % 3)};
+
+            next.galaxies.push_back(std::move(galaxy));
+        }
+        StarSystem system;
+        system.id = allocate_id();
+        system.name = item.name;
+        system.interstellar_position_ly = {item.location.point.x, item.location.point.y};
+
+        CelestialBody star;
+        star.id = allocate_id();
+        star.type = CelestialBodyType::Star;
+        star.name = item.name + " star";
+        star.mass = 1.0e29;
+        star.radius = 1.0e8;
+        star.color = {255, 216, 161};
+        star.body.mass = star.mass;
+        system.celestial_bodies.push_back(star);
+
+        NavigationBeacon beacon;
+        beacon.id = allocate_id();
+        beacon.name = item.name + " beacon";
+        beacon.type = NavigationBeaconType::Interstellar;
+        beacon.parent_body_id = star.id;
+        beacon.activation_radius = 1.0e7;
+        beacon.safe_exit_radius = 1.0e6;
+        beacon.orbit.semi_major_axis = 2.5e9;
+        beacon.body.position = {2.5e9, 0};
+        system.navigation_beacons.push_back(beacon);
+        orbital_motion.update(system, simulation_time);
+
+        const auto node = allocate_id();
+        graph.add_node({node, beacon.id});
+        nodes.emplace(item.location.id, node);
+        entries.try_emplace(item.galaxy, node);
+        result.push_back({item.location.id, system.id, beacon.id});
+        next.galaxies[galleries.at(item.galaxy)].star_systems.push_back(std::move(system));
+    }
+    for (const auto& link : region.connections) {
+        if (!travel::valid_quantity(link.distance_squared)) throw std::invalid_argument("generated connection");
+        RouteEdge edge;
+        edge.estimated_time = std::max(1.0, std::sqrt(link.distance_squared) / 100);
+        edge.distance_light_years = std::sqrt(link.distance_squared);
+        edge.distance = edge.distance_light_years * constants::light_year;
+        edge.gate_id = allocate_id();
+        edge.type = RouteEdgeType::Interstellar;
+        edge.available = link.enabled;
+        edge.name = "Generated gate";
+        if (link.a_to_b) {
+            edge.from_node_id = nodes.at(link.a);
+            edge.to_node_id = nodes.at(link.b);
+            graph.add_edge(edge);
+        }
+        if (link.b_to_a) {
+            edge.from_node_id = nodes.at(link.b);
+            edge.to_node_id = nodes.at(link.a);
+            graph.add_edge(edge);
+        }
+    }
+    // Явные ворота дают вход в каждый учебный регион; свободный варп между галактиками запрещён.
+    std::optional<std::uint32_t> entry_source;
+    for (const auto& galaxy : universe_state.galaxies) {
+        if (entry_source) break;
+        for (const auto& system : galaxy.star_systems) {
+            const auto match = std::ranges::find(system.navigation_beacons, NavigationBeaconType::Interstellar,
+                &NavigationBeacon::type);
+            if (match != system.navigation_beacons.end()) {
+                if (const auto* node = graph.find_node_by_beacon(match->id)) entry_source = node->id;
+                if (entry_source) break;
+            }
+        }
+    }
+    if (entry_source) for (const auto& [region_id, entry_node] : entries) {
+        RouteEdge gate;
+        gate.from_node_id = *entry_source;
+        gate.to_node_id = entry_node;
+        gate.estimated_time = 1.0;
+        gate.gate_id = allocate_id();
+        gate.type = RouteEdgeType::Intergalactic;
+        gate.name = "Generated region entry " + std::to_string(region_id);
+        graph.add_edge(gate);
+        std::swap(gate.from_node_id, gate.to_node_id);
+        graph.add_edge(gate);
+    }
+    universe_state = std::move(next);
+    next_entity_id = serial;
+    return result;
+}
+
+std::optional<worldgen::FreeWarpLeg> Simulation::free_warp_quote(
+    const Spacecraft& ship, std::uint32_t from_id, std::uint32_t to_id, worldgen::FreeWarpProfile profile) const {
+    const auto* from = find_beacon(from_id);
+    const auto* to = find_beacon(to_id);
+    const auto* source_system = find_star_system_for_beacon(from_id);
+    const auto* target_system = find_star_system_for_beacon(to_id);
+    const auto* galaxy = find_galaxy_for_beacon(from_id);
+    if (!from || !to || !source_system || !target_system || !galaxy || from_id == to_id
+        || galaxy != find_galaxy_for_beacon(to_id) || ship.current_system_id != source_system->id
+        || (ship.body.position - from->body.position).length() > from->activation_radius) return std::nullopt;
+    const bool local = source_system->id == target_system->id;
+    if (!local && (from->type != NavigationBeaconType::Interstellar
+        || to->type != NavigationBeaconType::Interstellar)) return std::nullopt;
+    const auto region = local ? source_system->id : galaxy->id;
+    const auto level = local ? worldgen::WarpScale::Local : worldgen::WarpScale::Interstellar;
+    constexpr double meters_per_local_unit = 1.0e6;
+    const auto position = [&](const StarSystem& system, const NavigationBeacon& beacon) {
+        const auto p = local ? beacon.body.position / meters_per_local_unit : system.interstellar_position_ly;
+        return worldgen::WarpPoint{{beacon.id, {p.x, p.y}}, region};
+    };
+    std::vector<worldgen::WarpPoint> points;
+    for (const auto& system : galaxy->star_systems) {
+        if (local && system.id != source_system->id) continue;
+        for (const auto& beacon : system.navigation_beacons) {
+            if (local || beacon.type == NavigationBeaconType::Interstellar)
+                points.push_back(position(system, beacon));
+        }
+    }
+    const worldgen::FreeWarpIndex index(level, region, points);
+    const auto candidates = index.candidates(position(*source_system, *from), profile,
+        {ship.fuel_mass, ship.warp_energy_j});
+    for (const auto& candidate : candidates) if (candidate.arrival == to_id) return candidate;
+    return std::nullopt;
+}
+
+RoutePreviewResult Simulation::preview_free_warp(std::uint32_t target, worldgen::FreeWarpProfile profile) const {
+    const auto& ship = active_spacecraft();
+    const auto* start = find_nearest_beacon(ship.body.position, std::numeric_limits<double>::infinity());
+    if (!ship.alive() || ship.docked() || ship.warp_drive.active() || !start)
+        return {false, "Свободный варп сейчас недоступен", {}};
+    const auto selected = free_warp_quote(ship, start->id, target, profile);
+    const auto* start_node = route_node_for_beacon(start->id);
+    const auto* target_node = route_node_for_beacon(target);
+    if (!selected || !start_node || !target_node) return {false, "Нет допустимого свободного перехода", {}};
+    Route route;
+    route.success = true;
+    route.node_ids = {start_node->id, target_node->id};
+    route.beacon_ids = {start->id, target};
+    route.legs.push_back({{std::numeric_limits<std::uint32_t>::max()}, {start_node->id}, {target_node->id}, selected->quote});
+    route.total_estimated_time = static_cast<double>(selected->quote.metrics.duration) / travel::ticks_per_second;
+    route.total_cost = selected->quote.cost;
+    route.graph_revision = route_graph().revision();
+    route.implicit_legs.push_back(selected);
+    route.hybrid_profile = worldgen::HybridProfile{profile, profile};
+    return {true, {}, {std::move(route)}};
+}
+
+RoutePreviewResult Simulation::preview_hybrid_warp(std::uint32_t target, worldgen::HybridProfile profile) const {
+    const auto& ship = active_spacecraft();
+    const auto* from = find_nearest_beacon(ship.body.position, std::numeric_limits<double>::infinity());
+    if (!ship.alive() || ship.docked() || ship.warp_drive.active() || !from)
+        return {false, "Смешанный маршрут сейчас недоступен", {}};
+    if ((from->body.position - ship.body.position).length() > from->activation_radius)
+        return {false, "Корабль вне зоны стартового маяка", {}};
+    return plan_hybrid_warp(ship, from->id, target, profile);
+}
+
+RoutePreviewResult Simulation::plan_hybrid_warp(const Spacecraft& ship, std::uint32_t from,
+    std::uint32_t to, worldgen::HybridProfile profile) const {
+    constexpr double local_unit = 1.0e6;
+    std::vector<worldgen::WarpNode> nodes;
+    for (const auto& galaxy : universe_state.galaxies)
+        for (const auto& system : galaxy.star_systems)
+            for (const auto& beacon : system.navigation_beacons)
+                if (beacon.jump_available) nodes.push_back({beacon.id, system.id, galaxy.id,
+                    {beacon.body.position.x / local_unit, beacon.body.position.y / local_unit},
+                    {system.interstellar_position_ly.x, system.interstellar_position_ly.y},
+                    beacon.type == NavigationBeaconType::Interstellar});
+    std::vector<worldgen::HybridLeg> edges;
+    for (const auto& edge : route_graph().edges()) {
+        const auto quote = travel::TravelModel::estimate(travel_link(edge), travel_profile(RouteCostMode::Balanced));
+        if (!quote || !route_edge_available(edge)) continue;
+        edges.push_back({route_graph().find_node(edge.from_node_id)->beacon_id,
+            route_graph().find_node(edge.to_node_id)->beacon_id, edge.id, {}, *quote});
+    }
+    const worldgen::HybridNetwork network(std::move(nodes), edges);
+    auto remaining = travel::Resources{ship.fuel_mass, ship.warp_energy_j};
+    const auto result = network.search_route(from, to, profile, remaining, {.max_expansions = 20000});
+    if (!result.is_found() || result.path.empty()) return {false, "Смешанный маршрут не найден", {}};
+    Route route;
+    route.success = true;
+    route.hybrid_profile = profile;
+    route.graph_revision = route_graph().revision();
+    route.total_cost = result.cost;
+    route.node_ids.push_back(route_node_for_beacon(from)->id);
+    route.beacon_ids.push_back(from);
+    for (const auto& leg : result.path) {
+        if (!travel::can_pay(remaining, leg.quote.metrics.use))
+            return {false, "Модель не нашла смешанный маршрут с доступным ресурсом", {}};
+        remaining.fuel_kg -= leg.quote.metrics.use.fuel_kg;
+        remaining.energy_j -= leg.quote.metrics.use.energy_j;
+        const auto a = route_node_for_beacon(leg.from)->id;
+        const auto b = route_node_for_beacon(leg.to)->id;
+        route.legs.push_back({leg.edge.value_or(graph::EdgeId{std::numeric_limits<std::uint32_t>::max()}),
+            {a}, {b}, leg.quote});
+        route.implicit_legs.push_back(leg.implicit);
+        route.node_ids.push_back(b);
+        route.beacon_ids.push_back(leg.to);
+        route.total_estimated_time += static_cast<double>(leg.quote.metrics.duration) / travel::ticks_per_second;
+        route.total_risk += leg.quote.metrics.hazard;
+    }
+    return {true, {}, {std::move(route)}};
+}
+
+} // namespace sim

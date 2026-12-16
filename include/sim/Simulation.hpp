@@ -10,6 +10,8 @@
 #include <random>
 #include <vector>
 
+namespace worldgen { struct World; }
+
 namespace sim {
 
 // Управляет всеми объектами, физическими шагами и игровыми действиями.
@@ -102,6 +104,14 @@ public:
     const StarSystem& active_star_system() const;
     std::uint32_t active_star_system_id_value() const { return active_star_system_id; }
     const RouteGraph& route_graph() const;
+    struct GeneratedSystemRef {
+        spatial::Id source_id;
+        std::uint32_t system_id;
+        std::uint32_t beacon_id;
+    };
+    std::vector<GeneratedSystemRef> install_generated_region(const worldgen::World& region);
+    RoutePreviewResult preview_free_warp(std::uint32_t target, worldgen::FreeWarpProfile profile) const;
+    RoutePreviewResult preview_hybrid_warp(std::uint32_t target, worldgen::HybridProfile profile) const;
     bool set_warp_edge_status(graph::EdgeId id, bool open, bool allowed);
     bool cancel_warp_route();
     const Route* active_route() const;
@@ -301,6 +311,10 @@ private:
     Vec2 gravity_acceleration_at_time(const Vec2& position, double time, bool include_saturn, bool include_pan) const;
     const RouteNode* route_node_for_beacon(std::uint32_t beacon_id) const;
     bool route_is_valid(const Route& route) const;
+    RoutePreviewResult plan_hybrid_warp(const Spacecraft& ship, std::uint32_t from,
+        std::uint32_t to, worldgen::HybridProfile profile) const;
+    std::optional<worldgen::FreeWarpLeg> free_warp_quote(
+        const Spacecraft& ship, std::uint32_t from, std::uint32_t to, worldgen::FreeWarpProfile profile) const;
     bool route_edge_available(const RouteEdge& edge) const;
     void validate_world() const;
     bool execute_warp_segment(Spacecraft& ship);

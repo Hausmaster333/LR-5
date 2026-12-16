@@ -512,6 +512,18 @@ ctest --test-dir build-m2 -R 'travel_.*_tests' --output-on-failure
 и не включает время подхода, подготовки и ожидания свободного выхода.
 [Политика исполнения и закрытия](docs/domain/TRAVEL.md#adr-050).
 
+## Лаборатория поиска и генерация мира M3/M4
+
+Опция `SEARCH_BUILD_BENCHMARKS=ON` включает `search_lab` и `world_lab`.
+Команда `search_lab --replay search-replay.html` сохраняет карту с пошаговым
+проигрыванием; файлу не нужны сервер или интернет. `search_lab --ids` сравнивает
+разрешение внешних ID, `world_lab` сверяет Grid и KD с прямым перебором.
+
+`space_sim --world-demo data/m4_catalog.csv` показывает вход в сгенерированный
+регион и свободный варп после закрытия ворот. В обычном UI Shift при выборе
+маяка/системы строит смешанный маршрут по явным и свободным переходам.
+[Матрица, решения и команды](docs/planning/M3_M4_ACCEPTANCE.md).
+
 ## Сборка в Windows
 
 ```powershell

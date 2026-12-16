@@ -394,10 +394,11 @@ bool Application::handle_solar_map_click(sf::Vector2i mouse) {
         return true;
     }
 
-    const sim::RoutePreviewResult result = simulation_state.preview_warp_routes_to_beacon(
-        best->id,
-        sim::RouteCostMode::Balanced
-    );
+    const bool free_warp = sf::Keyboard::isKeyPressed(sf::Keyboard::LShift)
+        || sf::Keyboard::isKeyPressed(sf::Keyboard::RShift);
+    const auto result = free_warp
+        ? simulation_state.preview_hybrid_warp(best->id, {{100'000, 5000, 100}, {20, 5, 2000}})
+        : simulation_state.preview_warp_routes_to_beacon(best->id, sim::RouteCostMode::Balanced);
 
     if (!result.success || result.routes.empty()) {
         show_status(result.error);
@@ -457,10 +458,11 @@ bool Application::handle_interstellar_map_click(sf::Vector2i mouse) {
         return true;
     }
 
-    const sim::RoutePreviewResult result = simulation_state.preview_warp_routes_to_beacon(
-        beacon->id,
-        sim::RouteCostMode::Balanced
-    );
+    const bool free_warp = sf::Keyboard::isKeyPressed(sf::Keyboard::LShift)
+        || sf::Keyboard::isKeyPressed(sf::Keyboard::RShift);
+    const auto result = free_warp
+        ? simulation_state.preview_hybrid_warp(beacon->id, {{100'000, 5000, 100}, {20, 5, 2000}})
+        : simulation_state.preview_warp_routes_to_beacon(beacon->id, sim::RouteCostMode::Balanced);
 
     if (!result.success || result.routes.empty()) {
         show_status(result.error);

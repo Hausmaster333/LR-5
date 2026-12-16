@@ -100,6 +100,13 @@ WarpCommandResult Simulation::start_warp_route(const Route& route) {
         return {false, "Варп-прыжок уже выполняется"};
     }
 
+    if (const auto* implicit = route.implicit_at(0)) {
+        const auto caps = implicit->scale == worldgen::WarpScale::Local
+            ? route.hybrid_profile->local : route.hybrid_profile->interstellar;
+        if (!free_warp_quote(ship, route.beacon_ids.front(), route.beacon_ids[1], caps))
+            return {false, "Условия свободного варпа изменились"};
+    }
+
     const NavigationBeacon* source_beacon = find_beacon(route.beacon_ids.front());
     const StarSystem* source_system = source_beacon
         ? find_star_system_for_beacon(source_beacon->id)
@@ -228,22 +235,43 @@ void Simulation::update_warp_drive(Spacecraft& ship) {
         const auto* edge = route_graph().find_edge(warp.route.legs[i].edge);
         const auto* source = find_beacon(warp.route.beacon_ids[i]);
         const auto* destination = find_beacon(warp.route.beacon_ids[i + 1]);
-        const auto quote = edge ? travel::TravelModel::estimate(travel_link(*edge), travel_profile(warp.route.cost_mode))
-            : std::nullopt;
+        const auto quote = [&]() -> std::optional<travel::Quote> {
+            if (edge) return travel::TravelModel::estimate(travel_link(*edge), travel_profile(warp.route.cost_mode));
+            const auto* implicit = warp.route.implicit_at(i);
+            if (!implicit || !warp.route.hybrid_profile) return std::nullopt;
+            const auto caps = implicit->scale == worldgen::WarpScale::Local
+                ? warp.route.hybrid_profile->local : warp.route.hybrid_profile->interstellar;
+            const auto live = free_warp_quote(ship, warp.route.beacon_ids[i], warp.route.beacon_ids[i + 1], caps);
+            if (live && live->scale == implicit->scale && live->scope == implicit->scope)
+                return live->quote;
+            return std::nullopt;
+        }();
         if (!source || !destination || !source->jump_available || !destination->jump_available
             || !quote || !travel::can_pay({ship.fuel_mass, ship.warp_energy_j}, quote->metrics.use)) {
             const auto* from = route_node_for_beacon(warp.route.beacon_ids[i]);
             const auto* to = route_node_for_beacon(warp.route.beacon_ids.back());
-            const auto routes = from && to ? route_planner.find_routes(route_graph(), from->id, to->id,
-                warp.route.cost_mode, 1, {ship.fuel_mass, ship.warp_energy_j},
-                [&](const RouteEdge& candidate) { return route_edge_available(candidate); }) : std::vector<Route>{};
+            const auto routes = warp.route.hybrid_profile
+                ? plan_hybrid_warp(ship, warp.route.beacon_ids[i], warp.route.beacon_ids.back(),
+                    *warp.route.hybrid_profile).routes
+                : from && to ? route_planner.find_routes(route_graph(), from->id, to->id, warp.route.cost_mode,
+                    1, {ship.fuel_mass, ship.warp_energy_j},
+                    [&](const RouteEdge& candidate) { return route_edge_available(candidate); })
+                : std::vector<Route>{};
             if (routes.empty() || routes.front().legs.empty()
-                || routes.front().legs.front().edge == warp.route.legs[i].edge) {
+                || (routes.front().legs.front().edge == warp.route.legs[i].edge
+                    && routes.front().beacon_ids[1] == warp.route.beacon_ids[i + 1])) {
                 warp = {};
                 warp.issue = WarpIssue::NoFeasibleRoute;
                 return;
             }
             auto next = routes.front();
+            if (warp.route.hybrid_profile) {
+                if (next.implicit_legs.empty()) next.implicit_legs.resize(next.legs.size());
+                next.implicit_legs.insert(next.implicit_legs.begin(), warp.route.implicit_legs.begin(),
+                    warp.route.implicit_legs.begin() + i);
+                next.hybrid_profile = warp.route.hybrid_profile;
+            }
+
             next.legs.insert(next.legs.begin(), warp.route.legs.begin(), warp.route.legs.begin() + i);
             next.beacon_ids.insert(next.beacon_ids.begin(), warp.route.beacon_ids.begin(),
                 warp.route.beacon_ids.begin() + i);
@@ -254,7 +282,7 @@ void Simulation::update_warp_drive(Spacecraft& ship) {
             reset_timer();
             return;
         }
-        const auto gate = edge->gate_id;
+        const auto gate = edge ? edge->gate_id : 0;
         if (gate && std::any_of(spacecraft_list.begin(), spacecraft_list.end(), [&](const auto& other) {
             return other.id != ship.id && other.warp_drive.reserved_gate == gate;
         })) {

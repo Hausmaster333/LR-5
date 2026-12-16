@@ -347,6 +347,8 @@ int main(int argument_count, char* arguments[]) {
             ? arguments[0]
             : "space_sim";
         Application application(executable_path);
+        if (argument_count == 3 && std::string(arguments[1]) == "--world-demo")
+            return application.run_world_demo(arguments[2]);
         return argument_count == 2 && std::string(arguments[1]) == "--travel-demo"
             ? application.run_travel_demo() : application.run();
     } catch (const std::exception& error) {

@@ -3,6 +3,7 @@
 #include "sim/World.hpp"
 #include "travel/model.hpp"
 #include "graph/types.hpp"
+#include "worldgen/hybrid_search.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -61,6 +62,12 @@ struct Route {
     std::vector<travel::RouteLeg> legs;
     RouteCostMode cost_mode{RouteCostMode::Balanced};
     std::uint64_t graph_revision{};
+    std::vector<std::optional<worldgen::FreeWarpLeg>> implicit_legs;
+    std::optional<worldgen::HybridProfile> hybrid_profile;
+
+    const worldgen::FreeWarpLeg* implicit_at(std::size_t i) const {
+        return i < implicit_legs.size() && implicit_legs[i] ? &*implicit_legs[i] : nullptr;
+    }
 };
 
 struct RoutePreviewResult {

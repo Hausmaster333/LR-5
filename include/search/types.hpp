@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace search {
@@ -24,6 +25,37 @@ enum class SearchStatus {
     BudgetExceeded,
     InvalidQuery,
     InvalidCost
+};
+
+enum class SearchEventKind {
+    Discovered,
+    Expanded,
+    Relaxed,
+    QueuePush,
+    QueuePop,
+    PathFound,
+    Finished
+};
+
+template <class Cost>
+struct SearchEvent {
+    SearchEventKind kind;
+    StateIndex state = invalid_index;
+    StateIndex previous = invalid_index;
+    Cost cost{};
+    Cost priority{};
+    std::optional<SearchStatus> status;
+    std::optional<std::uint64_t> transition_id{};
+};
+
+template <class Cost>
+struct SearchObserver {
+    void* context{};
+    void (*notify)(void*, const SearchEvent<Cost>&){};
+
+    void operator()(const SearchEvent<Cost>& event) const {
+        if (notify) notify(context, event);
+    }
 };
 
 struct SearchMetrics {

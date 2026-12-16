@@ -46,19 +46,19 @@ class SearchSolver {
         static std::optional<Cost> priority_for(Cost cost, Value estimate);
 
         template <class Problem, class Heuristic>
-        Result search(Problem& problem, Heuristic&& heuristic, SearchLimits limits);
+        Result search(Problem& problem, Heuristic&& heuristic, SearchLimits limits, SearchObserver<Cost> observer);
 
     public:
         template <SearchProblem Problem>
-        Result dijkstra(Problem&& problem, SearchLimits limits = {});
+        Result dijkstra(Problem&& problem, SearchLimits limits = {}, SearchObserver<Cost> observer = {});
 
         template <SearchProblem Problem>
         requires requires (Problem& task, StateIndex index) { task.heuristic(index); }
-        Result a_star(Problem&& problem, SearchLimits limits = {});
+        Result a_star(Problem&& problem, SearchLimits limits = {}, SearchObserver<Cost> observer = {});
 
         template <SearchProblem Problem, class Heuristic>
         requires std::invocable<Heuristic&, StateIndex>
-        Result a_star(Problem&& problem, Heuristic&& heuristic, SearchLimits limits = {});
+        Result a_star(Problem&& problem, Heuristic&& heuristic, SearchLimits limits = {}, SearchObserver<Cost> observer = {});
 };
 
 } // namespace search
