@@ -18,6 +18,14 @@ int main() {
         const auto rich = plan(network, a, b, {}, {0, 8}, 0, 2);
         expect(rich.routes.size() == 2 && rich.routes[0].legs[0].edge == corridor, "exact parallel edge");
 
+        const auto stopped = plan(network, a, b, {}, {0, 8}, 0, 2, {.max_expansions = 0});
+        expect(stopped.outcome == search::YenStatus::BudgetExceeded
+            && stopped.metrics.expanded == 0 && stopped.routes.empty(), "zero budget is not no route");
+        const auto partial = plan(network, a, b, {}, {0, 8}, 0, 2, {.max_expansions = 1});
+        expect(partial.outcome == search::YenStatus::BudgetExceeded && partial.metrics.expanded == 1
+            && partial.routes.size() == 1 && partial.routes.front().legs.front().edge == corridor,
+            "confirmed candidate survives bounded search");
+
         Executor executor;
         for (ShipId id = 1; id <= 4; ++id) expect(executor.add_ship(id, a, {0, 8}), "ship registered");
         const auto leg = low.routes[0].legs[0];

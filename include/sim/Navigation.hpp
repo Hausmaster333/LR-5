@@ -3,6 +3,7 @@
 #include "sim/World.hpp"
 #include "travel/model.hpp"
 #include "graph/types.hpp"
+#include "search/types.hpp"
 #include "worldgen/hybrid_search.hpp"
 
 #include <cstddef>
@@ -12,6 +13,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace search { enum class YenStatus; }
 
 namespace sim {
 
@@ -74,6 +77,8 @@ struct RoutePreviewResult {
     bool success{false};
     std::string error;
     std::vector<Route> routes;
+    std::optional<search::SearchStatus> search_status{};
+    std::size_t expanded{};
 };
 
 class RouteGraph {
@@ -99,6 +104,11 @@ private:
     std::uint64_t graph_revision{};
 };
 
+struct RouteSearchDiagnostics {
+    std::optional<search::YenStatus> outcome;
+    std::size_t expanded{};
+};
+
 class RoutePlanner {
 public:
     Route find_route(
@@ -114,7 +124,9 @@ public:
         RouteCostMode mode = RouteCostMode::Balanced,
         std::size_t maximum_routes = 3,
         travel::Resources available = {std::numeric_limits<double>::max(), std::numeric_limits<double>::max()},
-        const std::function<bool(const RouteEdge&)>& allow_edge = {}
+        const std::function<bool(const RouteEdge&)>& allow_edge = {},
+        search::SearchLimits limits = {},
+        RouteSearchDiagnostics* diagnostics = nullptr
     ) const;
 };
 

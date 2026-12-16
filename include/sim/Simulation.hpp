@@ -4,6 +4,7 @@
 #include "sim/Navigation.hpp"
 #include "sim/Station.hpp"
 
+#include <map>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -20,12 +21,13 @@ public:
     Simulation(std::uint32_t seed = 42);
 
     void reset(std::uint32_t seed); // Сброс симуляции
+    bool queue_civilian_acceleration(std::uint32_t ship_id, Vec2 acceleration, double reserve);
     void step(double time_step, const ControlState& controls); // Шаг симуляции
     FireResult try_fire(WeaponType type); // Применяет выбранный класс оружия активного корабля.
     // Переключает стыковку или мягкий захват активного корабля
     DockingResult try_toggle_docking();
     DockingResult try_toggle_docking_for_ship(std::uint32_t ship_id,
-        std::optional<std::uint32_t> station_id = {});
+        std::optional<std::uint32_t> station_id = {}, bool bounded_approach = false);
 
     TargetSelectionResult select_target(const Vec2& world_position, double radius);
     TargetSelectionResult select_target(std::uint32_t target_id);
@@ -135,7 +137,13 @@ public:
     RoutePreviewResult preview_known_routes_for_ship(
         std::uint32_t ship_id, std::uint32_t source_beacon_id, std::uint32_t target_beacon_id,
         const RouteGraph& known, travel::Resources resources,
-        RouteCostMode mode = RouteCostMode::Balanced
+        RouteCostMode mode = RouteCostMode::Balanced, search::SearchLimits limits = {}
+    ) const;
+
+    RoutePreviewResult preview_known_hybrid_for_ship(
+        std::uint32_t ship_id, std::uint32_t from, std::uint32_t to,
+        const RouteGraph& known, travel::Resources resources,
+        worldgen::HybridProfile profile, search::SearchLimits limits
     ) const;
 
 private:
@@ -324,7 +332,9 @@ private:
     const RouteNode* route_node_for_beacon(std::uint32_t beacon_id) const;
     bool route_is_valid(const Route& route) const;
     RoutePreviewResult plan_hybrid_warp(const Spacecraft& ship, std::uint32_t from,
-        std::uint32_t to, worldgen::HybridProfile profile) const;
+        std::uint32_t to, worldgen::HybridProfile profile,
+        const RouteGraph* knowledge = nullptr, std::optional<travel::Resources> available = {},
+        search::SearchLimits limits = {.max_expansions = 20000}) const;
     std::optional<worldgen::FreeWarpLeg> free_warp_quote(
         const Spacecraft& ship, std::uint32_t from, std::uint32_t to, worldgen::FreeWarpProfile profile) const;
     bool route_edge_available(const RouteEdge& edge) const;
@@ -352,6 +362,7 @@ private:
     std::uint64_t warp_request_sequence{};
     std::uint64_t warp_transit_sequence{};
     long double warp_tick_fraction{};
+    std::map<std::uint32_t, std::pair<Vec2, double>> civilian_acceleration;
     double simulation_time{0.0}; // с
     double last_time_step{constants::fixed_time_step}; // Последний физический шаг, с
     int score_value{0};

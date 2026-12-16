@@ -1,6 +1,7 @@
 #pragma once
 
 #include <search/search_solver.hpp>
+#include <worldgen/free_warp.hpp>
 
 #include <compare>
 #include <cstdint>
@@ -24,11 +25,19 @@ enum class ActionKind {
     Survey
 };
 
+struct NavigationStep {
+    std::uint32_t from;
+    std::uint32_t to;
+    std::optional<graph::EdgeId> edge;
+    std::optional<worldgen::FreeWarpLeg> free;
+    travel::Quote quote;
+};
+
 struct PlannedAction {
     ActionKind kind;
     std::uint32_t target;
     std::uint32_t variant;
-    std::vector<std::uint32_t> edges{};
+    std::vector<NavigationStep> route{};
 };
 
 struct PlanningState {

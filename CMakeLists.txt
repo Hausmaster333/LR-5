@@ -79,6 +79,7 @@ if(BUILD_TESTING)
     add_library_test(worldgen_tests search_core)
     add_library_test(travel_core_tests search_core)
     add_library_test(agents_core_tests search_core)
+    add_library_test(civilian_approach_tests search_core)
     add_library_test(search_algorithms_header_tests search_core)
 
     # Каждый публичный заголовок проверяем в отдельной единице трансляции.

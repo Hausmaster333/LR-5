@@ -192,42 +192,55 @@ RoutePreviewResult Simulation::preview_hybrid_warp(std::uint32_t target, worldge
     return plan_hybrid_warp(ship, from->id, target, profile);
 }
 
+RoutePreviewResult Simulation::preview_known_hybrid_for_ship(
+    std::uint32_t ship_id, std::uint32_t from, std::uint32_t to,
+    const RouteGraph& known, travel::Resources resources,
+    worldgen::HybridProfile profile, search::SearchLimits limits
+) const {
+    const auto* ship = find_spacecraft(ship_id);
+    if (!ship) return {false, "Корабль не найден", {}, search::SearchStatus::InvalidQuery};
+    return plan_hybrid_warp(*ship, from, to, profile, &known, resources, limits);
+}
+
 RoutePreviewResult Simulation::plan_hybrid_warp(const Spacecraft& ship, std::uint32_t from,
-    std::uint32_t to, worldgen::HybridProfile profile) const {
+    std::uint32_t to, worldgen::HybridProfile profile, const RouteGraph* knowledge,
+    std::optional<travel::Resources> available, search::SearchLimits limits) const {
+    const auto& graph = knowledge ? *knowledge : route_graph();
     constexpr double local_unit = 1.0e6;
     std::vector<worldgen::WarpNode> nodes;
     for (const auto& galaxy : universe_state.galaxies)
         for (const auto& system : galaxy.star_systems)
             for (const auto& beacon : system.navigation_beacons)
-                if (beacon.jump_available) nodes.push_back({beacon.id, system.id, galaxy.id,
+                if (knowledge ? graph.find_node_by_beacon(beacon.id) != nullptr : beacon.jump_available) nodes.push_back({beacon.id, system.id, galaxy.id,
                     {beacon.body.position.x / local_unit, beacon.body.position.y / local_unit},
                     {system.interstellar_position_ly.x, system.interstellar_position_ly.y},
                     beacon.type == NavigationBeaconType::Interstellar});
     std::vector<worldgen::HybridLeg> edges;
-    for (const auto& edge : route_graph().edges()) {
+    for (const auto& edge : graph.edges()) {
         const auto quote = travel::TravelModel::estimate(travel_link(edge), travel_profile(RouteCostMode::Balanced));
-        if (!quote || !route_edge_available(edge)) continue;
-        edges.push_back({route_graph().find_node(edge.from_node_id)->beacon_id,
-            route_graph().find_node(edge.to_node_id)->beacon_id, edge.id, {}, *quote});
+        if (!quote || (!knowledge && !route_edge_available(edge))) continue;
+        edges.push_back({graph.find_node(edge.from_node_id)->beacon_id,
+            graph.find_node(edge.to_node_id)->beacon_id, edge.id, {}, *quote});
     }
     const worldgen::HybridNetwork network(std::move(nodes), edges);
-    auto remaining = travel::Resources{ship.fuel_mass, ship.warp_energy_j};
-    const auto result = network.search_route(from, to, profile, remaining, {.max_expansions = 20000});
-    if (!result.is_found() || result.path.empty()) return {false, "Смешанный маршрут не найден", {}};
+    auto remaining = available.value_or(travel::Resources{ship.fuel_mass, ship.warp_energy_j});
+    const auto result = network.search_route(from, to, profile, remaining, limits);
+    if (!result.is_found() || result.path.empty()) return {false, "Смешанный маршрут не найден в рамках запроса", {}, result.status, result.metrics.expanded};
     Route route;
     route.success = true;
     route.hybrid_profile = profile;
-    route.graph_revision = route_graph().revision();
+    route.graph_revision = graph.revision();
     route.total_cost = result.cost;
-    route.node_ids.push_back(route_node_for_beacon(from)->id);
+    route.node_ids.push_back(graph.find_node_by_beacon(from)->id);
     route.beacon_ids.push_back(from);
     for (const auto& leg : result.path) {
         if (!travel::can_pay(remaining, leg.quote.metrics.use))
-            return {false, "Модель не нашла смешанный маршрут с доступным ресурсом", {}};
+            return {false, "Проверенный смешанный маршрут требует больше ресурсов", {},
+                search::SearchStatus::CostLimitReached, result.metrics.expanded};
         remaining.fuel_kg -= leg.quote.metrics.use.fuel_kg;
         remaining.energy_j -= leg.quote.metrics.use.energy_j;
-        const auto a = route_node_for_beacon(leg.from)->id;
-        const auto b = route_node_for_beacon(leg.to)->id;
+        const auto a = graph.find_node_by_beacon(leg.from)->id;
+        const auto b = graph.find_node_by_beacon(leg.to)->id;
         route.legs.push_back({leg.edge.value_or(graph::EdgeId{std::numeric_limits<std::uint32_t>::max()}),
             {a}, {b}, leg.quote});
         route.implicit_legs.push_back(leg.implicit);
@@ -236,7 +249,7 @@ RoutePreviewResult Simulation::plan_hybrid_warp(const Spacecraft& ship, std::uin
         route.total_estimated_time += static_cast<double>(leg.quote.metrics.duration) / travel::ticks_per_second;
         route.total_risk += leg.quote.metrics.hazard;
     }
-    return {true, {}, {std::move(route)}};
+    return {true, {}, {std::move(route)}, result.status, result.metrics.expanded};
 }
 
 } // namespace sim

@@ -353,6 +353,9 @@ void Application::draw_hud() {
             case sim::WarpIssue::ShipUnavailable: return "корабль недоступен";
             case sim::WarpIssue::DepartureChanged: return "вход недоступен";
             case sim::WarpIssue::NoFeasibleRoute: return "допустимый обход не найден";
+            case sim::WarpIssue::GateClosed: return "Переход закрыт";
+            case sim::WarpIssue::AccessDenied: return "Нет допуска к переходу";
+            case sim::WarpIssue::InsufficientResources: return "Не хватает ресурсов";
             case sim::WarpIssue::WaitingGate: return "ожидание ворот";
             case sim::WarpIssue::WaitingExit: return "ожидание безопасного выхода";
             case sim::WarpIssue::None: return nullptr;

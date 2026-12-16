@@ -24,7 +24,10 @@ enum class WarpIssue {
     DepartureChanged,
     NoFeasibleRoute,
     WaitingGate,
-    WaitingExit
+    WaitingExit,
+    GateClosed,
+    AccessDenied,
+    InsufficientResources
 };
 
 struct WarpDrive {
@@ -53,6 +56,7 @@ struct WarpDrive {
 struct WarpCommandResult {
     bool success{false};
     std::string error;
+    WarpIssue issue{WarpIssue::None};
 };
 
 } // namespace sim

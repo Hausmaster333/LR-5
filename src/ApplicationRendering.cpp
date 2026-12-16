@@ -54,7 +54,64 @@ void Application::render() {
     draw_hud();
     draw_missile_panel();
     draw_route_preview_panel();
+    draw_civilian_inspector();
     window.display();
+}
+
+void Application::draw_civilian_inspector() {
+    if (!civilian_agents || !font_loaded) return;
+    const auto ship = simulation_state.active_spacecraft_id_value();
+    const auto record = civilian_agents->inspection(ship);
+    if (!record) return;
+    const auto role = record->role == agents::Role::Cargo ? "грузовой" : "разведчик";
+    const auto owner = record->owner == agents::Controller::Player ? "игрок" : "агент";
+    const auto state = civilian_agents->complete(ship) ? "задача выполнена" :
+        record->goal_status == agents::GoalStatus::SafeWait ? "безопасное ожидание" : "задача не завершена";
+    const auto detail = [&]() -> const char* {
+        switch (record->refusal) {
+            case sim::WarpIssue::GateClosed: return "Переход закрыт";
+            case sim::WarpIssue::AccessDenied: return "Нет допуска";
+            case sim::WarpIssue::InsufficientResources: return "Недостаточно ресурсов";
+            case sim::WarpIssue::DepartureChanged: return "Маяк вне зоны";
+            case sim::WarpIssue::NoFeasibleRoute: return "Условия маршрута изменились";
+            default: break;
+        }
+        if (!record->action) return "нет активного действия";
+        switch (*record->action) {
+            case agents::ActionKind::Travel: return "перелёт / подлёт";
+            case agents::ActionKind::Dock: return "очередь / стыковка";
+            case agents::ActionKind::Refuel: return "заправка";
+            case agents::ActionKind::Repair: return "ремонт";
+            case agents::ActionKind::Undock: return "отстыковка";
+            case agents::ActionKind::Load: return "приём груза";
+            case agents::ActionKind::Deliver: return "выдача груза";
+            case agents::ActionKind::Survey: return "разведка";
+        }
+        return "нет активного действия";
+    }();
+    const auto outcome = [&]() -> const char* {
+        if (!record->last_plan) return "нет результата поиска";
+        switch (*record->last_plan) {
+            case search::SearchStatus::Found: return "план найден";
+            case search::SearchStatus::NoPath: return "в проверенных вариантах пути нет";
+            case search::SearchStatus::BudgetExceeded: return "лимит поиска";
+            case search::SearchStatus::CostLimitReached: return "кандидаты не прошли проверку ресурсов";
+            case search::SearchStatus::InvalidQuery: return "неверный запрос";
+            case search::SearchStatus::InvalidCost: return "неверная стоимость";
+        }
+        return "нет результата поиска";
+    }();
+    const auto scale = ui_scale();
+    const auto y = std::max(0.0f, static_cast<float>(window.getSize().y) - 83.0f * scale);
+    draw_panel(8.0f * scale, y, 480.0f * scale, 78.0f * scale, sf::Color(10, 23, 38, 220));
+    draw_text("ShipId " + std::to_string(ship) + " · " + role + " · " + owner + " · " + state,
+        14.0f * scale, y + 3.0f * scale, 13.0f * scale, sf::Color::White);
+    draw_text((record->goal ? "Цель " + std::to_string(*record->goal) : "Цель не выбрана")
+        + " · " + outcome, 14.0f * scale, y + 21.0f * scale, 12.0f * scale, sf::Color(140, 212, 240));
+    draw_text(std::string(detail) + " · контактов " + std::to_string(record->contacts),
+        14.0f * scale, y + 39.0f * scale, 12.0f * scale, sf::Color(140, 212, 240));
+    draw_text("Tab: наблюдение · F8: передача управления",
+        14.0f * scale, y + 57.0f * scale, 12.0f * scale, sf::Color(140, 212, 240));
 }
 
 // Рисует звездный фон

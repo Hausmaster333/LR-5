@@ -4,6 +4,8 @@
 [архитектуру агентов](../architecture/AGENTS.md), [GOAP](../algorithms/GOAP.md),
 [ADR-035](../architecture/WORLD_STATE.md#adr-035) и [ADR-050](../domain/TRAVEL.md#adr-050).
 
+> Исходный срез ADR-052. Дополнительная интеграция и её приёмка: [ADR-053](M5_COMPLETION.md).
+
 ## План и матрица приёмки
 
 | Блок | Контракт и порядок реализации | Проверка |

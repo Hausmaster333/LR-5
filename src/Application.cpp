@@ -88,9 +88,73 @@ Application::Application(const std::filesystem::path& executable_path)
 }
 
 // Запускает главный цикл приложения
-int Application::run() {
+bool Application::start_civilian_session() {
+    const auto& beacons = simulation_state.active_star_system().navigation_beacons;
+    const auto pickup = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
+    const auto survey = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
+    const auto delivery = std::ranges::find(beacons, "Saturn: beacon 1", &sim::NavigationBeacon::name);
+    if (pickup == beacons.end() || survey == beacons.end() || delivery == beacons.end()) return false;
+    auto& cargo = simulation_state.active_spacecraft();
+    const auto scout_entry = std::ranges::find_if(simulation_state.spacecrafts(), [&](const auto& candidate) {
+        return candidate.id != cargo.id && candidate.alive()
+            && candidate.current_system_id == cargo.current_system_id;
+    });
+    if (scout_entry == simulation_state.spacecrafts().end()) return false;
+    auto* scout = simulation_state.find_spacecraft(scout_entry->id);
+    if (!scout) return false;
+    if (cargo.docked() && !simulation_state.try_toggle_docking().success) return false;
+    if (scout->docked() && !simulation_state.try_toggle_docking_for_ship(scout->id).success) return false;
+    const auto place = [](sim::Spacecraft& ship, const sim::NavigationBeacon& beacon) {
+        ship.body.position = ship.previous_position = beacon.body.position;
+        ship.body.velocity = beacon.body.velocity;
+    };
+    place(cargo, *pickup);
+    place(*scout, *survey);
+    auto session = std::make_unique<sim::AgentSimulation>(simulation_state);
+    sim::CivilianTask cargo_task{}, scout_task{};
+    cargo_task.id = 1;
+    cargo_task.role = agents::Role::Cargo;
+    cargo_task.pickup = pickup->id;
+    cargo_task.objectives = {delivery->id};
+    scout_task.id = 2;
+    scout_task.role = agents::Role::Scout;
+    scout_task.pickup = survey->id;
+    scout_task.objectives = {delivery->id, survey->id};
+    scout_task.use_a_star = true;
+    if (!session->assign(cargo.id, std::move(cargo_task), pickup->id)
+        || !session->assign(scout->id, std::move(scout_task), survey->id)) return false;
+    for (const auto& station : simulation_state.stations()) {
+        const auto* system = simulation_state.find_star_system(station.current_system_id);
+        if (!system || system->navigation_beacons.empty()) continue;
+        const auto waypoint = std::ranges::min_element(system->navigation_beacons, {}, [&](const auto& beacon) {
+            return (beacon.body.position - station.body.position).length();
+        });
+        session->add_service({station.id, waypoint->id, 1000, 100});
+    }
+    civilian_agents = std::move(session);
+    civilian_tick = 0;
+    follow_ship();
+    show_status("Гражданская сессия: Tab — корабль, F8 — передача управления");
+    return true;
+}
+
+bool Application::player_owns_active_ship() const {
+    const auto* agent = civilian_agents
+        ? civilian_agents->inspect(simulation_state.active_spacecraft_id_value()) : nullptr;
+    return !agent || agent->control.permit().owner == agents::Controller::Player;
+}
+
+int Application::run(bool civilian_session, bool smoke) {
+    if (civilian_session && !start_civilian_session()) {
+        std::cerr << "Civilian session: unable to initialize Cargo and Scout\n";
+        return 1;
+    }
     sf::Clock clock;
     double accumulator = 0.0;
+    bool smoke_take_requested = false;
+    bool smoke_return_requested = false;
+    bool smoke_player_observed = false;
+    bool smoke_agent_observed = false;
 
     // Физика получает одинаковые шаги 1/120 с
     while (window.isOpen()) {
@@ -100,6 +164,30 @@ int Application::run() {
             : frames_per_second * 0.92 + (1.0 / std::max(frame_time, 1e-6)) * 0.08;
         // Сначала обрабатываем ввод, затем накопленные шаги физики
         process_events();
+        if (smoke && civilian_tick >= 60 && !smoke_take_requested) {
+            handle_key(sf::Keyboard::F8);
+            smoke_take_requested = true;
+        }
+        if (smoke && smoke_take_requested && civilian_tick >= 100 && player_owns_active_ship()) {
+            smoke_player_observed = true;
+        }
+        if (smoke && smoke_player_observed && civilian_tick >= 120 && !smoke_return_requested) {
+            handle_key(sf::Keyboard::F8);
+            smoke_return_requested = true;
+        }
+        if (smoke && smoke_return_requested && civilian_tick >= 160 && !player_owns_active_ship()) {
+            smoke_agent_observed = true;
+        }
+        if (smoke && civilian_tick >= 360) {
+            const auto cargo = std::ranges::any_of(civilian_agents->trace(),
+                [](const auto& entry) { return entry.state.role == agents::Role::Cargo && entry.state.goal.has_value(); });
+            const auto scout = std::ranges::any_of(civilian_agents->trace(),
+                [](const auto& entry) { return entry.state.role == agents::Role::Scout && entry.state.goal.has_value(); });
+            std::cout << "Agents session: cargo=" << cargo << ", scout=" << scout
+                << ", handoff=" << smoke_agent_observed << '\n';
+            window.close();
+            return cargo && scout && smoke_agent_observed ? 0 : 1;
+        }
         if (!paused) {
             accumulator += frame_time * time_warp_values[time_warp_index];
             const sim::ControlState controls = read_controls();
@@ -108,7 +196,13 @@ int Application::run() {
 
             while (accumulator >= sim::constants::fixed_time_step
                 && physics_steps < maximum_steps_per_frame) {
-                simulation_state.step(sim::constants::fixed_time_step, controls);
+                if (civilian_agents) {
+                    civilian_agents->tick(civilian_tick++);
+                    simulation_state.step(sim::constants::fixed_time_step,
+                        player_owns_active_ship() ? controls : sim::ControlState{});
+                } else {
+                    simulation_state.step(sim::constants::fixed_time_step, controls);
+                }
                 accumulator -= sim::constants::fixed_time_step;
                 physics_steps++;
             }
@@ -347,6 +441,10 @@ int main(int argument_count, char* arguments[]) {
             ? arguments[0]
             : "space_sim";
         Application application(executable_path);
+        if (argument_count == 2 && std::string(arguments[1]) == "--agents-session")
+            return application.run(true);
+        if (argument_count == 2 && std::string(arguments[1]) == "--agents-session-smoke")
+            return application.run(true, true);
         if (argument_count == 2 && std::string(arguments[1]) == "--agents-demo")
             return application.run_agents_demo();
         if (argument_count == 3 && std::string(arguments[1]) == "--world-demo")

@@ -44,6 +44,10 @@ class PlanExecution {
             return state;
         }
 
+        bool replan_requested() const noexcept {
+            return replan_at_boundary;
+        }
+
         bool replace(std::vector<PlannedAction> next) noexcept {
             if (in_flight) {
                 return false;

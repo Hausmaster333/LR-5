@@ -1,7 +1,10 @@
 #include <sim/agent_simulation.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
+#include <sstream>
+#include <worldgen/world.hpp>
 
 namespace {
 
@@ -49,6 +52,32 @@ void cargo() {
     require(agents.complete(ship_id) && took_control && returned, "cargo did not arrive via the simulator");
     require(!agents.inspect(ship_id)->control.allows(original), "stale controller epoch should be invalid");
     require(world.find_spacecraft(ship_id)->warp_energy_j < 1.0e9, "no real travel debit");
+}
+
+void approach_before_warp() {
+    sim::Simulation world(871);
+    world.asteroids().clear();
+    if (world.active_spacecraft().docked()) world.try_toggle_docking();
+    const auto& beacons = world.active_star_system().navigation_beacons;
+    const auto earth = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
+    const auto saturn = std::ranges::find(beacons, "Saturn: beacon 1", &sim::NavigationBeacon::name);
+    require(earth != beacons.end() && saturn != beacons.end(), "missing approach waypoints");
+    auto& ship = world.active_spacecraft();
+    const auto id = ship.id;
+    ship.body.position = ship.previous_position =
+        earth->body.position + sim::Vec2{earth->activation_radius + 60.0, 0.0};
+    ship.body.velocity = earth->body.velocity;
+    const auto fuel = ship.fuel_mass;
+    sim::AgentSimulation agents(world);
+    require(agents.assign(id, {21, agents::Role::Scout, 0, {saturn->id}}, earth->id), "approach mission");
+    agents.tick(0);
+    require(!ship.warp_drive.active(), "warp cannot start outside the activation radius");
+    for (travel::Tick tick = 1; tick < 12000 && !ship.warp_drive.active(); ++tick) {
+        world.step(sim::constants::fixed_time_step, {});
+        agents.tick(tick);
+    }
+    require(ship.warp_drive.active(), "bounded approach used by actual travel");
+    require(ship.fuel_mass < fuel, "civilian approach must consume physical fuel");
 }
 
 void queue_and_closure() {
@@ -137,6 +166,144 @@ void service_or_safe_wait() {
     require(ship.fuel_mass == 50 && agents.complete(ship.id), "partial service did not resume cargo mission");
 }
 
+void station_repair_and_queue() {
+    sim::Simulation world(871);
+    world.asteroids().clear();
+    auto& first = world.active_spacecraft();
+    require(first.docking.has_value(), "station fixture starts docked");
+    const auto reference = *first.docking;
+    auto* station = world.find_station(reference.station_id);
+    require(station != nullptr, "station fixture");
+    const auto found = std::ranges::find(station->ports, reference.port_id, &sim::DockingPort::id);
+    require(found != station->ports.end(), "fixture port");
+    auto port = *found;
+    const auto other = std::ranges::find_if(world.spacecrafts(), [&](const auto& ship) {
+        return ship.id != first.id && ship.alive();
+    });
+    require(other != world.spacecrafts().end(), "second service customer");
+    auto* second = world.find_spacecraft(other->id);
+    if (second->docked()) world.try_toggle_docking_for_ship(second->id);
+    require(world.try_toggle_docking().success, "undock for physical approach fixture");
+    port.occupied_ship.reset();
+    port.maximum_ship_length = std::max(first.length, second->length) + 10;
+    port.dock_class = sim::DockClass::Heavy;
+    port.corridor_half_width = std::max(first.bounding_radius, second->bounding_radius) + 35.0;
+    station->ports = {port};
+    const auto normal = station->world_direction(port.outward_normal);
+    const auto point = station->world_point(port.local_position);
+    const sim::Vec2 tangent{-normal.y, normal.x};
+    const auto place = [&](sim::Spacecraft& ship, double offset, double side) {
+        ship.current_system_id = station->current_system_id;
+        ship.body.position = ship.previous_position = point + normal * (offset + ship.length / 2.0) + tangent * side;
+        ship.body.velocity = station->body.velocity;
+        ship.body.angle = std::atan2(normal.y, normal.x);
+        ship.body.angular_velocity = station->body.angular_velocity;
+    };
+    place(first, 270.0, 0.0);
+    place(*second, 390.0, 120.0);
+    first.hit_points = first.maximum_hit_points * 0.1;
+    second->fuel_mass = 10.0;
+    const auto first_id = first.id;
+    const auto second_id = second->id;
+    const auto& beacons = world.active_star_system().navigation_beacons;
+    const auto nearest = std::ranges::min_element(beacons, {}, [&](const auto& candidate) {
+        return (candidate.body.position - station->body.position).length();
+    });
+    require(nearest != beacons.end(), "service waypoint must be local");
+    const auto beacon = nearest->id;
+    sim::AgentSimulation agents(world);
+    require(agents.add_service({station->id, beacon, 40, 100}), "register fuel and repair");
+    require(agents.assign(first_id, {41, agents::Role::Cargo, beacon, {beacon}}, beacon), "repair task");
+    require(agents.assign(second_id, {42, agents::Role::Cargo, beacon, {beacon}}, beacon), "fuel task");
+    bool approach = false;
+    bool dock = false;
+    travel::Tick tick = 0;
+    for (; tick < 24000; ++tick) {
+        agents.tick(tick);
+        world.step(sim::constants::fixed_time_step, {});
+        auto* repair = world.find_spacecraft(first_id);
+        auto* fuel = world.find_spacecraft(second_id);
+        require(repair && fuel, "station scenario ships intact");
+        approach = approach || repair->docking_assist.has_value();
+        dock = dock || (repair->docking && repair->docking->station_id == station->id);
+        require(!(repair->docked() && fuel->docked()), "two ships cannot occupy one physical port");
+        if (repair->hit_points > repair->maximum_hit_points * 0.2 && dock) break;
+    }
+    const auto* repaired = world.find_spacecraft(first_id);
+    require(approach && dock && repaired && repaired->hit_points > repaired->maximum_hit_points * 0.2,
+            "agent must approach, dock and repair through physical station");
+    require(world.find_spacecraft(second_id)->fuel_mass == 10.0,
+            "waiting ship must not gain fuel while repair occupies port");
+    require(agents.request_control(first_id, agents::Controller::Player), "take control for explicit undock");
+    agents.tick(++tick);
+    const auto permit = agents.inspect(first_id)->control.permit();
+    require(agents.manual_docking(first_id, permit), "queue manual release of the physical port");
+    agents.tick(++tick);
+    world.step(sim::constants::fixed_time_step, {});
+    require(!world.find_spacecraft(first_id)->docked(), "the shared port has actually been released");
+    for (const auto deadline = tick + 14000; tick < deadline &&
+        world.find_spacecraft(second_id)->fuel_mass < 50.0; ) {
+        agents.tick(++tick);
+        world.step(sim::constants::fixed_time_step, {});
+    }
+    const auto* refuelled = world.find_spacecraft(second_id);
+    require(refuelled && refuelled->docked() && refuelled->fuel_mass == 50.0,
+            "second ship must take the released port and receive the reserved partial refuel");
+}
+
+void mixed_route() {
+    std::istringstream catalog("id,galaxy,x,y,name\n10,7,0,0,Demo A\n20,7,3,4,Demo B\n30,7,9,4,Demo C\n");
+    const auto region = worldgen::generate(worldgen::load_catalog(catalog), {44, 7, 0, 0, 7});
+    sim::Simulation world(44);
+    world.asteroids().clear();
+    if (world.active_spacecraft().docked()) world.try_toggle_docking();
+    auto& ship = world.active_spacecraft();
+    const auto refs = world.install_generated_region(region);
+    const auto& beacons = world.active_star_system().navigation_beacons;
+    const auto start = std::ranges::find(beacons, sim::NavigationBeaconType::Interstellar,
+        &sim::NavigationBeacon::type);
+    require(refs.size() == 3 && start != beacons.end(), "mixed route fixture");
+    ship.body.position = ship.previous_position = start->body.position;
+    ship.body.velocity = start->body.velocity;
+    const auto entry = world.preview_warp_routes_to_beacon(refs[0].beacon_id);
+    require(entry.success && world.start_warp_route(entry.routes.front()).success, "enter generated region");
+    for (int step = 0; step < 3600 && ship.warp_drive.active(); ++step)
+        world.step(sim::constants::fixed_time_step, {});
+    require(ship.current_system_id == refs[0].system_id && !ship.warp_drive.active(), "enter safe region");
+    const auto explicit_route = world.preview_warp_routes_to_beacon(refs[1].beacon_id);
+    require(explicit_route.success, "open route exists");
+    const auto closed_edge = explicit_route.routes.front().legs.front().edge;
+    const auto before_departure = ship.warp_energy_j;
+    const auto graph_size = world.route_graph().edges().size();
+    sim::AgentSimulation agents(world);
+    const auto id = ship.id;
+    require(agents.assign(id, {33, agents::Role::Cargo, refs[0].beacon_id, {refs[2].beacon_id},
+        worldgen::HybridProfile{{0, 1, 1}, {5, 2.5, 2000}}, true}, refs[0].beacon_id), "mixed mission");
+    bool closed = false;
+    bool free = false;
+    bool fixed = false;
+    for (travel::Tick tick = 0; tick < 12000 && !agents.complete(id); ++tick) {
+        if (!closed && ship.warp_drive.state == sim::WarpState::Opening &&
+            ship.warp_drive.route.legs.front().edge == closed_edge) {
+            require(ship.warp_energy_j == before_departure, "opening is not admission");
+            closed = world.set_warp_edge_status(closed_edge, false, true);
+            require(closed, "close the chosen gate before admission");
+        }
+        agents.tick(tick);
+        world.step(sim::constants::fixed_time_step, {});
+        if (closed && ship.warp_drive.issue == sim::WarpIssue::GateClosed) {
+            require(ship.warp_energy_j == before_departure, "rejected unused segment must not debit");
+        }
+        if (ship.warp_drive.state == sim::WarpState::Transit) {
+            if (ship.warp_drive.route.implicit_at(0)) free = true;
+            else fixed = true;
+        }
+    }
+    require(agents.complete(id) && closed && free && fixed && ship.current_system_id == refs[2].system_id,
+            "agent must fly free and explicit segments to the task destination");
+    require(world.route_graph().edges().size() == graph_size, "no implicit edge persisted");
+}
+
 void reconnaissance() {
     sim::Simulation world(871);
     world.asteroids().clear();
@@ -174,9 +341,42 @@ void reconnaissance() {
             "scout should visit the deferred point after the obstruction is gone");
 }
 
+void deterministic_journal() {
+    const auto run = [](const std::vector<unsigned>& frames) {
+        sim::Simulation world(871);
+        world.asteroids().clear();
+        if (world.active_spacecraft().docked()) world.try_toggle_docking();
+        auto& ship = world.active_spacecraft();
+        const auto& beacons = world.active_star_system().navigation_beacons;
+        const auto earth = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
+        const auto saturn = std::ranges::find(beacons, "Saturn: beacon 1", &sim::NavigationBeacon::name);
+        require(earth != beacons.end() && saturn != beacons.end(), "journal fixture");
+        ship.body.position = ship.previous_position = earth->body.position;
+        ship.body.velocity = earth->body.velocity;
+        sim::AgentSimulation agents(world);
+        require(agents.assign(ship.id, {62, agents::Role::Cargo, earth->id, {saturn->id}}, earth->id),
+            "journal mission");
+        travel::Tick tick = 0;
+        for (std::size_t frame = 0; tick < 36000 && !agents.complete(ship.id); ++frame) {
+            for (unsigned step = 0; step < frames[frame % frames.size()] && tick < 36000 &&
+                !agents.complete(ship.id); ++step) {
+                agents.tick(tick++);
+                world.step(sim::constants::fixed_time_step, {});
+            }
+        }
+        require(agents.complete(ship.id) && !agents.trace().empty(), "nonempty deterministic journal");
+        return agents.trace();
+    };
+    require(run({1}) == run({0, 0, 2, 8, 1, 4}), "frame pace, pause and acceleration changed fixed-tick decisions");
+}
+
 int main() {
     cargo();
+    approach_before_warp();
     queue_and_closure();
     service_or_safe_wait();
     reconnaissance();
+    mixed_route();
+    station_repair_and_queue();
+    deterministic_journal();
 }

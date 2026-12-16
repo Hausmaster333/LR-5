@@ -30,6 +30,7 @@ struct AgentRecord {
     PlanningRetry retry;
     std::optional<std::uint32_t> goal;
     std::optional<search::SearchStatus> last_plan_status{};
+    GoalStatus goal_status{GoalStatus::Idle};
 };
 
 class AgentRoster {

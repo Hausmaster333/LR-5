@@ -28,6 +28,7 @@ struct Route {
 struct Plan {
     std::vector<Route> routes;
     search::YenStatus outcome{search::YenStatus::InvalidQuery};
+    search::YenMetrics metrics{};
 };
 
 inline Plan plan(const Network& net, graph::VertexId from, graph::VertexId to,
@@ -42,6 +43,7 @@ inline Plan plan(const Network& net, graph::VertexId from, graph::VertexId to,
         }, limits);
     Plan result;
     result.outcome = paths.status;
+    result.metrics = paths.metrics;
     for (const auto& path : paths.routes) {
         Route route;
         route.from = from;

@@ -393,7 +393,7 @@ DockingResult Simulation::try_toggle_docking() {
 }
 
 DockingResult Simulation::try_toggle_docking_for_ship(std::uint32_t ship_id,
-    std::optional<std::uint32_t> station_id) {
+    std::optional<std::uint32_t> station_id, bool bounded_approach) {
     auto* found = find_spacecraft(ship_id);
     if (!found) {
         return {false, false, "Spacecraft not found"};
@@ -442,6 +442,13 @@ DockingResult Simulation::try_toggle_docking_for_ship(std::uint32_t ship_id,
     if (solution.can_dock) {
         latch_spacecraft(ship, reference);
         return {true, true, {}};
+    }
+
+    if (bounded_approach && station_id && solution.distance <= 1200.0 &&
+        solution.relative_speed <= 30.0 &&
+        solution.relative_angular_speed <= 20.0 * constants::pi / 180.0) {
+        ship.docking_assist = reference;
+        return {true, false, "Bounded station approach enabled", true};
     }
 
     if (solution.distance <= 250.0

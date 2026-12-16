@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/CameraController.hpp"
+#include "sim/agent_simulation.hpp"
 #include "sim/Simulation.hpp"
 
 #include <SFML/Graphics.hpp>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -17,7 +19,7 @@ class Application {
 public:
     explicit Application(const std::filesystem::path& executable_path);
 
-    int run();
+    int run(bool civilian_session = false, bool smoke = false);
     int run_travel_demo();
     int run_world_demo(const std::filesystem::path& catalog_path);
     int run_agents_demo();
@@ -143,6 +145,9 @@ private:
         sf::Color color = sf::Color(210, 220, 235)
     );
     void draw_panel(float x, float y, float width, float height, sf::Color color);
+    bool start_civilian_session();
+    bool player_owns_active_ship() const;
+    void draw_civilian_inspector();
     void render();
     void draw_stars();
     void draw_saturn_local_details();
@@ -261,6 +266,8 @@ private:
 
     sf::RenderWindow window;
     sim::Simulation simulation_state;
+    std::unique_ptr<sim::AgentSimulation> civilian_agents;
+    std::uint64_t civilian_tick{};
     CameraController camera;
     std::filesystem::path executable_directory;
     sf::Font font;

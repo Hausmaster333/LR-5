@@ -15,6 +15,7 @@ Simulation::Simulation(std::uint32_t seed) {
 
 // Сбрасывает состояние симуляции
 void Simulation::reset(std::uint32_t seed) {
+    civilian_acceleration.clear();
     // Сбрасываем счетчики и генератор случайных чисел
     seed_value = seed;
     random_generator.seed(seed_value);
@@ -51,6 +52,15 @@ void Simulation::reset(std::uint32_t seed) {
     validate_world();
 }
 // Выполняет один шаг симуляции
+bool Simulation::queue_civilian_acceleration(std::uint32_t ship_id, Vec2 acceleration, double reserve) {
+    const auto* ship = find_spacecraft(ship_id);
+    if (!ship || !ship->alive() || ship->docked() || ship->warp_drive.active() ||
+        !std::isfinite(acceleration.x) || !std::isfinite(acceleration.y) ||
+        !std::isfinite(reserve) || reserve < 0 || ship->fuel_mass <= reserve) return false;
+    civilian_acceleration.insert_or_assign(ship_id, std::pair{acceleration, reserve});
+    return true;
+}
+
 void Simulation::step(double time_step, const ControlState& controls) {
     if (time_step <= 0.0) {
         return;
@@ -62,6 +72,7 @@ void Simulation::step(double time_step, const ControlState& controls) {
     update_universe();
     update_warp_drives(time_step);
     update_spacecrafts(time_step, controls);
+    civilian_acceleration.clear();
     update_stations(time_step);
     resolve_docking_assists();
     update_missiles(time_step);

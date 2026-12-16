@@ -4,8 +4,10 @@
 #include <agents/station_service.hpp>
 #include <sim/Simulation.hpp>
 
+#include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -16,6 +18,8 @@ struct CivilianTask {
     agents::Role role;
     std::uint32_t pickup;
     std::vector<std::uint32_t> objectives;
+    std::optional<worldgen::HybridProfile> free_warp{};
+    bool use_a_star{};
 };
 
 struct CivilianService {
@@ -25,32 +29,80 @@ struct CivilianService {
     std::uint64_t repairs;
 };
 
+struct CivilianInspection {
+    std::uint32_t ship;
+    agents::Role role;
+    std::uint32_t task;
+    std::optional<std::uint32_t> goal;
+    agents::Controller owner;
+    agents::PlanProgress progress;
+    agents::GoalStatus goal_status;
+    std::optional<search::SearchStatus> last_plan;
+    std::optional<agents::ActionKind> action;
+    std::size_t contacts;
+    std::size_t surveyed;
+    WarpIssue refusal;
+
+    bool operator==(const CivilianInspection&) const = default;
+};
+
+struct CivilianLogEntry {
+    std::uint64_t tick;
+    CivilianInspection state;
+
+    bool operator==(const CivilianLogEntry&) const = default;
+};
+
 // Отдельный управляющий слой над существующей симуляцией; не владеет физикой.
 class AgentSimulation final : private agents::AgentDomain {
     private:
+        struct ServiceNotice {
+            std::pair<bool, bool> available;
+            std::uint64_t observed_at;
+        };
+
         struct Mission {
             CivilianTask task;
             std::uint32_t current_beacon;
             bool loaded{};
             std::vector<std::uint32_t> visited;
             std::vector<agents::Contact> contacts;
-            std::map<std::uint32_t, std::pair<bool, bool>> known_services;
+            std::vector<std::uint32_t> blocked_objectives;
+            std::map<std::uint32_t, ServiceNotice> known_services;
             std::uint64_t revision{1};
             std::optional<agents::IssuedAction> pending;
             std::uint64_t service_ticket{};
             std::uint32_t reserved_station{};
             std::size_t next_leg{};
             std::uint32_t leg_destination{};
+            std::optional<std::uint64_t> approach_started;
+            double best_approach{};
+            double best_approach_speed{};
+            std::uint64_t last_progress{};
+            std::map<std::uint32_t, std::uint64_t> denied_access;
+            bool deferred_navigation{};
+            std::optional<std::pair<std::size_t, std::uint64_t>> route_repair_attempt;
+            WarpIssue refusal{WarpIssue::None};
+        };
+
+        struct PlayerCommand {
+            agents::ControlPermit permit;
+            std::optional<Route> travel;
         };
 
         Simulation& simulation;
         agents::AgentRuntime runtime;
         std::map<std::uint32_t, Mission> missions;
+        std::map<std::uint32_t, PlayerCommand> player_commands;
         std::map<std::uint32_t, CivilianService> service_points;
         std::map<std::uint32_t, agents::StationService> services;
         std::optional<agents::ObservationFrame> frame;
+        std::set<std::uint32_t> occupied_gates;
         std::uint64_t now{};
+        bool stepped{};
         std::uint64_t next_service_ticket{};
+        std::map<std::uint32_t, CivilianInspection> last_logged;
+        std::deque<CivilianLogEntry> journal;
 
         void apply_events(std::uint64_t tick) override;
         std::optional<agents::OwnState> observe(agents::AgentRecord& agent, std::uint64_t tick) override;
@@ -58,10 +110,11 @@ class AgentSimulation final : private agents::AgentDomain {
                                        const agents::OwnState& observed) const override;
         agents::PlannerOutcome plan(const agents::AgentRecord& agent, const agents::OwnState& observed,
             std::uint32_t goal, std::size_t expansion_limit) const override;
-        void continue_accepted() override;
+        void continue_accepted(std::size_t& remaining) override;
         std::optional<agents::ActionOutcome> execute(const agents::AgentCommand& command) override;
         RouteGraph knowledge_graph(const agents::AgentRecord& agent, bool reserve) const;
-        bool start_segment(std::uint32_t ship, Mission& mission);
+        void learn_refusal(std::uint32_t ship, Mission& mission, WarpIssue issue);
+        bool start_segment(std::uint32_t ship, Mission& mission, std::size_t& budget);
         bool request_service(const Spacecraft& ship, Mission& mission, std::uint32_t station,
             agents::ServiceKind kind);
         void apply_pending(std::uint32_t ship, Mission& mission);
@@ -77,7 +130,10 @@ class AgentSimulation final : private agents::AgentDomain {
         std::vector<std::uint32_t> visited(std::uint32_t ship) const;
         bool request_control(std::uint32_t ship, agents::Controller owner);
         WarpCommandResult manual_travel(std::uint32_t ship, agents::ControlPermit permit, const Route& route);
+        bool manual_docking(std::uint32_t ship, agents::ControlPermit permit);
         bool cancel_service(std::uint32_t ship);
+        std::optional<CivilianInspection> inspection(std::uint32_t ship);
+        const std::deque<CivilianLogEntry>& trace() const noexcept { return journal; }
         agents::AgentRecord* inspect(std::uint32_t ship) noexcept { return runtime.agents().find(ship); }
 };
 

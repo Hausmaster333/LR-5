@@ -146,9 +146,11 @@ void Application::confirm_pending_route() {
         return;
     }
 
-    const sim::WarpCommandResult result = simulation_state.start_warp_route(
-        pending_routes[selected_pending_route]
-    );
+    const auto ship = simulation_state.active_spacecraft_id_value();
+    const auto* agent = civilian_agents ? civilian_agents->inspect(ship) : nullptr;
+    const auto& route = pending_routes[selected_pending_route];
+    const auto result = agent ? civilian_agents->manual_travel(ship, agent->control.permit(), route)
+        : simulation_state.start_warp_route(route);
 
     if (!result.success) {
         show_status(result.error);
@@ -156,7 +158,7 @@ void Application::confirm_pending_route() {
     }
 
     clear_route_preview();
-    show_status("Варп-прыжок подтверждён");
+    show_status(agent ? "Запуск маршрута поставлен в очередь" : "Варп-прыжок подтверждён");
 }
 
 bool Application::handle_route_preview_key(sf::Keyboard::Key key) {
@@ -205,6 +207,33 @@ bool Application::handle_route_preview_key(sf::Keyboard::Key key) {
 
 // Обрабатывает одноразовое нажатие клавиши
 void Application::handle_key(sf::Keyboard::Key key) {
+    if (civilian_agents && key == sf::Keyboard::F8) {
+        const auto ship = simulation_state.active_spacecraft_id_value();
+        if (const auto* agent = civilian_agents->inspect(ship)) {
+            const auto next = agent->control.permit().owner == agents::Controller::Player
+                ? agents::Controller::Agent : agents::Controller::Player;
+            if (civilian_agents->request_control(ship, next)) {
+                clear_route_preview();
+                show_status("Передача управления на следующем тике");
+            }
+        }
+        return;
+    }
+    if (civilian_agents && (key == sf::Keyboard::R || key == sf::Keyboard::N)) {
+        show_status("Перезапустите гражданскую сессию для нового мира");
+        return;
+    }
+    if (civilian_agents && key == sf::Keyboard::F) {
+        const auto ship = simulation_state.active_spacecraft_id_value();
+        if (const auto* agent = civilian_agents->inspect(ship)) {
+            const auto queued = civilian_agents->manual_docking(ship, agent->control.permit());
+            show_status(queued ? "Команда стыковки поставлена в очередь" :
+                "Управление кораблём у агента: F8 для передачи");
+            return;
+        }
+    }
+    if (civilian_agents && (key == sf::Keyboard::Space || key == sf::Keyboard::Num1 ||
+        key == sf::Keyboard::Num2 || key == sf::Keyboard::Num3) && !route_preview_active()) return;
     if (handle_route_preview_key(key)) {
         return;
     }

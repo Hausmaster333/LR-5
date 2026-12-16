@@ -120,9 +120,15 @@ std::vector<Route> RoutePlanner::find_routes(
     RouteCostMode mode,
     std::size_t maximum_routes,
     travel::Resources available,
-    const std::function<bool(const RouteEdge&)>& allow_edge
+    const std::function<bool(const RouteEdge&)>& allow_edge,
+    search::SearchLimits limits,
+    RouteSearchDiagnostics* diagnostics
 ) const {
-    if (maximum_routes == 0) return {};
+    if (diagnostics) *diagnostics = {search::YenStatus::InvalidQuery, 0};
+    if (maximum_routes == 0) {
+        if (diagnostics) diagnostics->outcome = search::YenStatus::Complete;
+        return {};
+    }
     travel::Network network;
     std::map<std::uint32_t, graph::VertexId> vertices;
     std::vector<const RouteEdge*> original_edges;
@@ -139,7 +145,8 @@ std::vector<Route> RoutePlanner::find_routes(
     }
     const auto candidate_limit = maximum_routes > 32 ? maximum_routes : 32;
     const auto result = travel::plan(network, vertices.at(start_node_id), vertices.at(target_node_id),
-        travel_profile(mode), available, graph.revision(), candidate_limit);
+        travel_profile(mode), available, graph.revision(), candidate_limit, limits);
+    if (diagnostics) *diagnostics = {result.outcome, result.metrics.expanded};
     std::vector<Route> routes;
     for (const auto& option : result.routes) {
         if (routes.size() >= maximum_routes) break;

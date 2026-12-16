@@ -64,9 +64,27 @@ void Simulation::update_spacecraft(
     ship.body.clear_accumulators();
 
     // Собираем управляющие силы и поворачиваем башни
-    configure_engine_controls(ship, time_step, controls);
-    apply_docking_assist(ship);
-    apply_engine_forces(ship, time_step);
+    const auto assist = civilian_acceleration.find(ship.id);
+    if (assist == civilian_acceleration.end() || ship.docking_assist) {
+        configure_engine_controls(ship, time_step, controls);
+        apply_docking_assist(ship);
+        apply_engine_forces(ship, time_step);
+    } else {
+        configure_engine_controls(ship, time_step, {});
+        double thrust = 0.0;
+        double flow = 0.0;
+        for (auto& engine : ship.engines) {
+            thrust += engine.maximum_thrust;
+            flow += engine.mass_flow_at_full_thrust();
+        }
+        if (thrust > 0.0 && flow > 0.0 && time_step > 0.0) {
+            const auto force = limited(assist->second.first * ship.body.mass, thrust);
+            const auto requested = flow * (force.length() / thrust) * time_step;
+            const auto fuel = std::min(requested, std::max(0.0, ship.fuel_mass - assist->second.second));
+            if (requested > 0.0) ship.body.apply_force(force * (fuel / requested));
+            ship.fuel_mass -= fuel;
+        }
+    }
     update_turrets(time_step, ship);
 
     // Считаем гравитацию в начале и конце шага

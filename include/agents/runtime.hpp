@@ -30,10 +30,10 @@ struct AgentCommand {
 };
 
 struct RuntimeLimits {
-    std::size_t per_tick{64};
-    std::size_t initial_attempt{8};
-    std::size_t maximum_attempt{32};
-    std::size_t critical_limit{32};
+    std::size_t per_tick{256};
+    std::size_t initial_attempt{32};
+    std::size_t maximum_attempt{128};
+    std::size_t critical_limit{128};
     std::uint64_t starvation_age{100};
 };
 
@@ -47,7 +47,7 @@ class AgentDomain {
         virtual PlanningInput evaluate(const AgentRecord& agent, const OwnState& observed) const = 0;
         virtual PlannerOutcome plan(const AgentRecord& agent, const OwnState& observed,
                                     std::uint32_t goal, std::size_t expansion_limit) const = 0;
-        virtual void continue_accepted() {}
+        virtual void continue_accepted(std::size_t&) {}
         virtual std::optional<ActionOutcome> execute(const AgentCommand& command) = 0;
 };
 
@@ -119,6 +119,7 @@ class AgentRuntime {
                 }
                 auto input = domain.evaluate(agent, *observed);
                 const auto goal = choose_goal(input.goals, input.minimum_level, agent.goal, 2);
+                agent.goal_status = goal.status;
                 if (agent.goal != goal.id) {
                     agent.goal = goal.id;
                     agent.plan.request_replan();
@@ -174,7 +175,7 @@ class AgentRuntime {
                 }
             }
 
-            domain.continue_accepted();
+            domain.continue_accepted(remaining);
             for (auto id : roster.ordered_ships()) {
                 auto& agent = *roster.find(id);
                 const auto permit = agent.control.permit();
