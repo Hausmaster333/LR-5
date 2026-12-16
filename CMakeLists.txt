@@ -78,6 +78,7 @@ if(BUILD_TESTING)
     add_library_test(search_lab_tests search_core)
     add_library_test(worldgen_tests search_core)
     add_library_test(travel_core_tests search_core)
+    add_library_test(agents_core_tests search_core)
     add_library_test(search_algorithms_header_tests search_core)
 
     # Каждый публичный заголовок проверяем в отдельной единице трансляции.
@@ -146,6 +147,7 @@ add_library(sim_core STATIC
     src/SimulationStation.cpp
     src/SimulationWeapons.cpp
     src/SimulationWarp.cpp
+    src/agent_simulation.cpp
     src/SimulationWorld.cpp
     src/simulation_generation.cpp
     src/World.cpp
@@ -166,6 +168,7 @@ if(BUILD_SIMULATOR_UI)
         src/Application.cpp
         src/ApplicationCamera.cpp
         src/application_world_demo.cpp
+        src/application_agents_demo.cpp
         src/ApplicationInput.cpp
         src/ApplicationMap.cpp
         src/ApplicationRendering.cpp
@@ -194,6 +197,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME physics_tests COMMAND sim_tests)
     add_library_test(travel_sim_tests sim_core)
+    add_library_test(agents_sim_tests sim_core)
     add_library_test(worldgen_sim_tests sim_core)
 
     add_ecs_program(ecs_orbit_tests tests/ecs_orbit_tests.cpp)

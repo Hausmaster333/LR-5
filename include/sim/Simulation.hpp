@@ -24,6 +24,8 @@ public:
     FireResult try_fire(WeaponType type); // Применяет выбранный класс оружия активного корабля.
     // Переключает стыковку или мягкий захват активного корабля
     DockingResult try_toggle_docking();
+    DockingResult try_toggle_docking_for_ship(std::uint32_t ship_id,
+        std::optional<std::uint32_t> station_id = {});
 
     TargetSelectionResult select_target(const Vec2& world_position, double radius);
     TargetSelectionResult select_target(std::uint32_t target_id);
@@ -83,6 +85,8 @@ public:
     std::vector<SimulationEvent> consume_events();
 
     DockingSolution docking_solution() const;
+    bool suitable_port_exists(std::uint32_t ship_id, std::uint32_t station_id) const;
+    bool suitable_port_free(std::uint32_t ship_id, std::uint32_t station_id) const;
 
     std::optional<std::uint32_t> selected_target() const { return active_spacecraft().selected_target; }
     WeaponType selected_weapon() const { return active_spacecraft().selected_weapon; }
@@ -126,6 +130,13 @@ public:
         RouteCostMode mode = RouteCostMode::Balanced
     ) const;
     WarpCommandResult start_warp_route(const Route& route);
+    WarpCommandResult start_warp_route_for_ship(std::uint32_t ship_id, const Route& route,
+        bool automatic_replan = true);
+    RoutePreviewResult preview_known_routes_for_ship(
+        std::uint32_t ship_id, std::uint32_t source_beacon_id, std::uint32_t target_beacon_id,
+        const RouteGraph& known, travel::Resources resources,
+        RouteCostMode mode = RouteCostMode::Balanced
+    ) const;
 
 private:
     // Ограничивает длину вектора без изменения его направления
@@ -264,7 +275,8 @@ private:
     const Asteroid* find_asteroid(std::uint32_t id) const;
 
     DockClass required_dock_class(const Spacecraft& ship) const;
-    DockingSolution docking_solution_for(const Spacecraft& ship) const;
+    DockingSolution docking_solution_for(const Spacecraft& ship,
+        std::optional<std::uint32_t> station_id = {}) const;
 
     bool docking_port_reserved_by_other(
         const DockingReference& reference,

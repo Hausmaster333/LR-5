@@ -1,0 +1,91 @@
+#pragma once
+
+#include <agents/goap.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace agents {
+
+enum class ActionOutcome {
+    Succeeded,
+    Rejected,
+    Cancelled
+};
+
+enum class PlanProgress {
+    Idle,
+    Ready,
+    AwaitingResult,
+    Succeeded,
+    Replan
+};
+
+struct IssuedAction {
+    std::uint64_t token;
+    PlannedAction action;
+};
+
+class PlanExecution {
+    private:
+        std::vector<PlannedAction> path;
+        std::size_t next_index{};
+        std::uint64_t counter{};
+        std::optional<std::uint64_t> in_flight;
+        PlanProgress state{PlanProgress::Idle};
+        bool replan_at_boundary{};
+
+    public:
+        PlanProgress progress() const noexcept {
+            return state;
+        }
+
+        bool replace(std::vector<PlannedAction> next) noexcept {
+            if (in_flight) {
+                return false;
+            }
+            path = std::move(next);
+            next_index = 0;
+            replan_at_boundary = false;
+            state = path.empty() ? PlanProgress::Succeeded : PlanProgress::Ready;
+            return true;
+        }
+
+        void request_replan() noexcept {
+            if (in_flight) {
+                replan_at_boundary = true;
+            } else {
+                state = PlanProgress::Replan;
+            }
+        }
+
+        std::optional<IssuedAction> issue() {
+            if (state != PlanProgress::Ready || counter == std::numeric_limits<std::uint64_t>::max()) {
+                return std::nullopt;
+            }
+            IssuedAction issued{counter + 1U, path[next_index]};
+            in_flight = ++counter;
+            state = PlanProgress::AwaitingResult;
+            return issued;
+        }
+
+        bool confirm(std::uint64_t token, ActionOutcome outcome) noexcept {
+            if (in_flight != token) {
+                return false;
+            }
+            in_flight.reset();
+            if (outcome != ActionOutcome::Succeeded || replan_at_boundary) {
+                state = PlanProgress::Replan;
+                return true;
+            }
+            ++next_index;
+            state = next_index == path.size() ? PlanProgress::Succeeded : PlanProgress::Ready;
+            return true;
+        }
+};
+
+}

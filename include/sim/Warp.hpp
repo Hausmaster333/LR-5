@@ -30,6 +30,7 @@ enum class WarpIssue {
 struct WarpDrive {
     WarpState state{WarpState::Idle};
     WarpIssue issue{WarpIssue::None};
+    bool automatic_replan{true};
 
     double state_timer{0.0};
     travel::Tick phase_ticks{};

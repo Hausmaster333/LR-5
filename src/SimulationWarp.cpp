@@ -80,9 +80,38 @@ RoutePreviewResult Simulation::preview_warp_routes_to_beacon(
     return {true, {}, routes};
 }
 
+RoutePreviewResult Simulation::preview_known_routes_for_ship(
+    std::uint32_t ship_id, std::uint32_t source_beacon_id, std::uint32_t target_beacon_id,
+    const RouteGraph& known, travel::Resources resources, RouteCostMode mode
+) const {
+    // Здесь не читаем доступность мировых ворот: план строится по снимку корабля.
+    if (!find_spacecraft(ship_id)) {
+        return {false, "Корабль не найден", {}};
+    }
+    const auto* source = known.find_node_by_beacon(source_beacon_id);
+    const auto* target = known.find_node_by_beacon(target_beacon_id);
+    if (!source || !target || source == target) {
+        return {false, "Нет известного маршрута между разными маяками", {}};
+    }
+    auto routes = route_planner.find_routes(known, source->id, target->id, mode, 3, resources);
+    if (routes.empty()) {
+        return {false, "В проверенных вариантах маршрут не найден", {}};
+    }
+    return {true, {}, std::move(routes)};
+}
+
 // Запускает выбранный маршрут
 WarpCommandResult Simulation::start_warp_route(const Route& route) {
-    Spacecraft& ship = active_spacecraft();
+    return start_warp_route_for_ship(active_spacecraft().id, route);
+}
+
+WarpCommandResult Simulation::start_warp_route_for_ship(std::uint32_t ship_id, const Route& route,
+                                                       bool automatic_replan) {
+    auto* found = find_spacecraft(ship_id);
+    if (!found) {
+        return {false, "Корабль не найден"};
+    }
+    Spacecraft& ship = *found;
 
     if (!route_is_valid(route)) {
         return {false, "Маршрут повреждён или содержит недоступное ребро"};
@@ -122,6 +151,7 @@ WarpCommandResult Simulation::start_warp_route(const Route& route) {
 
     ship.warp_drive = {};
     ship.warp_drive.state = WarpState::Preparing;
+    ship.warp_drive.automatic_replan = automatic_replan;
     ship.warp_drive.route = route;
     ship.warp_drive.preparation_duration = warp_preparation_for(ship, route);
 
@@ -248,6 +278,11 @@ void Simulation::update_warp_drive(Spacecraft& ship) {
         }();
         if (!source || !destination || !source->jump_available || !destination->jump_available
             || !quote || !travel::can_pay({ship.fuel_mass, ship.warp_energy_j}, quote->metrics.use)) {
+            if (!warp.automatic_replan) {
+                warp = {};
+                warp.issue = WarpIssue::NoFeasibleRoute;
+                return;
+            }
             const auto* from = route_node_for_beacon(warp.route.beacon_ids[i]);
             const auto* to = route_node_for_beacon(warp.route.beacon_ids.back());
             const auto routes = warp.route.hybrid_profile

@@ -20,6 +20,7 @@ public:
     int run();
     int run_travel_demo();
     int run_world_demo(const std::filesystem::path& catalog_path);
+    int run_agents_demo();
 
 private:
     enum class StrategicMapLevel {

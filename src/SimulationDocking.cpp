@@ -52,7 +52,7 @@ void Simulation::resolve_docking_assists() {
             continue;
         }
 
-        const DockingSolution solution = docking_solution_for(ship);
+        const DockingSolution solution = docking_solution_for(ship, ship.docking_assist->station_id);
 
         if (solution.has_port && solution.can_dock) {
             latch_spacecraft(
@@ -307,12 +307,14 @@ bool Simulation::docking_port_reserved_by_other(
 }
 
 // Ищет ближайший свободный совместимый порт во всей системе корабля
-DockingSolution Simulation::docking_solution_for(const Spacecraft& ship) const {
+DockingSolution Simulation::docking_solution_for(const Spacecraft& ship,
+    std::optional<std::uint32_t> station_id) const {
     DockingSolution best;
     double best_distance = std::numeric_limits<double>::max();
     const DockClass required = required_dock_class(ship);
 
     for (const OrbitalStation& station : station_list) {
+        if (station_id && station.id != *station_id) continue;
         if (station.current_system_id != ship.current_system_id) {
             continue;
         }
@@ -371,8 +373,36 @@ DockingSolution Simulation::docking_solution_for(const Spacecraft& ship) const {
     return best;
 }
 
+bool Simulation::suitable_port_exists(std::uint32_t ship_id, std::uint32_t station_id) const {
+    const auto* ship = find_spacecraft(ship_id);
+    const auto* station = find_station(station_id);
+    if (!ship || !station || ship->current_system_id != station->current_system_id) return false;
+    const auto required = required_dock_class(*ship);
+    return std::ranges::any_of(station->ports, [&](const auto& port) {
+        return ship->length <= port.maximum_ship_length && dock_compatible(required, port.dock_class);
+    });
+}
+
+bool Simulation::suitable_port_free(std::uint32_t ship_id, std::uint32_t station_id) const {
+    const auto* ship = find_spacecraft(ship_id);
+    return ship && docking_solution_for(*ship, station_id).has_port;
+}
+
 DockingResult Simulation::try_toggle_docking() {
-    Spacecraft& ship = active_spacecraft();
+    return try_toggle_docking_for_ship(active_spacecraft().id);
+}
+
+DockingResult Simulation::try_toggle_docking_for_ship(std::uint32_t ship_id,
+    std::optional<std::uint32_t> station_id) {
+    auto* found = find_spacecraft(ship_id);
+    if (!found) {
+        return {false, false, "Spacecraft not found"};
+    }
+    Spacecraft& ship = *found;
+    if (station_id && ship.docking && *station_id != ship.docking->station_id) {
+        return {false, true, "Spacecraft is docked to another station"};
+    }
+
 
     if (!ship.alive()) {
         return {false, false, "Destroyed spacecraft cannot dock"};
@@ -401,7 +431,7 @@ DockingResult Simulation::try_toggle_docking() {
         return {true, false, "Soft capture disabled", false};
     }
 
-    const DockingSolution solution = docking_solution_for(ship);
+    const DockingSolution solution = docking_solution_for(ship, station_id);
 
     if (!solution.has_port) {
         return {false, false, "No compatible free port"};
