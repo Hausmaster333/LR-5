@@ -347,7 +347,19 @@ void Application::draw_hud() {
         ? "Варп-прыжок: " + std::string(warp_state_name(ship.warp_drive.state))
             + " " + fixed(warp_progress, 0) + "%"
         : "Варп-прыжок: IDLE";
-    line(warp_text, 11,
+    const auto warp_issue = [&]() -> const char* {
+        switch (ship.warp_drive.issue) {
+            case sim::WarpIssue::Cancelled: return "отменён до входа";
+            case sim::WarpIssue::ShipUnavailable: return "корабль недоступен";
+            case sim::WarpIssue::DepartureChanged: return "вход недоступен";
+            case sim::WarpIssue::NoFeasibleRoute: return "допустимый обход не найден";
+            case sim::WarpIssue::WaitingGate: return "ожидание ворот";
+            case sim::WarpIssue::WaitingExit: return "ожидание безопасного выхода";
+            case sim::WarpIssue::None: return nullptr;
+        }
+        return nullptr;
+    }();
+    line(warp_issue ? std::string("Варп-прыжок: ") + warp_issue : warp_text, 11,
          ship.warp_drive.active() ? sf::Color(95, 235, 255) : sf::Color(160, 175, 190));
     const sim::StarSystem* viewed_system = simulation_state.find_star_system(
         camera.viewed_system_id

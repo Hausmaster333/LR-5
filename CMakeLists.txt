@@ -13,7 +13,8 @@ if(NOT _multi_config AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Тип сборки по умолчанию" FORCE)
 endif()
 
-option(BUILD_SIMULATOR "Build the LR-5 simulator, physics tests and SFML" ON)
+option(BUILD_SIMULATOR "Build LR-5 simulation and physics tests" ON)
+option(BUILD_SIMULATOR_UI "Build the SFML front end when simulation is enabled" ON)
 option(ECS_BUILD_BENCHMARKS "Build the standalone ECS benchmark" OFF)
 option(SEARCH_BUILD_BENCHMARKS "Build the standalone routing benchmark" OFF)
 include(CTest)
@@ -74,6 +75,7 @@ if(BUILD_TESTING)
     add_library_test(search_model_tests search_core)
     add_library_test(search_traversal_tests search_core)
     add_library_test(search_yen_tests search_core)
+    add_library_test(travel_core_tests search_core)
     add_library_test(search_algorithms_header_tests search_core)
 
     # Каждый публичный заголовок проверяем в отдельной единице трансляции.
@@ -109,21 +111,23 @@ if(NOT BUILD_SIMULATOR)
     return()
 endif()
 
-include(FetchContent)
+if(BUILD_SIMULATOR_UI)
+    include(FetchContent)
 
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries" FORCE)
-set(SFML_BUILD_AUDIO OFF CACHE BOOL "" FORCE)
-set(SFML_BUILD_NETWORK OFF CACHE BOOL "" FORCE)
-set(SFML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(SFML_BUILD_DOC OFF CACHE BOOL "" FORCE)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries" FORCE)
+    set(SFML_BUILD_AUDIO OFF CACHE BOOL "" FORCE)
+    set(SFML_BUILD_NETWORK OFF CACHE BOOL "" FORCE)
+    set(SFML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SFML_BUILD_DOC OFF CACHE BOOL "" FORCE)
 
-FetchContent_Declare(
-    SFML
-    GIT_REPOSITORY https://github.com/SFML/SFML.git
-    GIT_TAG 2.6.2
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(SFML)
+    FetchContent_Declare(
+        SFML
+        GIT_REPOSITORY https://github.com/SFML/SFML.git
+        GIT_TAG 2.6.2
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(SFML)
+endif()
 
 add_library(sim_core STATIC
     src/Navigation.cpp
@@ -140,6 +144,7 @@ add_library(sim_core STATIC
     src/World.cpp
 )
 target_include_directories(sim_core PUBLIC include)
+target_link_libraries(sim_core PUBLIC search_core)
 
 if(MSVC)
     # /utf-8: исходники в UTF-8 без BOM, в строках есть русский текст —
@@ -149,24 +154,26 @@ else()
     target_compile_options(sim_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-add_executable(space_sim
-    src/Application.cpp
-    src/ApplicationCamera.cpp
-    src/ApplicationInput.cpp
-    src/ApplicationMap.cpp
-    src/ApplicationRendering.cpp
-    src/ApplicationUi.cpp
-)
-target_link_libraries(space_sim PRIVATE sim_core sfml-graphics sfml-window sfml-system)
+if(BUILD_SIMULATOR_UI)
+    add_executable(space_sim
+        src/Application.cpp
+        src/ApplicationCamera.cpp
+        src/ApplicationInput.cpp
+        src/ApplicationMap.cpp
+        src/ApplicationRendering.cpp
+        src/ApplicationUi.cpp
+    )
+    target_link_libraries(space_sim PRIVATE sim_core sfml-graphics sfml-window sfml-system)
 
-if(MSVC)
-    target_compile_options(space_sim PRIVATE /W4 /permissive- /utf-8)
-else()
-    target_compile_options(space_sim PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+    if(MSVC)
+        target_compile_options(space_sim PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(space_sim PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
 
-if(MINGW)
-    target_link_options(space_sim PRIVATE -static -static-libgcc -static-libstdc++)
+    if(MINGW)
+        target_link_options(space_sim PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
 endif()
 
 if(BUILD_TESTING)
@@ -178,17 +185,20 @@ if(BUILD_TESTING)
         target_compile_options(sim_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME physics_tests COMMAND sim_tests)
+    add_library_test(travel_sim_tests sim_core)
 
     add_ecs_program(ecs_orbit_tests tests/ecs_orbit_tests.cpp)
     target_link_libraries(ecs_orbit_tests PRIVATE sim_core)
     add_test(NAME ecs_orbit_tests COMMAND ecs_orbit_tests)
 endif()
 
-install(TARGETS space_sim RUNTIME DESTINATION . COMPONENT Runtime)
-install(FILES README.md DESTINATION . COMPONENT Runtime)
-install(FILES ${sfml_SOURCE_DIR}/license.md DESTINATION .
-        RENAME SFML_LICENSE.md COMPONENT Runtime)
-install(DIRECTORY assets DESTINATION . COMPONENT Runtime
-        FILES_MATCHING
-        PATTERN "*.png"
-        PATTERN "*_source.png" EXCLUDE)
+if(BUILD_SIMULATOR_UI)
+    install(TARGETS space_sim RUNTIME DESTINATION . COMPONENT Runtime)
+    install(FILES README.md DESTINATION . COMPONENT Runtime)
+    install(FILES ${sfml_SOURCE_DIR}/license.md DESTINATION .
+            RENAME SFML_LICENSE.md COMPONENT Runtime)
+    install(DIRECTORY assets DESTINATION . COMPONENT Runtime
+            FILES_MATCHING
+            PATTERN "*.png"
+            PATTERN "*_source.png" EXCLUDE)
+endif()

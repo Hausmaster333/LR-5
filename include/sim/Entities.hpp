@@ -78,6 +78,7 @@ struct Spacecraft { // Состояния одного корабля
     double dry_mass{28000.0}; // "Сухая" масса без топлива и БК, кг
     double fuel_mass{24000.0}; // Запас топлива, кг
     double maximum_fuel_mass{24000.0}; // Вместимость баков, кг
+    double warp_energy_j{1.0e9}; // Заряд отдельного накопителя варпа, Дж
 
     int standard_ammo{8};
     int homing_ammo{16};

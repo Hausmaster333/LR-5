@@ -162,39 +162,22 @@ const RouteNode* Simulation::route_node_for_beacon(std::uint32_t beacon_id) cons
 }
 
 bool Simulation::route_is_valid(const Route& route) const {
-    if (!route.success || route.beacon_ids.size() < 2) {
-        return false;
-    }
+    if (!route.success || route.beacon_ids.size() < 2
+        || route.node_ids.size() != route.beacon_ids.size()
+        || route.legs.size() != route.beacon_ids.size() - 1
+        || !travel::valid_quantity(route.total_estimated_time)) return false;
 
-    for (std::uint32_t beacon_id : route.beacon_ids) {
-        const NavigationBeacon* beacon = find_beacon(beacon_id);
-
-        if (!beacon || !beacon->jump_available) {
-            return false;
-        }
-    }
-
-    for (std::size_t index = 1; index < route.beacon_ids.size(); index++) {
-        const RouteNode* from = route_node_for_beacon(route.beacon_ids[index - 1]);
-        const RouteNode* to = route_node_for_beacon(route.beacon_ids[index]);
-
-        if (!from || !to) {
-            return false;
-        }
-
-        const bool edge_exists = std::any_of(
-            route_graph().edges().begin(),
-            route_graph().edges().end(),
-            [&](const RouteEdge& edge) {
-                return edge.available
-                    && edge.from_node_id == from->id
-                    && edge.to_node_id == to->id;
-            }
-        );
-
-        if (!edge_exists) {
-            return false;
-        }
+    for (std::size_t i = 0; i < route.legs.size(); ++i) {
+        const auto* edge = route_graph().find_edge(route.legs[i].edge);
+        const auto* from = route_node_for_beacon(route.beacon_ids[i]);
+        const auto* to = route_node_for_beacon(route.beacon_ids[i + 1]);
+        const auto* src = find_beacon(route.beacon_ids[i]);
+        const auto* dst = find_beacon(route.beacon_ids[i + 1]);
+        if (!edge || !from || !to || !src || !dst || !src->jump_available || !dst->jump_available
+            || edge->from_node_id != from->id || edge->to_node_id != to->id
+            || route.node_ids[i] != from->id || route.node_ids[i + 1] != to->id
+            || route.legs[i].from.value != from->id || route.legs[i].to.value != to->id
+            || !travel::TravelModel::estimate(travel_link(*edge), travel_profile(route.cost_mode))) return false;
     }
 
     return true;
@@ -711,6 +694,12 @@ void Simulation::initialize_navigation_graph(Universe& universe) {
         forward.distance_light_years = distance_light_years;
         forward.name = name;
         forward.type = type;
+        if (type == RouteEdgeType::Intergalactic) {
+            forward.gate_id = next_id();
+        } else {
+            forward.travel_use.energy_j = estimated_time * 1.0e6;
+        }
+
 
         RouteEdge backward = forward;
         backward.from_node_id = right_node->id;

@@ -1808,7 +1808,11 @@ void test_background_system_updates_and_warp_isolation() {
     simulation.cycle_active_spacecraft();
     const std::uint32_t observed_ship_id = simulation.active_spacecraft_id_value();
 
-    for (int step = 0; step < 12'000; step++) {
+    const auto tick_limit = !preview.routes.empty()
+        ? static_cast<int>((preview.routes.front().total_estimated_time
+            + 30.0 * preview.routes.front().legs.size()) * travel::ticks_per_second)
+        : 0;
+    for (int step = 0; step < tick_limit; step++) {
         const sim::Spacecraft* background_ship = simulation.find_spacecraft(traveling_ship_id);
 
         if (background_ship && background_ship->current_system_id == trappist->id) {
@@ -2315,7 +2319,11 @@ void test_solar_system_navigation_and_warp() {
         ? interstellar_simulation.start_warp_route(interstellar_preview.routes.front())
         : sim::WarpCommandResult{};
 
-    for (int step = 0; step < 12'000
+    const auto interstellar_tick_limit = !interstellar_preview.routes.empty()
+        ? static_cast<int>((interstellar_preview.routes.front().total_estimated_time
+            + 30.0 * interstellar_preview.routes.front().legs.size()) * travel::ticks_per_second)
+        : 0;
+    for (int step = 0; step < interstellar_tick_limit
          && interstellar_simulation.active_star_system().name != "TRAPPIST-1"; step++) {
         interstellar_simulation.step(sim::constants::fixed_time_step, {});
     }
@@ -2352,7 +2360,10 @@ void test_solar_system_navigation_and_warp() {
     const std::uint32_t next_beacon_id = preview.routes.front().beacon_ids[1];
     const sim::NavigationBeacon* next_beacon = simulation.find_beacon(next_beacon_id);
 
-    for (int step = 0; step < 2'400 && ship.warp_drive.current_route_index == 0; step++) {
+    const auto local_tick_limit = !preview.routes.empty() && !preview.routes.front().legs.empty()
+        ? preview.routes.front().legs.front().quote.metrics.duration + 30 * travel::ticks_per_second
+        : 0;
+    for (travel::Tick step = 0; step < local_tick_limit && ship.warp_drive.current_route_index == 0; step++) {
         simulation.step(sim::constants::fixed_time_step, {});
     }
 
@@ -2365,7 +2376,12 @@ void test_solar_system_navigation_and_warp() {
 } // namespace
 
 // Запускает все проверки
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--travel-only") {
+        test_warp_state_validation();
+        test_solar_system_navigation_and_warp();
+        return failure_count == 0 ? 0 : 1;
+    }
     test_velocity_verlet_orbits();
     test_pan_motion_and_step_determinism();
     test_orbital_stability_end_to_end();

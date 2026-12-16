@@ -102,6 +102,8 @@ public:
     const StarSystem& active_star_system() const;
     std::uint32_t active_star_system_id_value() const { return active_star_system_id; }
     const RouteGraph& route_graph() const;
+    bool set_warp_edge_status(graph::EdgeId id, bool open, bool allowed);
+    bool cancel_warp_route();
     const Route* active_route() const;
     const NavigationBeacon* find_beacon(std::uint32_t beacon_id) const;
     const StarSystem* find_star_system(std::uint32_t system_id) const;
@@ -187,7 +189,7 @@ private:
     void update_gravity_sources(); // Обновляет барицентрические положения Сатурна и Пана
     void update_universe();
     void update_warp_drives(double time_step);
-    void update_warp_drive(Spacecraft& ship, double time_step);
+    void update_warp_drive(Spacecraft& ship);
 
     void generate_asteroids();
     void generate_asteroids_for_system(std::uint32_t system_id, const Vec2& anchor);
@@ -299,6 +301,7 @@ private:
     Vec2 gravity_acceleration_at_time(const Vec2& position, double time, bool include_saturn, bool include_pan) const;
     const RouteNode* route_node_for_beacon(std::uint32_t beacon_id) const;
     bool route_is_valid(const Route& route) const;
+    bool route_edge_available(const RouteEdge& edge) const;
     void validate_world() const;
     bool execute_warp_segment(Spacecraft& ship);
 
@@ -320,6 +323,9 @@ private:
     std::uint32_t active_star_system_id{0};
     std::uint32_t saturn_body_id{0};
     std::uint32_t pan_body_id{0};
+    std::uint64_t warp_request_sequence{};
+    std::uint64_t warp_transit_sequence{};
+    long double warp_tick_fraction{};
     double simulation_time{0.0}; // с
     double last_time_step{constants::fixed_time_step}; // Последний физический шаг, с
     int score_value{0};

@@ -1,9 +1,13 @@
 #pragma once
 
 #include "sim/World.hpp"
+#include "travel/model.hpp"
+#include "graph/types.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -40,6 +44,10 @@ struct RouteEdge {
     std::string name;
     RouteEdgeType type{RouteEdgeType::Standard};
     bool available{true};
+    graph::EdgeId id{};
+    bool access_allowed{true};
+    std::uint32_t gate_id{};
+    travel::Resources travel_use;
 };
 
 struct Route {
@@ -50,6 +58,9 @@ struct Route {
     double total_estimated_time{0.0};
     double total_risk{0.0};
     double total_cost{0.0};
+    std::vector<travel::RouteLeg> legs;
+    RouteCostMode cost_mode{RouteCostMode::Balanced};
+    std::uint64_t graph_revision{};
 };
 
 struct RoutePreviewResult {
@@ -64,15 +75,21 @@ public:
     void add_node(const RouteNode& node);
     void add_edge(const RouteEdge& edge);
 
+    std::uint64_t revision() const { return graph_revision; }
+
     const std::vector<RouteNode>& nodes() const { return route_nodes; }
     const std::vector<RouteEdge>& edges() const { return route_edges; }
 
     const RouteNode* find_node(std::uint32_t node_id) const;
+    const RouteEdge* find_edge(graph::EdgeId id) const;
+    bool set_edge_status(graph::EdgeId id, bool open, bool allowed);
     const RouteNode* find_node_by_beacon(std::uint32_t beacon_id) const;
 
 private:
     std::vector<RouteNode> route_nodes;
     std::vector<RouteEdge> route_edges;
+    std::uint32_t next_edge_id{};
+    std::uint64_t graph_revision{};
 };
 
 class RoutePlanner {
@@ -88,9 +105,14 @@ public:
         std::uint32_t start_node_id,
         std::uint32_t target_node_id,
         RouteCostMode mode = RouteCostMode::Balanced,
-        std::size_t maximum_routes = 3
+        std::size_t maximum_routes = 3,
+        travel::Resources available = {std::numeric_limits<double>::max(), std::numeric_limits<double>::max()},
+        const std::function<bool(const RouteEdge&)>& allow_edge = {}
     ) const;
 };
+
+travel::Link travel_link(const RouteEdge& edge);
+travel::Profile travel_profile(RouteCostMode mode);
 
 struct NavigationNetwork {
     RouteGraph route_graph;

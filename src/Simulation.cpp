@@ -21,6 +21,9 @@ void Simulation::reset(std::uint32_t seed) {
     next_entity_id = 1;
     active_spacecraft_id = 0;
     simulation_time = 0.0;
+    warp_request_sequence = 0;
+    warp_transit_sequence = 0;
+    warp_tick_fraction = 0;
     last_time_step = constants::fixed_time_step;
     score_value = 0;
 

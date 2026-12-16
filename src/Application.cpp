@@ -9,6 +9,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 sf::String Application::utf8(const std::string& value) {
@@ -141,6 +142,62 @@ int Application::run() {
             + (should_show_panel ? 5.0 : -5.0) * frame_time, 0.0, 1.0);
         render();
     }
+    return 0;
+}
+
+// Воспроизводит штатный предпросмотр/подтверждение и рисует фазы перелёта.
+int Application::run_travel_demo() {
+    auto fail = [](const char* reason) {
+        std::cerr << "Travel demo: " << reason << '\n';
+        return 1;
+    };
+    auto& ship = simulation_state.active_spacecraft();
+    if (ship.docked()) simulation_state.try_toggle_docking();
+    simulation_state.asteroids().clear();
+    const auto& beacons = simulation_state.active_star_system().navigation_beacons;
+    const auto from = std::find_if(beacons.begin(), beacons.end(), [](const auto& beacon) {
+        return beacon.name == "Earth: beacon 1";
+    });
+    const auto to = std::find_if(beacons.begin(), beacons.end(), [](const auto& beacon) {
+        return beacon.name == "Saturn: beacon 1";
+    });
+    if (from == beacons.end() || to == beacons.end()) return fail("missing demo beacons");
+    ship.body.position = ship.previous_position = from->body.position;
+    ship.body.velocity = from->body.velocity;
+    auto preview = simulation_state.preview_warp_routes_to_beacon(to->id, sim::RouteCostMode::Fast);
+    if (!preview.success) return fail("preview failed");
+    pending_routes = std::move(preview.routes);
+    pending_target_beacon = to->id;
+    const auto direct = std::find_if(pending_routes.begin(), pending_routes.end(), [](const auto& route) {
+        return route.legs.size() == 1;
+    });
+    if (direct == pending_routes.end()) return fail("no explicit direct route");
+    const auto chosen = direct->legs.front();
+    select_pending_route(static_cast<std::size_t>(direct - pending_routes.begin()));
+    follow_ship();
+    render();
+    const auto before = ship.warp_energy_j;
+    confirm_pending_route();
+    if (!ship.warp_drive.active()) return fail("confirmation did not start");
+    const auto deadline = chosen.quote.metrics.duration + 40 * travel::ticks_per_second;
+    for (travel::Tick i = 0; i < deadline && ship.warp_drive.current_route_index == 0; ++i) {
+        simulation_state.step(sim::constants::fixed_time_step, {});
+        if (i % travel::ticks_per_second == 0) {
+            process_events();
+            if (!window.isOpen()) return fail("window closed before arrival");
+            follow_ship();
+            render();
+        }
+    }
+    if (ship.warp_drive.current_route_index != 1 || ship.warp_drive.route.legs.front().edge != chosen.edge
+        || ship.warp_energy_j != before - chosen.quote.metrics.use.energy_j) {
+        return fail("arrival, exact edge or debit did not match");
+    }
+    follow_ship();
+    render();
+    std::cout << "Travel demo: arrived, EdgeId=" << chosen.edge.value
+              << ", energy_j=" << chosen.quote.metrics.use.energy_j << '\n';
+    window.close();
     return 0;
 }
 
@@ -290,7 +347,8 @@ int main(int argument_count, char* arguments[]) {
             ? arguments[0]
             : "space_sim";
         Application application(executable_path);
-        return application.run();
+        return argument_count == 2 && std::string(arguments[1]) == "--travel-demo"
+            ? application.run_travel_demo() : application.run();
     } catch (const std::exception& error) {
         std::cerr << "Fatal error: " << error.what() << '\n';
         return 1;

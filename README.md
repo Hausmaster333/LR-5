@@ -494,6 +494,24 @@ int main() {
 [Контракт и исходы](docs/algorithms/GRAPH_CORE.md#adr-049) ·
 [воспроизвести сравнительные замеры](docs/research/BENCHMARKS.md#routing-m1-benchmark).
 
+## Проверка Travel Core M2
+
+Для сценария Солнечной системы без запуска окна, но через настоящий
+`Simulation::preview_warp_routes_to_beacon`, `start_warp_route` и `step`:
+
+```sh
+cmake -S . -B build-m2 -DBUILD_SIMULATOR=ON -DBUILD_SIMULATOR_UI=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-m2 --parallel
+ctest --test-dir build-m2 -R 'travel_.*_tests' --output-on-failure
+```
+
+Обычная графическая сборка остаётся по умолчанию. Команда `space_sim --travel-demo`
+открывает окно, показывает варианты, подтверждает прямое ребро через штатный
+обработчик UI и выходит с кодом 0 только после прибытия и проверки списания. Стоимость в списке
+альтернатив не равна времени; прогноз длительности относится к транзиту
+и не включает время подхода, подготовки и ожидания свободного выхода.
+[Политика исполнения и закрытия](docs/domain/TRAVEL.md#adr-050).
+
 ## Сборка в Windows
 
 ```powershell

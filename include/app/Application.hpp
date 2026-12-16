@@ -18,6 +18,7 @@ public:
     explicit Application(const std::filesystem::path& executable_path);
 
     int run();
+    int run_travel_demo();
 
 private:
     enum class StrategicMapLevel {

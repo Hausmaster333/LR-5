@@ -1,0 +1,51 @@
+#include "travel/executor.hpp"
+
+#include "graph_test_support.hpp"
+
+#include <utility>
+
+int main() {
+    return graph_tests::run([] {
+        using namespace travel;
+        using graph_tests::expect;
+        Network network;
+        const auto a = network.add_vertex();
+        const auto b = network.add_vertex();
+        const auto gate = network.add_edge(a, b, {Passage::Gate, 1, true, true, {120, {}, 0}});
+        const auto corridor = network.add_edge(a, b, {Passage::Corridor, 0, true, true, {60, {0, 5}, 0}});
+        const auto low = plan(network, a, b, {}, {0, 4}, 0, 2);
+        expect(low.routes.size() == 1 && low.routes[0].legs[0].edge == gate, "resource-feasible alternative");
+        const auto rich = plan(network, a, b, {}, {0, 8}, 0, 2);
+        expect(rich.routes.size() == 2 && rich.routes[0].legs[0].edge == corridor, "exact parallel edge");
+
+        Executor executor;
+        for (ShipId id = 1; id <= 4; ++id) expect(executor.add_ship(id, a, {0, 8}), "ship registered");
+        const auto leg = low.routes[0].legs[0];
+        expect(executor.request(network, 2, leg, {}) == Outcome::Waiting, "first arrival in queue");
+        expect(executor.request(network, 1, leg, {}) == Outcome::Waiting, "second arrival in queue");
+        const auto admitted = executor.admit(network, 10);
+        expect(admitted.size() == 1 && admitted[0] == std::pair{ShipId{2}, Outcome::Accepted}, "FIFO one slot");
+        const auto active = executor.ship(2).transit->id;
+        expect(executor.arrive(2, active, 130, false) == Outcome::Waiting, "unsafe exit waits");
+        expect(executor.admit(network, 130).empty(), "slot held during unsafe exit");
+        network.edge(gate).open = false;
+        const auto denied = executor.admit(network, 130);
+        expect(denied.size() == 1 && denied[0] == std::pair{ShipId{1}, Outcome::Replan}, "closure rejects waiter");
+        expect(executor.arrive(2, active, 131, true) == Outcome::Arrived
+            && executor.ship(2).position == b, "closure does not cancel active transit");
+        expect(executor.arrive(2, active, 131, true) == Outcome::Ignored, "duplicate is idempotent");
+        expect(executor.ship(1).resources.energy_j == 8, "no debit when denied");
+
+        const auto fallback = rich.routes[0].legs[0];
+        expect(executor.request(network, 3, fallback, {}) == Outcome::Waiting, "corridor requested");
+        expect(executor.cancel(3) && executor.admit(network, 132).empty(), "cancel before admission");
+        expect(executor.ship(3).resources.energy_j == 8, "cancel does not debit");
+        expect(executor.request(network, 3, fallback, {}) == Outcome::Waiting, "corridor requested again");
+        expect(executor.admit(network, 133)[0].second == Outcome::Accepted, "corridor accepted");
+        const auto flight = executor.ship(3).transit->id;
+        expect(executor.ship(3).resources.energy_j == 3, "debit on admission");
+        expect(executor.arrive(3, flight, 193, false) == Outcome::Waiting
+            && executor.arrive(3, flight, 194, true) == Outcome::Arrived
+            && executor.ship(3).resources.energy_j == 3, "retry does not debit");
+    });
+}
