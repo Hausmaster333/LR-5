@@ -205,7 +205,7 @@ RoutePreviewResult Simulation::preview_known_hybrid_for_ship(
 RoutePreviewResult Simulation::plan_hybrid_warp(const Spacecraft& ship, std::uint32_t from,
     std::uint32_t to, worldgen::HybridProfile profile, const RouteGraph* knowledge,
     std::optional<travel::Resources> available, search::SearchLimits limits) const {
-    const auto& graph = knowledge ? *knowledge : route_graph();
+    const auto graph = knowledge ? *knowledge : live_navigation_for_ship(ship.id);
     constexpr double local_unit = 1.0e6;
     std::vector<worldgen::WarpNode> nodes;
     for (const auto& galaxy : universe_state.galaxies)

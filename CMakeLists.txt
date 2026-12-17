@@ -80,13 +80,15 @@ if(BUILD_TESTING)
     add_library_test(travel_core_tests search_core)
     add_library_test(agents_core_tests search_core)
     add_library_test(civilian_approach_tests search_core)
+    add_library_test(factions_core_tests search_core)
     add_library_test(search_algorithms_header_tests search_core)
 
     # Каждый публичный заголовок проверяем в отдельной единице трансляции.
     add_library(search_headers OBJECT)
     target_link_libraries(search_headers PRIVATE search_core)
     foreach(header IN ITEMS containers/binary_heap search/types search/concepts
-            search/graph_search search/graph_traversal search/search_solver search/algorithms search/search)
+            search/graph_search search/graph_traversal search/search_solver search/algorithms search/search
+            factions/model factions/influence)
         set(source "${CMAKE_CURRENT_BINARY_DIR}/headers/${header}.cpp")
         file(GENERATE OUTPUT "${source}" CONTENT "#include <${header}.hpp>\n")
         target_sources(search_headers PRIVATE "${source}")
@@ -151,6 +153,7 @@ add_library(sim_core STATIC
     src/agent_simulation.cpp
     src/SimulationWorld.cpp
     src/simulation_generation.cpp
+    src/simulation_factions.cpp
     src/World.cpp
 )
 target_include_directories(sim_core PUBLIC include)

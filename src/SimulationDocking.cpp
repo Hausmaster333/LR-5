@@ -72,7 +72,7 @@ void Simulation::apply_docking_assist(Spacecraft& ship) {
     const DockingReference reference = *ship.docking_assist;
     OrbitalStation* station = find_station(reference.station_id);
 
-    if (!station
+    if (!station || !station_access_for_ship(ship.id, reference.station_id)
         || station->current_system_id != ship.current_system_id) {
         ship.docking_assist.reset();
         return;
@@ -314,6 +314,7 @@ DockingSolution Simulation::docking_solution_for(const Spacecraft& ship,
     const DockClass required = required_dock_class(ship);
 
     for (const OrbitalStation& station : station_list) {
+        if (!station_access_for_ship(ship.id, station.id)) continue;
         if (station_id && station.id != *station_id) continue;
         if (station.current_system_id != ship.current_system_id) {
             continue;

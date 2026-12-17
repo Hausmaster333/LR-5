@@ -1,4 +1,5 @@
 #include "sim/Navigation.hpp"
+#include <cmath>
 
 #include "travel/planner.hpp"
 
@@ -49,6 +50,19 @@ const RouteEdge* RouteGraph::find_edge(graph::EdgeId id) const {
     const auto offset = id.value - route_edges.front().id.value;
     return offset < route_edges.size() ? &route_edges[offset] : nullptr;
 }
+
+bool RouteGraph::set_edge_snapshot(graph::EdgeId id, bool open, bool allowed, double risk) {
+    if (!std::isfinite(risk) || risk < 0.0 || !find_edge(id)) return false;
+    auto& edge = route_edges[id.value - route_edges.front().id.value];
+    if (edge.risk != risk || edge.available != open || edge.access_allowed != allowed) {
+        edge.risk = risk;
+        edge.available = open;
+        edge.access_allowed = allowed;
+        ++graph_revision;
+    }
+    return true;
+}
+
 
 bool RouteGraph::set_edge_status(graph::EdgeId id, bool open, bool allowed) {
     const auto* existing = find_edge(id);

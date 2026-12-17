@@ -215,6 +215,13 @@ void station_repair_and_queue() {
     require(agents.add_service({station->id, beacon, 40, 100}), "register fuel and repair");
     require(agents.assign(first_id, {41, agents::Role::Cargo, beacon, {beacon}}, beacon), "repair task");
     require(agents.assign(second_id, {42, agents::Role::Cargo, beacon, {beacon}}, beacon), "fuel task");
+    world.set_ship_faction(first_id, 1);
+    world.set_ship_faction(second_id, 2);
+    world.set_station_policy(station->id, {factions::AccessPolicy::Allied, 1});
+    world.diplomacy().set_allied(1, 2, true);
+    require(world.station_access_for_ship(first_id, station->id)
+        && world.station_access_for_ship(second_id, station->id), "station grants asymmetric traffic");
+
     bool approach = false;
     bool dock = false;
     travel::Tick tick = 0;
@@ -234,12 +241,17 @@ void station_repair_and_queue() {
             "agent must approach, dock and repair through physical station");
     require(world.find_spacecraft(second_id)->fuel_mass == 10.0,
             "waiting ship must not gain fuel while repair occupies port");
+    world.set_station_policy(station->id, {factions::AccessPolicy::Closed, 1});
+    require(!world.station_access_for_ship(second_id, station->id)
+        && world.find_spacecraft(first_id)->docked(), "revocation closes new dock, not existing mooring");
     require(agents.request_control(first_id, agents::Controller::Player), "take control for explicit undock");
     agents.tick(++tick);
     const auto permit = agents.inspect(first_id)->control.permit();
     require(agents.manual_docking(first_id, permit), "queue manual release of the physical port");
     agents.tick(++tick);
     world.step(sim::constants::fixed_time_step, {});
+    world.set_station_policy(station->id, {factions::AccessPolicy::Allied, 1});
+
     require(!world.find_spacecraft(first_id)->docked(), "the shared port has actually been released");
     for (const auto deadline = tick + 14000; tick < deadline &&
         world.find_spacecraft(second_id)->fuel_mass < 50.0; ) {

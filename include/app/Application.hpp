@@ -21,6 +21,7 @@ public:
 
     int run(bool civilian_session = false, bool smoke = false);
     int run_travel_demo();
+    int run_factions_demo();
     int run_world_demo(const std::filesystem::path& catalog_path);
     int run_agents_demo();
 

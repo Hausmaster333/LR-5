@@ -38,6 +38,13 @@ void Simulation::reset(std::uint32_t seed) {
     event_queue.clear();
     ship_telemetry = {};
     universe_state = {};
+    faction_diplomacy = {};
+    passage_permits = {};
+    ship_factions.clear();
+    system_controllers.clear();
+    gate_policies.clear();
+    edge_policies.clear();
+    station_policies.clear();
     solar_system_id = 0;
     active_star_system_id = 0;
     saturn_body_id = 0;

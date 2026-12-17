@@ -35,9 +35,12 @@ set(allowed_external_identifiers
     setScale
     setSmooth
     setString
+    setTitle
     setKeyRepeatEnabled
     setVerticalSyncEnabled
     setView
+    # Стандартный метод numeric_limits.
+    quiet_NaN
     # Имена внешних DOM/SVG API в автономном учебном HTML-демо.
     viewBox
     querySelectorAll

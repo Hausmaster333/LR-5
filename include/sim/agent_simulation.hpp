@@ -69,6 +69,7 @@ class AgentSimulation final : private agents::AgentDomain {
             std::vector<agents::Contact> contacts;
             std::vector<std::uint32_t> blocked_objectives;
             std::map<std::uint32_t, ServiceNotice> known_services;
+            std::map<std::uint32_t, std::pair<bool, double>> known_edge_policy;
             std::uint64_t revision{1};
             std::optional<agents::IssuedAction> pending;
             std::uint64_t service_ticket{};
@@ -81,6 +82,7 @@ class AgentSimulation final : private agents::AgentDomain {
             std::uint64_t last_progress{};
             std::map<std::uint32_t, std::uint64_t> denied_access;
             bool deferred_navigation{};
+            bool route_cost_changed{};
             std::optional<std::pair<std::size_t, std::uint64_t>> route_repair_attempt;
             WarpIssue refusal{WarpIssue::None};
         };

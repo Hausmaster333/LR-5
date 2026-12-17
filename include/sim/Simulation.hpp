@@ -1,5 +1,8 @@
 #pragma once
 
+#include "factions/influence.hpp"
+#include <map>
+
 #include "sim/Entities.hpp"
 #include "sim/Navigation.hpp"
 #include "sim/Station.hpp"
@@ -146,7 +149,29 @@ public:
         worldgen::HybridProfile profile, search::SearchLimits limits
     ) const;
 
+    factions::Diplomacy& diplomacy() noexcept { return faction_diplomacy; }
+    factions::Permits& faction_permits() noexcept { return passage_permits; }
+    void set_ship_faction(std::uint32_t ship, factions::FactionId faction);
+    void set_edge_policy(graph::EdgeId edge, factions::AccessRule rule);
+    void set_gate_policy(std::uint32_t gate, factions::AccessRule rule);
+    void set_station_policy(std::uint32_t station, factions::AccessRule rule);
+    void set_system_controller(std::uint32_t system, factions::FactionId faction);
+    bool edge_access_for_ship(std::uint32_t ship, const RouteEdge& edge) const;
+    bool station_access_for_ship(std::uint32_t ship, std::uint32_t station) const;
+    factions::InfluenceField faction_influence(std::span<const factions::InfluenceSource> sources, double lambda) const;
+    double edge_risk_for_ship(std::uint32_t ship, const RouteEdge& edge) const;
+
 private:
+    factions::Diplomacy faction_diplomacy;
+    factions::Permits passage_permits;
+    std::map<std::uint32_t, factions::FactionId> ship_factions;
+    std::map<std::uint32_t, factions::FactionId> system_controllers;
+    std::map<std::uint32_t, factions::AccessRule> gate_policies;
+    std::map<std::uint32_t, factions::AccessRule> edge_policies;
+    std::map<std::uint32_t, factions::AccessRule> station_policies;
+    std::optional<factions::FactionId> ship_faction(std::uint32_t ship) const;
+    RouteGraph live_navigation_for_ship(std::uint32_t ship) const;
+
     // Ограничивает длину вектора без изменения его направления
     static Vec2 limited(const Vec2& value, double maximum_length);
     // Возвращает угол направления относительно мировой оси X

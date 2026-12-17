@@ -23,6 +23,15 @@ int main() {
             && alternatives[0].legs[0].edge == graph.edges()[1].id,
             "production adapter disambiguates identical beacon pairs by exact EdgeId");
 
+        expect(graph.set_edge_snapshot(graph.edges()[1].id, true, true, 100000.0),
+            "apply actor-specific hazard to an edge snapshot");
+        const auto safer = sim::RoutePlanner{}.find_routes(graph, 10, 20, sim::RouteCostMode::Safe, 2);
+        expect(safer.size() == 2 && safer.front().legs.front().edge == graph.edges()[0].id &&
+            safer.back().legs.front().quote.metrics.duration == alternatives.front().legs.front().quote.metrics.duration &&
+            safer.back().legs.front().quote.metrics.use.energy_j ==
+                alternatives.front().legs.front().quote.metrics.use.energy_j,
+            "context changes order but does not change physical time or energy");
+
         sim::Simulation simulation(871);
         simulation.asteroids().clear();
         if (simulation.active_spacecraft().docked()) simulation.try_toggle_docking();
@@ -116,5 +125,49 @@ int main() {
         expect(traveler.warp_drive.active() && traveler.warp_drive.route.legs[0].edge != closed
             && traveler.warp_drive.route.beacon_ids.back() == saturn->id, "remaining route replanned");
         expect(traveler.warp_energy_j == before_replan, "rejected first segment not debited");
+
+        sim::Simulation factions_sim(871);
+        factions_sim.asteroids().clear();
+        if (factions_sim.active_spacecraft().docked()) factions_sim.try_toggle_docking();
+        auto& citizen = factions_sim.active_spacecraft();
+        const auto* start = factions_sim.find_beacon(earth->id);
+        citizen.body.position = start->body.position;
+        citizen.previous_position = start->body.position;
+        citizen.body.velocity = start->body.velocity;
+        const auto public_routes = factions_sim.preview_warp_routes_to_beacon(saturn->id, sim::RouteCostMode::Fast);
+        expect(public_routes.success && public_routes.routes.front().legs.size() == 1, "public direct route");
+        const auto direct_route = public_routes.routes.front();
+        const auto direct_edge = direct_route.legs.front().edge;
+        factions_sim.set_ship_faction(citizen.id, 1);
+        factions_sim.set_edge_policy(direct_edge, {factions::AccessPolicy::OwnerOnly, 2});
+        factions_sim.diplomacy().set_relationship(1, 2, 100);
+        const auto other_routes = factions_sim.preview_warp_routes_to_beacon(saturn->id, sim::RouteCostMode::Fast);
+        expect(other_routes.success && other_routes.routes.front().legs.front().edge != direct_edge,
+            "positive relationship cannot open owner-only edge");
+        factions_sim.set_ship_faction(citizen.id, 2);
+        expect(factions_sim.start_warp_route(direct_route).success, "owner can start existing quote");
+        for (int i = 0; i < 2400 && citizen.warp_drive.state != sim::WarpState::Opening; ++i)
+            factions_sim.step(sim::constants::fixed_time_step, {});
+        expect(citizen.warp_drive.state == sim::WarpState::Opening, "reached live entry check");
+        const double before_refusal = citizen.warp_energy_j;
+        factions_sim.set_edge_policy(direct_edge, {factions::AccessPolicy::Closed, 2});
+        for (int i = 0; i < 2400 && citizen.warp_drive.active() &&
+            citizen.warp_drive.route.legs.front().edge == direct_edge; ++i)
+            factions_sim.step(sim::constants::fixed_time_step, {});
+        expect(citizen.warp_drive.active() && citizen.warp_drive.route.legs.front().edge != direct_edge
+            && citizen.warp_energy_j == before_refusal, "revocation repairs route before debit");
+        expect(factions_sim.cancel_warp_route(), "cancel not-yet-admitted alternative");
+        factions_sim.set_edge_policy(direct_edge, {factions::AccessPolicy::OwnerOnly, 2});
+        expect(factions_sim.start_warp_route(direct_route).success, "restored explicit grant");
+        for (int i = 0; i < 2400 && citizen.warp_drive.state != sim::WarpState::Transit; ++i)
+            factions_sim.step(sim::constants::fixed_time_step, {});
+        expect(citizen.warp_drive.state == sim::WarpState::Transit, "admitted before later revocation");
+        const double after_admission = citizen.warp_energy_j;
+        factions_sim.set_edge_policy(direct_edge, {factions::AccessPolicy::Closed, 2});
+        for (travel::Tick i = 0, deadline = citizen.warp_drive.transit_ticks + 2400;
+            i < deadline && citizen.warp_drive.state == sim::WarpState::Transit; ++i)
+            factions_sim.step(sim::constants::fixed_time_step, {});
+        expect(citizen.warp_drive.current_route_index == 1 && citizen.warp_energy_j == after_admission,
+            "revocation cannot interrupt accepted transit or charge a second time");
     });
 }

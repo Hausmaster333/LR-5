@@ -94,6 +94,7 @@ public:
 
     const RouteNode* find_node(std::uint32_t node_id) const;
     const RouteEdge* find_edge(graph::EdgeId id) const;
+    bool set_edge_snapshot(graph::EdgeId id, bool open, bool allowed, double risk);
     bool set_edge_status(graph::EdgeId id, bool open, bool allowed);
     const RouteNode* find_node_by_beacon(std::uint32_t beacon_id) const;
 

@@ -65,7 +65,7 @@ RoutePreviewResult Simulation::preview_warp_routes_to_beacon(
     }
 
     std::vector<Route> routes = route_planner.find_routes(
-        route_graph(),
+        live_navigation_for_ship(ship.id),
         source_node->id,
         target_node->id,
         mode,
@@ -158,7 +158,7 @@ WarpCommandResult Simulation::start_warp_route_for_ship(std::uint32_t ship_id, c
     if (!automatic_replan) {
         if (const auto* edge = route_graph().find_edge(route.legs.front().edge)) {
             if (!edge->available) return {false, "Переход закрыт", WarpIssue::GateClosed};
-            if (!edge->access_allowed) return {false, "Нет допуска", WarpIssue::AccessDenied};
+            if (!edge_access_for_ship(ship.id, *edge)) return {false, "Нет допуска", WarpIssue::AccessDenied};
         }
         if (!travel::can_pay({ship.fuel_mass, ship.warp_energy_j}, route.legs.front().quote.metrics.use))
             return {false, "Недостаточно ресурсов", WarpIssue::InsufficientResources};
@@ -284,7 +284,12 @@ void Simulation::update_warp_drive(Spacecraft& ship) {
         const auto* source = find_beacon(warp.route.beacon_ids[i]);
         const auto* destination = find_beacon(warp.route.beacon_ids[i + 1]);
         const auto quote = [&]() -> std::optional<travel::Quote> {
-            if (edge) return travel::TravelModel::estimate(travel_link(*edge), travel_profile(warp.route.cost_mode));
+            if (edge) {
+                if (!edge_access_for_ship(ship.id, *edge)) return std::nullopt;
+                auto link = travel_link(*edge);
+                link.metrics.hazard = edge_risk_for_ship(ship.id, *edge);
+                return travel::TravelModel::estimate(link, travel_profile(warp.route.cost_mode));
+            }
             const auto* implicit = warp.route.implicit_at(i);
             if (!implicit || !warp.route.hybrid_profile) return std::nullopt;
             const auto caps = implicit->scale == worldgen::WarpScale::Local
@@ -298,7 +303,7 @@ void Simulation::update_warp_drive(Spacecraft& ship) {
             || !quote || !travel::can_pay({ship.fuel_mass, ship.warp_energy_j}, quote->metrics.use)) {
             if (!warp.automatic_replan) {
                 const auto issue = edge && !edge->available ? WarpIssue::GateClosed :
-                    edge && !edge->access_allowed ? WarpIssue::AccessDenied :
+                    edge && !edge_access_for_ship(ship.id, *edge) ? WarpIssue::AccessDenied :
                     quote && !travel::can_pay({ship.fuel_mass, ship.warp_energy_j}, quote->metrics.use) ?
                         WarpIssue::InsufficientResources : WarpIssue::NoFeasibleRoute;
                 warp = {};
@@ -310,7 +315,7 @@ void Simulation::update_warp_drive(Spacecraft& ship) {
             const auto routes = warp.route.hybrid_profile
                 ? plan_hybrid_warp(ship, warp.route.beacon_ids[i], warp.route.beacon_ids.back(),
                     *warp.route.hybrid_profile).routes
-                : from && to ? route_planner.find_routes(route_graph(), from->id, to->id, warp.route.cost_mode,
+                : from && to ? route_planner.find_routes(live_navigation_for_ship(ship.id), from->id, to->id, warp.route.cost_mode,
                     1, {ship.fuel_mass, ship.warp_energy_j},
                     [&](const RouteEdge& candidate) { return route_edge_available(candidate); })
                 : std::vector<Route>{};
