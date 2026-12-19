@@ -12,6 +12,7 @@ file(GLOB_RECURSE project_files
 set(allowed_external_identifiers
     asSeconds
     fromUtf8
+    toUtf8
     getLocalBounds
     getRadius
     getSize

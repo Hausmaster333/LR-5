@@ -428,7 +428,10 @@ bool Application::load_texture(sf::Texture& texture, const std::string& name) {
 
 // Загружает шрифт и спрайты
 void Application::load_assets() {
-    const std::array<std::filesystem::path, 5> fonts{
+    const std::array<std::filesystem::path, 8> fonts{
+        executable_directory / "assets" / "GolosText.ttf",
+        executable_directory / ".." / "assets" / "GolosText.ttf",
+        std::filesystem::path("assets") / "GolosText.ttf",
         executable_directory / "assets" / "DejaVuSans.ttf",
         std::filesystem::path("assets") / "DejaVuSans.ttf",
         "C:/Windows/Fonts/segoeui.ttf",

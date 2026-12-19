@@ -156,6 +156,8 @@ public:
     void set_gate_policy(std::uint32_t gate, factions::AccessRule rule);
     void set_station_policy(std::uint32_t station, factions::AccessRule rule);
     void set_system_controller(std::uint32_t system, factions::FactionId faction);
+    std::optional<factions::FactionId> gate_owner(const RouteEdge& edge) const;
+    std::optional<factions::FactionId> system_controller(std::uint32_t system) const;
     bool edge_access_for_ship(std::uint32_t ship, const RouteEdge& edge) const;
     bool station_access_for_ship(std::uint32_t ship, std::uint32_t station) const;
     factions::InfluenceField faction_influence(std::span<const factions::InfluenceSource> sources, double lambda) const;

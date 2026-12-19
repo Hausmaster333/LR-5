@@ -177,6 +177,9 @@ if(BUILD_SIMULATOR_UI)
         src/ApplicationMap.cpp
         src/ApplicationRendering.cpp
         src/ApplicationUi.cpp
+        src/application_navigation_ui.cpp
+        src/application_pilot_ui.cpp
+        src/application_observer_ui.cpp
     )
     target_link_libraries(space_sim PRIVATE sim_core sfml-graphics sfml-window sfml-system)
 
@@ -218,5 +221,7 @@ if(BUILD_SIMULATOR_UI)
     install(DIRECTORY assets DESTINATION . COMPONENT Runtime
             FILES_MATCHING
             PATTERN "*.png"
+            PATTERN "GolosText.ttf"
+            PATTERN "GolosText-OFL.txt"
             PATTERN "*_source.png" EXCLUDE)
 endif()

@@ -22,6 +22,7 @@ void Application::render() {
 
     if (show_strategic_map) {
         draw_strategic_map();
+        draw_route_focus();
     } else {
         draw_celestial_bodies();
         if (solar_local) {
@@ -47,14 +48,19 @@ void Application::render() {
     if (diagnostics_visible && !show_strategic_map) {
         draw_debug_world_overlay();
     }
-    // Интерфейс всегда остается поверх игрового мира
-    if (!show_strategic_map) {
+    // Лабораторные подробности вызываются отдельно от игрового слоя.
+    if (observer_mode != ObserverMode::Off) {
+        draw_observer_ui();
+    } else if (show_strategic_map) {
+        draw_navigation_ui();
+    } else if (diagnostics_visible || help_visible) {
         draw_radar();
+        draw_hud();
+        draw_missile_panel();
+    } else {
+        draw_pilot_ui();
     }
-    draw_hud();
-    draw_missile_panel();
-    draw_route_preview_panel();
-    draw_civilian_inspector();
+    if (observer_mode == ObserverMode::Off) draw_route_preview_panel();
     window.display();
 }
 

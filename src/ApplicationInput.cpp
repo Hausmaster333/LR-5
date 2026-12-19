@@ -13,6 +13,7 @@
 
 // Считывает управление двигателями
 sim::ControlState Application::read_controls() const {
+    if (observer_mode != ObserverMode::Off || strategic_map_visible()) return {};
     sim::ControlState result;
     if (!simulation_state.active_spacecraft().alive()
         || simulation_state.active_spacecraft().docked()) return result;
@@ -47,17 +48,24 @@ void Application::process_events() {
                 {event.mouseWheelScroll.x, event.mouseWheelScroll.y}
             );
         }
+        if (event.type == sf::Event::TextEntered && handle_navigation_text(event.text.unicode)) continue;
+        if (event.type == sf::Event::MouseButtonPressed && observer_mode != ObserverMode::Off) {
+            if (event.mouseButton.button == sf::Mouse::Left)
+                handle_observer_click({event.mouseButton.x, event.mouseButton.y});
+            continue;
+        }
         if (event.type == sf::Event::MouseButtonPressed
             && event.mouseButton.button == sf::Mouse::Left) {
             // Панель и РЛС имеют приоритет над выбором в мире
             const sf::Vector2i point(event.mouseButton.x, event.mouseButton.y);
-            if (handle_route_preview_panel_click(point)) {
+            if (handle_navigation_click(point) || handle_route_preview_panel_click(point)) {
                 continue;
             }
 
             if (strategic_map_visible()) {
                 handle_strategic_map_click(point);
-            } else if (!handle_missile_panel_click(point) && !handle_radar_click(point)) {
+            } else if (!(diagnostics_visible || help_visible)
+                || (!handle_missile_panel_click(point) && !handle_radar_click(point))) {
                 // Координаты клика относятся к наблюдаемой системе: в свободной камере
                 // по чужой системе цель не выбираем (по образцу фильтрации в handle_radar_click)
                 if (camera.viewed_system_id != simulation_state.active_star_system_id_value()) {
@@ -113,13 +121,15 @@ bool Application::handle_route_preview_panel_click(sf::Vector2i mouse) {
         return false;
     }
 
-    const float first_row = bounds.top + 54.0f * ui_scale();
-    const int row = static_cast<int>(
-        (point.y - first_row) / (58.0f * ui_scale())
-    );
-
-    if (row >= 0 && static_cast<std::size_t>(row) < pending_routes.size()) {
-        select_pending_route(static_cast<std::size_t>(row));
+    if (route_preview_confirm_bounds().contains(point)) {
+        confirm_pending_route();
+        return true;
+    }
+    for (std::size_t index = 0; index < pending_routes.size(); ++index) {
+        if (route_preview_option_bounds(index).contains(point)) {
+            select_pending_route(index);
+            break;
+        }
     }
 
     return true;
@@ -149,14 +159,30 @@ void Application::confirm_pending_route() {
     const auto ship = simulation_state.active_spacecraft_id_value();
     const auto* agent = civilian_agents ? civilian_agents->inspect(ship) : nullptr;
     const auto& route = pending_routes[selected_pending_route];
+    for (std::size_t index = 0; index < route.legs.size(); ++index) {
+        if (route.implicit_at(index)) continue;
+        const auto* edge = simulation_state.route_graph().find_edge(route.legs[index].edge);
+        if (edge && edge->available && simulation_state.edge_access_for_ship(ship, *edge)) continue;
+        navigation_previous_route = route;
+        navigation_refusal = !edge ? "Связь маршрута недоступна" :
+            !edge->available ? "Переход закрыт" : "Нет допуска для этого корабля";
+        navigation_focus_beacon = pending_target_beacon;
+        clear_route_preview();
+        show_status(navigation_refusal);
+        return;
+    }
     const auto result = agent ? civilian_agents->manual_travel(ship, agent->control.permit(), route)
         : simulation_state.start_warp_route(route);
 
     if (!result.success) {
+        navigation_previous_route = route;
+        navigation_refusal = result.error;
         show_status(result.error);
         return;
     }
 
+    navigation_previous_route.reset();
+    navigation_refusal.clear();
     clear_route_preview();
     show_status(agent ? "Запуск маршрута поставлен в очередь" : "Варп-прыжок подтверждён");
 }
@@ -192,12 +218,12 @@ bool Application::handle_route_preview_key(sf::Keyboard::Key key) {
         return true;
     }
 
-    if (key == sf::Keyboard::Up && selected_pending_route > 0) {
+    if ((key == sf::Keyboard::Left || key == sf::Keyboard::Up) && selected_pending_route > 0) {
         select_pending_route(selected_pending_route - 1);
         return true;
     }
 
-    if (key == sf::Keyboard::Down && selected_pending_route + 1 < pending_routes.size()) {
+    if ((key == sf::Keyboard::Right || key == sf::Keyboard::Down) && selected_pending_route + 1 < pending_routes.size()) {
         select_pending_route(selected_pending_route + 1);
         return true;
     }
@@ -207,6 +233,7 @@ bool Application::handle_route_preview_key(sf::Keyboard::Key key) {
 
 // Обрабатывает одноразовое нажатие клавиши
 void Application::handle_key(sf::Keyboard::Key key) {
+    if (handle_observer_key(key) || handle_navigation_key(key)) return;
     if (civilian_agents && key == sf::Keyboard::F8) {
         const auto ship = simulation_state.active_spacecraft_id_value();
         if (const auto* agent = civilian_agents->inspect(ship)) {
@@ -235,7 +262,20 @@ void Application::handle_key(sf::Keyboard::Key key) {
     if (civilian_agents && (key == sf::Keyboard::Space || key == sf::Keyboard::Num1 ||
         key == sf::Keyboard::Num2 || key == sf::Keyboard::Num3) && !route_preview_active()) return;
     if (handle_route_preview_key(key)) {
+        if (!route_preview_active() && key == sf::Keyboard::Escape) {
+            navigation_previous_route.reset();
+            navigation_refusal.clear();
+        }
         return;
+    }
+    if (strategic_map_visible()) {
+        switch (key) {
+            case sf::Keyboard::V: case sf::Keyboard::B: case sf::Keyboard::Home:
+            case sf::Keyboard::Escape: case sf::Keyboard::Tab: case sf::Keyboard::H:
+            case sf::Keyboard::Pause: case sf::Keyboard::Comma: case sf::Keyboard::Period:
+            case sf::Keyboard::Subtract: case sf::Keyboard::Add: break;
+            default: return;
+        }
     }
 
     // Цифры выбирают оружие активного корабля
@@ -275,6 +315,10 @@ void Application::handle_key(sf::Keyboard::Key key) {
         const StrategicMapLevel previous_level = strategic_map_level;
 
         clear_route_preview();
+        navigation_focus_beacon.reset();
+        navigation_focus_station.reset();
+        navigation_previous_route.reset();
+        navigation_refusal.clear();
         simulation_state.cycle_active_spacecraft();
         observed_active_system_id = simulation_state.active_star_system_id_value();
 
@@ -313,8 +357,14 @@ void Application::handle_key(sf::Keyboard::Key key) {
     }
 
     if (key == sf::Keyboard::Home) return_to_ship();
-    if (key == sf::Keyboard::V) toggle_solar_map();
-    if (key == sf::Keyboard::B) toggle_interstellar_map();
+    if (key == sf::Keyboard::V) {
+        navigation_search_open = false;
+        toggle_solar_map();
+    }
+    if (key == sf::Keyboard::B) {
+        navigation_search_open = false;
+        toggle_interstellar_map();
+    }
     if (key == sf::Keyboard::C) {
         if (camera.mode == CameraMode::FollowShip) camera.enter_free_mode();
         else follow_ship();
@@ -425,22 +475,7 @@ bool Application::handle_solar_map_click(sf::Vector2i mouse) {
 
     const bool free_warp = sf::Keyboard::isKeyPressed(sf::Keyboard::LShift)
         || sf::Keyboard::isKeyPressed(sf::Keyboard::RShift);
-    const auto result = free_warp
-        ? simulation_state.preview_hybrid_warp(best->id, {{100'000, 5000, 100}, {20, 5, 2000}})
-        : simulation_state.preview_warp_routes_to_beacon(best->id, sim::RouteCostMode::Balanced);
-
-    if (!result.success || result.routes.empty()) {
-        show_status(result.error);
-        clear_route_preview();
-        return true;
-    }
-
-    pending_routes = result.routes;
-    pending_target_beacon = best->id;
-    selected_pending_route = 0;
-    show_status("Построено маршрутов: " + std::to_string(pending_routes.size())
-        + ". Enter — запуск, Esc — отмена");
-
+    preview_beacon(best->id, free_warp);
     return true;
 }
 
@@ -489,21 +524,7 @@ bool Application::handle_interstellar_map_click(sf::Vector2i mouse) {
 
     const bool free_warp = sf::Keyboard::isKeyPressed(sf::Keyboard::LShift)
         || sf::Keyboard::isKeyPressed(sf::Keyboard::RShift);
-    const auto result = free_warp
-        ? simulation_state.preview_hybrid_warp(beacon->id, {{100'000, 5000, 100}, {20, 5, 2000}})
-        : simulation_state.preview_warp_routes_to_beacon(beacon->id, sim::RouteCostMode::Balanced);
-
-    if (!result.success || result.routes.empty()) {
-        show_status(result.error);
-        clear_route_preview();
-        return true;
-    }
-
-    pending_routes = result.routes;
-    pending_target_beacon = beacon->id;
-    selected_pending_route = 0;
-    show_status("Построено маршрутов: " + std::to_string(pending_routes.size())
-        + ". Enter — запуск, Esc — отмена");
+    preview_beacon(beacon->id, free_warp);
 
     return true;
 }

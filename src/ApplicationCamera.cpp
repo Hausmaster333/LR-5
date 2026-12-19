@@ -525,6 +525,10 @@ void Application::apply_zoom_at_screen_point(double factor, sf::Vector2i screen_
 
 // Обновляет положение камеры
 void Application::update_camera(double dt) {
+    if (observer_mode == ObserverMode::Sandbox) {
+        update_observer_camera();
+        return;
+    }
     if (camera.mode == CameraMode::FollowShip) {
         camera.viewed_system_id = simulation_state.active_spacecraft()
             .current_system_id;

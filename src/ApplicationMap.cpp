@@ -509,15 +509,6 @@ const sim::NavigationBeacon* Application::interstellar_beacon_for_system(
     return nullptr;
 }
 
-bool Application::route_has_undirected_edge(
-    const sim::Route& route,
-    std::uint32_t first_beacon_id,
-    std::uint32_t second_beacon_id
-) const {
-    return route_has_edge(route, first_beacon_id, second_beacon_id)
-        || route_has_edge(route, second_beacon_id, first_beacon_id);
-}
-
 void Application::draw_strategic_map() {
     if (strategic_map_level == StrategicMapLevel::Universe) {
         draw_universe_map();
@@ -534,9 +525,9 @@ void Application::draw_strategic_map() {
 
 void Application::draw_universe_map() {
     const sim::RouteGraph& graph = simulation_state.route_graph();
-    const sim::Route* route = simulation_state.active_route();
 
     for (const sim::RouteEdge& edge : graph.edges()) {
+        if (!navigation_links_layer) continue;
         if (edge.type != sim::RouteEdgeType::Intergalactic
             || edge.from_node_id > edge.to_node_id) {
             continue;
@@ -560,36 +551,12 @@ void Application::draw_universe_map() {
             continue;
         }
 
-        sf::Color color(65, 135, 220, 90);
-
-        if (route_preview_active()) {
-            for (std::size_t index = 0; index < pending_routes.size(); index++) {
-                if (!route_has_undirected_edge(
-                    pending_routes[index],
-                    from_node->beacon_id,
-                    to_node->beacon_id
-                )) {
-                    continue;
-                }
-
-                color = index == selected_pending_route
-                    ? sf::Color(100, 245, 255, 220)
-                    : sf::Color(100, 190, 235, 130);
-                break;
-            }
-        } else if (route && route_has_undirected_edge(
-            *route,
-            from_node->beacon_id,
-            to_node->beacon_id
-        )) {
-            color = sf::Color(90, 235, 255, 190);
-        }
-
+        const sf::Color color(163, 169, 159, 66);
         const sf::Vector2f from = interstellar_to_screen(from_galaxy->universe_position_ly);
         const sf::Vector2f to = interstellar_to_screen(to_galaxy->universe_position_ly);
         const sf::Vertex line[]{sf::Vertex(from, color), sf::Vertex(to, color)};
 
-        window.draw(line, 2, sf::Lines, sf::BlendAdd);
+        window.draw(line, 2, sf::Lines);
 
         const sf::Vector2f middle{(from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f};
         draw_text(
@@ -646,9 +613,9 @@ void Application::draw_interstellar_map() {
 
     const sim::Galaxy& galaxy = *selected_galaxy;
     const sim::RouteGraph& graph = simulation_state.route_graph();
-    const sim::Route* route = simulation_state.active_route();
 
     for (const sim::RouteEdge& edge : graph.edges()) {
+        if (!navigation_links_layer) continue;
         if (edge.type != sim::RouteEdgeType::Interstellar
             || edge.from_node_id > edge.to_node_id) {
             continue;
@@ -680,48 +647,12 @@ void Application::draw_interstellar_map() {
             continue;
         }
 
-        sf::Color color(70, 150, 220, 80);
-
-        if (route_preview_active()) {
-            bool alternative = false;
-
-            for (std::size_t index = 0; index < pending_routes.size(); index++) {
-                if (!route_has_undirected_edge(
-                    pending_routes[index],
-                    from_node->beacon_id,
-                    to_node->beacon_id
-                )) {
-                    continue;
-                }
-
-                if (index == selected_pending_route) {
-                    const sf::Uint8 alpha = static_cast<sf::Uint8>(
-                        180 + 60 * (0.5 + 0.5 * std::sin(visual_time * 5.0))
-                    );
-                    color = sf::Color(95, 245, 255, alpha);
-                    alternative = false;
-                    break;
-                }
-
-                alternative = true;
-            }
-
-            if (alternative) {
-                color = sf::Color(95, 190, 235, 120);
-            }
-        } else if (route && route_has_undirected_edge(
-            *route,
-            from_node->beacon_id,
-            to_node->beacon_id
-        )) {
-            color = sf::Color(80, 235, 255, 190);
-        }
-
+        const sf::Color color(163, 169, 159, 66);
         const sf::Vector2f from = interstellar_to_screen(from_system->interstellar_position_ly);
         const sf::Vector2f to = interstellar_to_screen(to_system->interstellar_position_ly);
         const sf::Vertex line[]{sf::Vertex(from, color), sf::Vertex(to, color)};
 
-        window.draw(line, 2, sf::Lines, sf::BlendAdd);
+        window.draw(line, 2, sf::Lines);
 
         const sf::Vector2f middle{(from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f};
         draw_text(
@@ -770,7 +701,7 @@ void Application::draw_interstellar_map() {
                 "interstellar beacon",
                 {center.x + radius + 6.0f, center.y + radius + 8.0f},
                 10.0f * ui_scale(),
-                sf::Color(120, 235, 255),
+                sf::Color(222, 222, 209),
                 110
             );
         }
@@ -789,7 +720,6 @@ void Application::draw_solar_system_map() {
 
     const sim::StarSystem& system = *map_system;
     const sim::RouteGraph& graph = simulation_state.route_graph();
-    const sim::Route* route = simulation_state.active_route();
     std::vector<LabelCandidate> labels;
 
     for (const sim::CelestialBody& body : system.celestial_bodies) {
@@ -824,14 +754,15 @@ void Application::draw_solar_system_map() {
             orbit.setFillColor(sf::Color::Transparent);
             orbit.setOutlineThickness(1.0f);
             orbit.setOutlineColor(interstellar
-                ? sf::Color(70, 220, 255, 28)
-                : sf::Color(70, 220, 255, 55));
+                ? sf::Color(157, 166, 157, 32)
+                : sf::Color(157, 166, 157, 49));
             window.draw(orbit);
         }
 
     }
 
     for (const sim::RouteEdge& edge : graph.edges()) {
+        if (!navigation_links_layer) continue;
         if (edge.from_node_id > edge.to_node_id) {
             continue;
         }
@@ -866,50 +797,7 @@ void Application::draw_solar_system_map() {
             continue;
         }
 
-        sf::Color color(65, 145, 205, 55);
-        bool important_edge = false;
-
-        if (route_preview_active()) {
-            bool alternative = false;
-
-            for (std::size_t index = 0; index < pending_routes.size(); index++) {
-                if (!route_has_undirected_edge(
-                    pending_routes[index],
-                    from_beacon->id,
-                    to_beacon->id
-                )) {
-                    continue;
-                }
-
-                if (index == selected_pending_route) {
-                    const sf::Uint8 alpha = static_cast<sf::Uint8>(
-                        175 + 65 * (0.5 + 0.5 * std::sin(visual_time * 5.0))
-                    );
-                    color = sf::Color(85, 245, 255, alpha);
-                    important_edge = true;
-                    alternative = false;
-                    break;
-                }
-
-                alternative = true;
-            }
-
-            if (alternative) {
-                color = sf::Color(100, 190, 235, 105);
-                important_edge = true;
-            }
-        } else if (route && route_has_undirected_edge(
-            *route,
-            from_beacon->id,
-            to_beacon->id
-        )) {
-            const sf::Uint8 alpha = static_cast<sf::Uint8>(
-                150 + 80 * (0.5 + 0.5 * std::sin(visual_time * 5.0))
-            );
-            color = sf::Color(80, 235, 255, alpha);
-            important_edge = true;
-        }
-
+        const sf::Color color(163, 169, 159, 66);
         const sf::Vector2f from_point = world_to_screen(from_beacon->body.position);
         const sf::Vector2f to_point = world_to_screen(to_beacon->body.position);
         const float margin = 180.0f * ui_scale();
@@ -919,9 +807,8 @@ void Application::draw_solar_system_map() {
         const float top = std::min(from_point.y, to_point.y);
         const float bottom = std::max(from_point.y, to_point.y);
 
-        if (!important_edge
-            && (right < -margin || left > window_size.x + margin
-                || bottom < -margin || top > window_size.y + margin)) {
+        if (right < -margin || left > window_size.x + margin
+                || bottom < -margin || top > window_size.y + margin) {
             continue;
         }
 
@@ -929,7 +816,7 @@ void Application::draw_solar_system_map() {
             sf::Vertex(from_point, color),
             sf::Vertex(to_point, color)
         };
-        window.draw(line, 2, sf::Lines, sf::BlendAdd);
+        window.draw(line, 2, sf::Lines);
     }
 
     for (const sim::CelestialBody& body : system.celestial_bodies) {

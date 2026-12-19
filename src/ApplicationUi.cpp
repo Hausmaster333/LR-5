@@ -35,16 +35,30 @@ void Application::draw_panel(float x, float y, float width, float height, sf::Co
 }
 
 sf::FloatRect Application::route_preview_panel_bounds() const {
+    const auto size = window.getSize();
     const float scale = ui_scale();
-    const float width = 520.0f * scale;
-    const float height = (78.0f + 58.0f * pending_routes.size()) * scale;
+    const float margin = 14.0f * scale;
+    const float height = 100.0f * scale;
+    return {margin, std::max(margin, size.y - height - margin),
+        std::max(0.0f, size.x - 2.0f * margin), height};
+}
 
-    return {
-        window.getSize().x - width - 14.0f * scale,
-        86.0f * scale,
-        width,
-        height
-    };
+sf::FloatRect Application::route_preview_confirm_bounds() const {
+    const auto bounds = route_preview_panel_bounds();
+    const float scale = ui_scale();
+    const float width = std::min(152.0f * scale, bounds.width * 0.30f);
+    return {bounds.left + bounds.width - width - 12.0f * scale,
+        bounds.top + 44.0f * scale, width, 39.0f * scale};
+}
+
+sf::FloatRect Application::route_preview_option_bounds(std::size_t index) const {
+    const auto bounds = route_preview_panel_bounds();
+    const auto confirm = route_preview_confirm_bounds();
+    const float scale = ui_scale();
+    const float left = bounds.left + 12.0f * scale;
+    const float width = std::max(0.0f, confirm.left - left - 12.0f * scale)
+        / std::max<std::size_t>(1, pending_routes.size());
+    return {left + index * width, bounds.top + 44.0f * scale, width, 39.0f * scale};
 }
 
 // Возвращает границы панели РЛС
@@ -223,7 +237,7 @@ void Application::draw_station_hud() {
     line("Масса комплекса: " + fixed(station.body.mass / 1.0e9, 3) + " млн т", 1, sf::Color(210, 220, 235));
     line("Топливо коррекции: " + fixed(station.stationkeeping_fuel_mass / 1.0e9, 3) + " млн т", 2, sf::Color(210, 220, 235));
     line("Абсолютная скорость: " + fixed(station.body.velocity.length(), 2) + " м/с", 3, sf::Color(210, 220, 235));
-    line("Угол / ω: " + fixed(station.body.angle * 180.0 / sim::constants::pi, 3) + "° / "
+    line("Угол / угл. скорость: " + fixed(station.body.angle * 180.0 / sim::constants::pi, 3) + "° / "
         + fixed(station.body.angular_velocity * 180.0  / sim::constants::pi, 4) + "°/с", 4, sf::Color(210, 220, 235));
     line("Stationkeeping: "
          + std::string(stationkeeping_name(telemetry.stationkeeping_state)),
@@ -320,14 +334,14 @@ void Application::draw_hud() {
             + ": D " + fixed(docking.distance, 0) + "м  V "
             + fixed(docking.relative_speed, 1) + "  A "
             + fixed(docking.orientation_error * 180.0 / sim::constants::pi, 1)
-            + "°  ω " + fixed(docking.relative_angular_speed * 180.0
+            + "°  угл. ск. " + fixed(docking.relative_angular_speed * 180.0
             / sim::constants::pi, 1) + "°/с";
         if (ship.docking_assist) docking_text += "  SOFT CAPTURE";
         else if (capture_zone) docking_text += "  [F] ЗАХВАТ";
         line(docking_text, 8, docking.can_dock ? sf::Color(80, 245, 135)
             : capture_zone ? sf::Color(80, 220, 255) : sf::Color(245, 195, 75));
     } else line("Совместимый свободный док: нет", 8);
-    line("Vкруг: " + fixed(circular_speed, 1) + " м/с  Δv: "
+    line("Vкруг: " + fixed(circular_speed, 1) + " м/с  разн.: "
          + fixed(circular_error, 2) + " м/с", 9);
     line("Warp: " + fixed(time_warp_values[time_warp_index], 2) + "x  T: "
          + fixed(simulation_state.time(), 1) + " с", 10,
@@ -435,7 +449,7 @@ void Application::draw_diagnostics() {
         "Тяга W/Q/E/S: " + fixed(t.central_thrust / 1000.0, 0) + "/"
             + fixed(t.left_thrust / 1000.0, 0) + "/" + fixed(t.right_thrust / 1000.0, 0)
             + "/" + fixed(t.retro_thrust / 1000.0, 0) + " кН",
-        "Δg Сатурн/Пан: " + fixed(t.saturn_acceleration.length(), 7) + " / "
+        "Разн. g Сатурн/Пан: " + fixed(t.saturn_acceleration.length(), 7) + " / "
             + fixed(t.pan_acceleration.length(), 10) + " м/с²",
         "Stationkeeping: " + std::string(stationkeeping_name(st.stationkeeping_state))
             + "  a=" + fixed(stationkeeping_acceleration, 6) + " м/с²",
@@ -547,69 +561,64 @@ void Application::draw_missile_panel() {
 }
 
 void Application::draw_route_preview_panel() {
-    if (!route_preview_active()) {
-        return;
-    }
+    if (!route_preview_active() || !font_loaded) return;
 
+    const auto bounds = route_preview_panel_bounds();
     const float scale = ui_scale();
-    const sf::FloatRect bounds = route_preview_panel_bounds();
-    const float width = bounds.width;
-    const float height = bounds.height;
-    const float x = bounds.left;
-    const float y = bounds.top;
-
-    draw_panel(x, y, width, height, sf::Color(8, 15, 28, 238));
-    draw_text(
-        "ВАРП-МАРШРУТЫ  Enter запуск  Esc отмена",
-        x + 12.0f * scale,
-        y + 10.0f * scale,
-        14.0f * scale,
-        sf::Color(95, 225, 255)
-    );
-
-    if (pending_target_beacon) {
-        draw_text(
-            "Цель: " + beacon_short_name(*pending_target_beacon),
-            x + 12.0f * scale,
-            y + 33.0f * scale,
-            12.0f * scale,
-            sf::Color(190, 215, 230)
-        );
-    }
-
-    for (std::size_t index = 0; index < pending_routes.size(); index++) {
-        const sim::Route& route = pending_routes[index];
-        const float row_y = y + (58.0f + 58.0f * index) * scale;
-        const bool selected = index == selected_pending_route;
-        const sf::Color color = selected
-            ? sf::Color(105, 245, 255)
-            : sf::Color(185, 205, 220);
-
-        if (selected) {
-            sf::RectangleShape selection({width - 20.0f * scale, 48.0f * scale});
-
-            selection.setPosition(x + 10.0f * scale, row_y - 4.0f * scale);
-            selection.setFillColor(sf::Color(30, 95, 120, 95));
-            selection.setOutlineThickness(1.0f);
-            selection.setOutlineColor(sf::Color(95, 225, 255, 180));
-            window.draw(selection);
+    const sf::Color paper(238, 233, 218);
+    const sf::Color muted(173, 175, 168);
+    const sf::Color backplate(21, 24, 23, 249);
+    const auto fill = [&](sf::FloatRect area, sf::Color color) {
+        sf::RectangleShape shape({area.width, area.height});
+        shape.setPosition(area.left, area.top);
+        shape.setFillColor(color);
+        window.draw(shape);
+    };
+    const auto fit = [&](std::string value, float x, float y, float width, float pixels,
+                         sf::Color color) {
+        sf::Text text;
+        text.setFont(font);
+        text.setCharacterSize(std::max(1u, static_cast<unsigned>(pixels * scale)));
+        text.setFillColor(color);
+        text.setPosition(x, y);
+        const auto label = utf8(value);
+        auto shown = label;
+        text.setString(shown);
+        while (shown.getSize() != 0 && text.getLocalBounds().width > width) {
+            shown.erase(shown.getSize() - 1);
+            text.setString(shown + sf::String(L"…"));
         }
-
-        draw_text(
-            std::to_string(index + 1) + ". " + route_kind_text(route)
-                + "  T:" + fixed(route.total_estimated_time, 1)
-                + "  R:" + fixed(route.total_risk, 2),
-            x + 17.0f * scale,
-            row_y,
-            12.0f * scale,
-            color
-        );
-        draw_text(
-            route_path_text(route),
-            x + 17.0f * scale,
-            row_y + 22.0f * scale,
-            11.0f * scale,
-            selected ? sf::Color(210, 245, 255) : sf::Color(150, 170, 190)
-        );
+        if (text.getLocalBounds().width <= width) window.draw(text);
+    };
+    fill(bounds, backplate);
+    fill({bounds.left, bounds.top, bounds.width, 1.0f}, sf::Color(110, 115, 107));
+    const auto x = bounds.left + 12.0f * scale;
+    auto destination = pending_target_beacon ? beacon_short_name(*pending_target_beacon) : "Цель";
+    const auto confirm = route_preview_confirm_bounds();
+    fit("Маршрут · " + destination, x, bounds.top + 8.0f * scale,
+        confirm.left - x - 12.0f * scale, 19.0f, paper);
+    fit("Esc · отмена", confirm.left, bounds.top + 11.0f * scale,
+        confirm.width, 14.0f, muted);
+    for (std::size_t index = 0; index < pending_routes.size(); ++index) {
+        auto slot = route_preview_option_bounds(index);
+        const bool selected = index == selected_pending_route;
+        const auto& route = pending_routes[index];
+        slot.width = std::max(0.0f, slot.width - 6.0f * scale);
+        if (selected) {
+            fill(slot, sf::Color(53, 56, 49));
+            fill({slot.left, slot.top, 2.0f, slot.height}, paper);
+        }
+        const float left = slot.left + 7.0f * scale;
+        const float available = slot.width - 13.0f * scale;
+        fit(std::to_string(index + 1) + " · " + route_kind_text(route),
+            left, slot.top + 1.0f * scale, available, 14.0f, selected ? paper : muted);
+        double energy = 0.0;
+        for (const auto& leg : route.legs) energy += leg.quote.metrics.use.energy_j;
+        fit(fixed(route.total_estimated_time, 1) + " с · " + engineering(energy, "Дж")
+                + " · Риск " + fixed(route.total_risk, 2),
+            left, slot.top + 19.0f * scale, available, 12.0f, muted);
     }
+    fill(confirm, paper);
+    fit("Enter · Запуск", confirm.left + 9.0f * scale, confirm.top + 8.0f * scale,
+        confirm.width - 16.0f * scale, 15.0f, backplate);
 }

@@ -124,6 +124,8 @@ private:
     void process_events();
     bool route_preview_active() const;
     sf::FloatRect route_preview_panel_bounds() const;
+    sf::FloatRect route_preview_option_bounds(std::size_t index) const;
+    sf::FloatRect route_preview_confirm_bounds() const;
     bool handle_route_preview_panel_click(sf::Vector2i mouse);
     void clear_route_preview();
     void select_pending_route(std::size_t index);
@@ -149,6 +151,29 @@ private:
     bool start_civilian_session();
     bool player_owns_active_ship() const;
     void draw_civilian_inspector();
+    void draw_pilot_ui();
+    void draw_observer_ui();
+    bool handle_observer_key(sf::Keyboard::Key key);
+    bool handle_observer_click(sf::Vector2i mouse);
+    void update_observer_camera();
+    enum class ObserverMode { Off, Sandbox, Strategy };
+    ObserverMode observer_mode{ObserverMode::Off};
+    std::optional<std::uint32_t> observed_ship;
+    void draw_navigation_ui();
+    void draw_route_focus();
+    void fit_navigation_route();
+    bool handle_navigation_key(sf::Keyboard::Key key);
+    bool handle_navigation_text(sf::Uint32 value);
+    bool handle_navigation_click(sf::Vector2i mouse);
+    void preview_beacon(std::uint32_t beacon, bool free_warp);
+    struct NavigationMatch {
+        std::uint32_t beacon{};
+        std::string label;
+        std::optional<std::uint32_t> station;
+    };
+    std::vector<NavigationMatch> navigation_matches() const;
+    void select_navigation_match(const NavigationMatch& match);
+
     void render();
     void draw_stars();
     void draw_saturn_local_details();
@@ -192,11 +217,7 @@ private:
     const sim::NavigationBeacon* interstellar_beacon_for_system(
         const sim::StarSystem& system
     ) const;
-    bool route_has_undirected_edge(
-        const sim::Route& route,
-        std::uint32_t first_beacon_id,
-        std::uint32_t second_beacon_id
-    ) const;
+
     void draw_strategic_map();
     void draw_universe_map();
     void draw_interstellar_map();
@@ -310,6 +331,15 @@ private:
     double status_timer{0.0};
     double missile_panel_open{0.0};
     std::string status_message;
+    bool navigation_search_open{};
+    bool navigation_faction_layer{};
+    bool navigation_links_layer{};
+    sf::String navigation_query;
+    std::optional<std::uint32_t> navigation_focus_beacon;
+    std::optional<std::uint32_t> navigation_focus_station;
+    std::optional<sim::Route> navigation_previous_route;
+    std::string navigation_refusal;
+
     std::vector<sim::Route> pending_routes;
     std::optional<std::uint32_t> pending_target_beacon;
     std::size_t selected_pending_route{0};

@@ -28,6 +28,18 @@ std::optional<factions::FactionId> Simulation::ship_faction(std::uint32_t ship) 
     return found->second;
 }
 
+std::optional<factions::FactionId> Simulation::gate_owner(const RouteEdge& edge) const {
+    const auto exact = edge_policies.find(edge.id.value);
+    if (exact != edge_policies.end() && exact->second.owner) return exact->second.owner;
+    const auto gate = gate_policies.find(edge.gate_id);
+    return edge.gate_id && gate != gate_policies.end() ? gate->second.owner : std::nullopt;
+}
+
+std::optional<factions::FactionId> Simulation::system_controller(std::uint32_t system) const {
+    const auto found = system_controllers.find(system);
+    return found == system_controllers.end() ? std::nullopt : std::optional{found->second};
+}
+
 bool Simulation::edge_access_for_ship(std::uint32_t ship, const RouteEdge& edge) const {
     if (!edge.access_allowed) return false;
     const auto actor = ship_faction(ship);
