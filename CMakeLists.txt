@@ -17,7 +17,14 @@ option(BUILD_SIMULATOR "Build LR-5 simulation and physics tests" ON)
 option(BUILD_SIMULATOR_UI "Build the SFML front end when simulation is enabled" ON)
 option(ECS_BUILD_BENCHMARKS "Build the standalone ECS benchmark" OFF)
 option(SEARCH_BUILD_BENCHMARKS "Build the standalone routing benchmark" OFF)
+option(SIMULATION_BUILD_BENCHMARKS "Build the event-scale benchmark" OFF)
 include(CTest)
+
+if(SIMULATION_BUILD_BENCHMARKS)
+    add_executable(simulation_scale_benchmark benchmarks/simulation_scale_benchmark.cpp)
+    target_include_directories(simulation_scale_benchmark PRIVATE include)
+    target_compile_features(simulation_scale_benchmark PRIVATE cxx_std_20)
+endif()
 
 add_library(ecs_core INTERFACE)
 target_include_directories(ecs_core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -80,6 +87,7 @@ if(BUILD_TESTING)
     add_library_test(travel_core_tests search_core)
     add_library_test(agents_core_tests search_core)
     add_library_test(civilian_approach_tests search_core)
+    add_library_test(simulation_scheduler_tests search_core)
     add_library_test(factions_core_tests search_core)
     add_library_test(search_algorithms_header_tests search_core)
 
@@ -152,6 +160,7 @@ add_library(sim_core STATIC
     src/SimulationWarp.cpp
     src/agent_simulation.cpp
     src/SimulationWorld.cpp
+    src/simulation_coast.cpp
     src/simulation_generation.cpp
     src/simulation_factions.cpp
     src/World.cpp
@@ -165,6 +174,11 @@ if(MSVC)
     target_compile_options(sim_core PRIVATE /W4 /permissive- /utf-8)
 else()
     target_compile_options(sim_core PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(SIMULATION_BUILD_BENCHMARKS)
+    add_executable(populated_world_benchmark benchmarks/populated_world_benchmark.cpp)
+    target_link_libraries(populated_world_benchmark PRIVATE sim_core)
 endif()
 
 if(BUILD_SIMULATOR_UI)
@@ -204,6 +218,9 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME physics_tests COMMAND sim_tests)
     add_library_test(travel_sim_tests sim_core)
+    add_library_test(simulation_clock_tests sim_core)
+    add_library_test(scaling_sim_tests sim_core)
+    add_library_test(scaling_world_tests sim_core)
     add_library_test(agents_sim_tests sim_core)
     add_library_test(worldgen_sim_tests sim_core)
 

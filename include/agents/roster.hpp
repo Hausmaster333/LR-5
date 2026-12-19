@@ -58,6 +58,11 @@ class AgentRoster {
             return found == by_ship.end() ? nullptr : registry.try_get<AgentRecord>(found->second);
         }
 
+        const AgentRecord* find(std::uint32_t ship) const noexcept {
+            const auto found = by_ship.find(ship);
+            return found == by_ship.end() ? nullptr : registry.try_get<AgentRecord>(found->second);
+        }
+
         bool add(std::uint32_t ship, Role role, std::optional<std::uint32_t> scene) {
             if (by_ship.contains(ship)) {
                 return false;

@@ -167,11 +167,13 @@ WarpCommandResult Simulation::start_warp_route_for_ship(std::uint32_t ship_id, c
         return {false, "Маршрут повреждён или содержит недоступное ребро", WarpIssue::NoFeasibleRoute};
     }
 
-    ship.warp_drive = {};
-    ship.warp_drive.state = WarpState::Preparing;
-    ship.warp_drive.automatic_replan = automatic_replan;
-    ship.warp_drive.route = route;
-    ship.warp_drive.preparation_duration = warp_preparation_for(ship, route);
+    WarpDrive next;
+    next.state = WarpState::Preparing;
+    next.automatic_replan = automatic_replan;
+    next.route = route;
+    next.preparation_duration = warp_preparation_for(ship, route);
+    activate_warp_work(ship.id);
+    ship.warp_drive = std::move(next);
 
     return {true, {}};
 }
@@ -196,21 +198,56 @@ bool Simulation::route_edge_available(const RouteEdge& edge) const {
     return source && destination && source->jump_available && destination->jump_available;
 }
 
-// Часы варпа не зависят от разбивки отсчётов UI.
-void Simulation::update_warp_drives(double time_step) {
-    if (!std::isfinite(time_step) || time_step <= 0) return;
-    constexpr auto rate = static_cast<long double>(travel::ticks_per_second);
-    warp_tick_fraction += static_cast<long double>(time_step) * rate;
-    constexpr long double tolerance = 1.0e-12L;
+void Simulation::activate_warp_work(std::uint32_t ship_id) {
+    const auto found = std::lower_bound(warp_work.begin(), warp_work.end(), ship_id);
+    if (found == warp_work.end() || *found != ship_id) warp_work.insert(found, ship_id);
+}
+
+// На каждой границе выходы освобождают очередь перед новым входом.
+void Simulation::update_warp_drives(SimTick target_tick) {
+    warp_work.reserve(spacecraft_list.size());
     std::vector<Spacecraft*> pending;
-    pending.reserve(spacecraft_list.size());
-    while (warp_tick_fraction + tolerance >= 1) {
-        warp_tick_fraction -= 1;
+    while (sim_tick < target_tick) {
         pending.clear();
-        // Выходы освобождают инфраструктуру до новых входов того же тика.
-        for (auto& ship : spacecraft_list) {
-            if (ship.warp_drive.state == WarpState::Transit) update_warp_drive(ship);
-            else if (ship.warp_drive.active()) pending.push_back(&ship);
+        // Удалённый Transit не попадает в проход автомата; просыпается по due.
+        // Новая Exiting-фаза начинает отсчёт на следующей границе.
+        std::erase_if(warp_work, [&](const auto id) {
+            const auto* ship = find_spacecraft(id);
+            return !ship || !ship->warp_drive.active() || ship->warp_drive.state == WarpState::Transit;
+        });
+        for (auto id : warp_work) pending.push_back(find_spacecraft(id));
+        if (pending.empty()) {
+            const auto deadline = scheduler.next_due();
+            if (!deadline || *deadline > target_tick) {
+                sim_tick = target_tick;
+                break;
+            }
+            // Пустой интервал автомата не требует прохода по транзитным кораблям.
+            sim_tick = std::max(sim_tick + 1, *deadline);
+        } else {
+            ++sim_tick;
+        }
+        while (const auto event = scheduler.pop_due(sim_tick)) {
+            auto* ship = find_spacecraft(event->ship);
+            if (!ship || ship->warp_drive.state != WarpState::Transit
+                || ship->warp_drive.transit_id != event->operation) continue;
+            auto& warp = ship->warp_drive;
+            if (!execute_warp_segment(*ship)) {
+                if (sim_tick == std::numeric_limits<SimTick>::max()) {
+                    throw std::overflow_error("transit retry exceeds simulation time");
+                }
+                scheduler.schedule(sim_tick, sim_tick + 1, ScheduledKind::TransitExit,
+                                   ship->id, warp.transit_id);
+                warp.issue = WarpIssue::WaitingExit;
+                continue;
+            }
+            activate_warp_work(ship->id);
+            warp.issue = WarpIssue::None;
+            warp.reserved_gate = 0;
+            warp.transit_id = 0;
+            warp.state = WarpState::Exiting;
+            warp.phase_ticks = 0;
+            warp.state_timer = 0;
         }
         std::stable_sort(pending.begin(), pending.end(), [](const auto* left, const auto* right) {
             return left->warp_drive.request_order < right->warp_drive.request_order;
@@ -351,28 +388,22 @@ void Simulation::update_warp_drive(Spacecraft& ship) {
             warp.issue = WarpIssue::WaitingGate;
             return;
         }
+        if (quote->metrics.duration == 0
+            || quote->metrics.duration > std::numeric_limits<SimTick>::max() - sim_tick
+            || warp_transit_sequence == std::numeric_limits<std::uint64_t>::max()) {
+            throw std::overflow_error("invalid transit deadline or token");
+        }
+        scheduler.schedule(sim_tick, sim_tick + quote->metrics.duration,
+                           ScheduledKind::TransitExit, ship.id, warp_transit_sequence + 1);
         warp.issue = WarpIssue::None;
         warp.reserved_gate = gate;
         warp.transit_ticks = quote->metrics.duration;
+        warp.admitted_tick = sim_tick;
         warp.transit_id = ++warp_transit_sequence;
         warp.transit_duration = static_cast<double>(quote->metrics.duration) / travel::ticks_per_second;
         ship.fuel_mass -= quote->metrics.use.fuel_kg;
         ship.warp_energy_j -= quote->metrics.use.energy_j;
         warp.state = WarpState::Transit;
-        reset_timer();
-        return;
-    }
-
-    if (warp.state == WarpState::Transit
-        && warp.phase_ticks >= warp.transit_ticks) {
-        if (!execute_warp_segment(ship)) {
-            warp.issue = WarpIssue::WaitingExit;
-            return;
-        }
-        warp.issue = WarpIssue::None;
-        warp.reserved_gate = 0;
-        warp.transit_id = 0;
-        warp.state = WarpState::Exiting;
         reset_timer();
         return;
     }

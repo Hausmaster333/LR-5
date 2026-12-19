@@ -355,7 +355,7 @@ void Application::draw_hud() {
         return 1.0;
     };
     const double warp_progress = ship.warp_drive.active()
-        ? 100.0 * sim::clamp(ship.warp_drive.state_timer / warp_duration(), 0.0, 1.0)
+        ? 100.0 * sim::clamp(ship.warp_drive.elapsed_seconds(simulation_state.tick()) / warp_duration(), 0.0, 1.0)
         : 0.0;
     const std::string warp_text = ship.warp_drive.active()
         ? "Варп-прыжок: " + std::string(warp_state_name(ship.warp_drive.state))

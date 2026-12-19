@@ -23,7 +23,8 @@ public:
     int run_travel_demo();
     int run_factions_demo();
     int run_world_demo(const std::filesystem::path& catalog_path);
-    int run_agents_demo();
+    int run_agents_demo(bool scale = false, bool pan = false);
+    int run_populated_scale_demo();
 
 private:
     enum class StrategicMapLevel {
@@ -289,7 +290,6 @@ private:
     sf::RenderWindow window;
     sim::Simulation simulation_state;
     std::unique_ptr<sim::AgentSimulation> civilian_agents;
-    std::uint64_t civilian_tick{};
     CameraController camera;
     std::filesystem::path executable_directory;
     sf::Font font;

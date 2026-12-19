@@ -3,9 +3,11 @@
 #include <agents/observations.hpp>
 #include <agents/roster.hpp>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -43,6 +45,7 @@ class AgentDomain {
     public:
         virtual ~AgentDomain() = default;
         virtual void apply_events(std::uint64_t tick) = 0;
+        virtual bool decision_due(const AgentRecord&, std::uint64_t) { return true; }
         virtual std::optional<OwnState> observe(AgentRecord& agent, std::uint64_t tick) = 0;
         virtual PlanningInput evaluate(const AgentRecord& agent, const OwnState& observed) const = 0;
         virtual PlannerOutcome plan(const AgentRecord& agent, const OwnState& observed,
@@ -84,18 +87,31 @@ class AgentRuntime {
             return roster;
         }
 
+        const AgentRoster& agents() const noexcept {
+            return roster;
+        }
+
         bool confirm(std::uint32_t ship, std::uint64_t token, ActionOutcome outcome) {
             auto* agent = roster.find(ship);
             return agent && agent->plan.confirm(token, outcome);
         }
 
-        void tick(std::uint64_t now, AgentDomain& domain) {
+        void tick(std::uint64_t now, AgentDomain& domain,
+                  std::optional<std::span<const std::uint32_t>> selected = std::nullopt) {
             if (previous_tick && now <= *previous_tick) {
                 return;
             }
+            if (selected && (!std::is_sorted(selected->begin(), selected->end()) ||
+                std::adjacent_find(selected->begin(), selected->end()) != selected->end())) {
+                throw std::invalid_argument("selected ship IDs must be unique and sorted");
+            }
             previous_tick = now;
-            for (auto id : roster.ordered_ships()) {
-                auto& agent = *roster.find(id);
+            const auto all = selected ? std::vector<std::uint32_t>{} : roster.ordered_ships();
+            const auto candidates = selected.value_or(std::span<const std::uint32_t>(all));
+            for (auto id : candidates) {
+                auto* record = roster.find(id);
+                if (!record) continue;
+                auto& agent = *record;
                 if (agent.control.apply_tick_boundary()) {
                     agent.plan.request_replan();
                     agent.retry.needs_plan = true;
@@ -104,14 +120,19 @@ class AgentRuntime {
             domain.apply_events(now);
             std::map<std::uint32_t, Work> work;
             std::vector<PlanningRequest> requests;
-            for (auto id : roster.ordered_ships()) {
-                auto& agent = *roster.find(id);
+            std::vector<std::uint32_t> eligible;
+            for (auto id : candidates) {
+                auto* record = roster.find(id);
+                if (!record) continue;
+                auto& agent = *record;
+                if (!domain.decision_due(agent, now)) continue;
                 const auto observed = domain.observe(agent, now);
                 if (!observed) {
                     roster.erase(id);
                     queued_since.erase(id);
                     continue;
                 }
+                eligible.push_back(id);
                 roster.enter_scene(id, observed->scene);
                 if (agent.control.permit().owner != Controller::Agent) {
                     queued_since.erase(id);
@@ -176,7 +197,7 @@ class AgentRuntime {
             }
 
             domain.continue_accepted(remaining);
-            for (auto id : roster.ordered_ships()) {
+            for (auto id : eligible) {
                 auto& agent = *roster.find(id);
                 const auto permit = agent.control.permit();
                 if (permit.owner == Controller::Agent) {

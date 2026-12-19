@@ -4,6 +4,7 @@
 #include <map>
 
 #include "sim/Entities.hpp"
+#include "sim/event_scheduler.hpp"
 #include "sim/Navigation.hpp"
 #include "sim/Station.hpp"
 
@@ -12,6 +13,7 @@
 #include <cstdint>
 #include <optional>
 #include <random>
+#include <set>
 #include <vector>
 
 namespace worldgen { struct World; }
@@ -35,12 +37,18 @@ public:
     TargetSelectionResult select_target(const Vec2& world_position, double radius);
     TargetSelectionResult select_target(std::uint32_t target_id);
 
-    // Поддерживает заданную плотность астероидов около камеры
-    void maintain_asteroid_field(
-        std::uint32_t system_id,
-        Vec2 camera_position,
-        double visible_world_radius
-    );
+    // Явная настройка сценария; наблюдатель не управляет физическим полем.
+    void enable_isolated_coasting(bool enabled) noexcept { isolated_coasting = enabled; }
+    const std::vector<std::uint32_t>& coast_promotions() const noexcept { return coast_wakeups; }
+    void pin_coast_detail(std::uint32_t ship, bool pin);
+    bool coasting(std::uint32_t ship) const noexcept { return coast_owners.contains(ship); }
+    std::uint64_t coast_steps() const noexcept { return coast_work; }
+    // Возвращает стабильный ID; добавление может инвалидировать ссылки на вектор тел.
+    std::uint32_t add_civilian_coaster(std::uint32_t system, double radius, double phase);
+
+    void enable_station_asteroid_fields(bool enabled) noexcept {
+        replenish_station_fields = enabled;
+    }
 
     void clear_target();
     void toggle_pan_gravity();
@@ -100,6 +108,7 @@ public:
     std::uint32_t seed() const { return seed_value; }
     int score() const { return score_value; }
     double time() const { return simulation_time; }
+    SimTick tick() const noexcept { return sim_tick; }
 
     bool stationkeeping_enabled(std::uint32_t station_id) const;
 
@@ -244,17 +253,21 @@ private:
 
     void update_gravity_sources(); // Обновляет барицентрические положения Сатурна и Пана
     void update_universe();
-    void update_warp_drives(double time_step);
+    void update_warp_drives(SimTick target_tick);
+    void activate_warp_work(std::uint32_t ship_id);
     void update_warp_drive(Spacecraft& ship);
 
     void generate_asteroids();
+    void maintain_station_asteroid_fields();
+    void replenish_asteroids(const OrbitalStation& station, StarSystem& system, std::mt19937& rng);
     void generate_asteroids_for_system(std::uint32_t system_id, const Vec2& anchor);
     void spawn_asteroid(
         std::uint32_t system_id,
         AsteroidMotion motion,
         const Vec2& anchor,
         double minimum_distance,
-        double maximum_distance
+        double maximum_distance,
+        std::mt19937& rng
     );
 
     void update_stations(double time_step);
@@ -305,7 +318,6 @@ private:
     FireResult fire_railgun(Spacecraft& ship);
 
     bool target_exists(std::uint32_t id) const;
-    bool asteroid_is_protected(std::uint32_t id) const;
 
     const Asteroid* find_asteroid(std::uint32_t id) const;
 
@@ -379,6 +391,8 @@ private:
     std::uint32_t next_id();
 
     std::uint32_t seed_value{42}; // Seed текущей симуляции
+    bool replenish_station_fields{};
+    std::map<std::uint32_t, std::mt19937> asteroid_streams;
     std::mt19937 random_generator; // Детерминированный генератор случайных чисел
     std::uint32_t next_entity_id{1};
     std::uint32_t active_spacecraft_id{0};
@@ -388,7 +402,18 @@ private:
     std::uint32_t pan_body_id{0};
     std::uint64_t warp_request_sequence{};
     std::uint64_t warp_transit_sequence{};
-    long double warp_tick_fraction{};
+    SimTick sim_tick{};
+    long double tick_fraction{};
+    EventScheduler scheduler;
+    bool isolated_coasting{};
+    std::uint64_t coast_work{};
+    std::set<std::uint32_t> coast_owners;
+    std::set<std::uint32_t> coast_pins;
+    std::vector<std::uint32_t> coast_wakeups;
+    void update_isolated_coast_owners(double time_step);
+    bool step_isolated_coast(Spacecraft& ship, double time_step);
+    std::vector<std::uint32_t> warp_work;
+    std::map<std::uint32_t, std::size_t> spacecraft_indices;
     std::map<std::uint32_t, std::pair<Vec2, double>> civilian_acceleration;
     double simulation_time{0.0}; // с
     double last_time_step{constants::fixed_time_step}; // Последний физический шаг, с

@@ -68,6 +68,8 @@ int main() {
         expect(!simulation.cancel_warp_route(), "no cancellation after acceptance");
         expect(simulation.set_warp_edge_status(selected.edge, false, false), "closure after acceptance");
         for (travel::Tick i = 1; i < selected.quote.metrics.duration; ++i) step();
+        expect(simulation.tick() == ship.warp_drive.admitted_tick + selected.quote.metrics.duration - 1
+            && ship.warp_drive.state == sim::WarpState::Transit, "no early arrival");
         const auto active_transit = ship.warp_drive.transit_id;
         const auto neighbor = std::ranges::find_if(simulation.spacecrafts(), [&](const auto& candidate) {
             return candidate.id != ship.id && candidate.alive();
@@ -80,9 +82,17 @@ int main() {
         blocker->body.position = saturn->body.position + direction * saturn->safe_exit_radius;
         blocker->previous_position = blocker->body.position;
         blocker->body.velocity = saturn->body.velocity;
-        step();
-        expect(ship.warp_drive.state == sim::WarpState::Transit && ship.warp_drive.transit_id == active_transit,
-            "unsafe exit keeps original transit");
+        for (int retry = 0; retry < 3; ++retry) {
+            blocker->body.position = saturn->body.position + direction * saturn->safe_exit_radius;
+            blocker->previous_position = blocker->body.position;
+            blocker->body.velocity = saturn->body.velocity;
+            step();
+            expect(ship.warp_drive.state == sim::WarpState::Transit
+                && ship.warp_drive.transit_id == active_transit
+                && ship.warp_drive.issue == sim::WarpIssue::WaitingExit
+                && ship.warp_energy_j == initial - selected.quote.metrics.use.energy_j,
+                "unsafe exit retries under original transit and does not charge");
+        }
         blocker->body.position += sim::Vec2{10000.0, 0.0};
         blocker->previous_position = blocker->body.position;
         step();

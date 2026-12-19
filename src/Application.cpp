@@ -1,4 +1,5 @@
 #include "app/Application.hpp"
+#include <sim/fixed_step_driver.hpp>
 #include "factions/influence.hpp"
 
 #include <algorithm>
@@ -133,7 +134,6 @@ bool Application::start_civilian_session() {
         session->add_service({station.id, waypoint->id, 1000, 100});
     }
     civilian_agents = std::move(session);
-    civilian_tick = 0;
     follow_ship();
     show_status("Гражданская сессия: Tab — корабль, F8 — передача управления");
     return true;
@@ -151,7 +151,7 @@ int Application::run(bool civilian_session, bool smoke) {
         return 1;
     }
     sf::Clock clock;
-    double accumulator = 0.0;
+    sim::FixedStepDriver driver;
     bool smoke_take_requested = false;
     bool smoke_return_requested = false;
     bool smoke_player_observed = false;
@@ -160,26 +160,28 @@ int Application::run(bool civilian_session, bool smoke) {
     // Физика получает одинаковые шаги 1/120 с
     while (window.isOpen()) {
         // Ограничиваем слишком большой кадр после зависания окна
-        const double frame_time = std::min(0.25f, clock.restart().asSeconds());
+        const auto elapsed_seconds = clock.restart().asSeconds();
+        const auto real_frame = static_cast<double>(elapsed_seconds);
+        const double frame_time = std::min(0.25, real_frame);
         frames_per_second = frames_per_second <= 0.0 ? 1.0 / std::max(frame_time, 1e-6)
             : frames_per_second * 0.92 + (1.0 / std::max(frame_time, 1e-6)) * 0.08;
         // Сначала обрабатываем ввод, затем накопленные шаги физики
         process_events();
-        if (smoke && civilian_tick >= 60 && !smoke_take_requested) {
+        if (smoke && simulation_state.tick() >= 60 && !smoke_take_requested) {
             handle_key(sf::Keyboard::F8);
             smoke_take_requested = true;
         }
-        if (smoke && smoke_take_requested && civilian_tick >= 100 && player_owns_active_ship()) {
+        if (smoke && smoke_take_requested && simulation_state.tick() >= 100 && player_owns_active_ship()) {
             smoke_player_observed = true;
         }
-        if (smoke && smoke_player_observed && civilian_tick >= 120 && !smoke_return_requested) {
+        if (smoke && smoke_player_observed && simulation_state.tick() >= 120 && !smoke_return_requested) {
             handle_key(sf::Keyboard::F8);
             smoke_return_requested = true;
         }
-        if (smoke && smoke_return_requested && civilian_tick >= 160 && !player_owns_active_ship()) {
+        if (smoke && smoke_return_requested && simulation_state.tick() >= 160 && !player_owns_active_ship()) {
             smoke_agent_observed = true;
         }
-        if (smoke && civilian_tick >= 360) {
+        if (smoke && simulation_state.tick() >= 360) {
             const auto cargo = std::ranges::any_of(civilian_agents->trace(),
                 [](const auto& entry) { return entry.state.role == agents::Role::Cargo && entry.state.goal.has_value(); });
             const auto scout = std::ranges::any_of(civilian_agents->trace(),
@@ -190,45 +192,28 @@ int Application::run(bool civilian_session, bool smoke) {
             return cargo && scout && smoke_agent_observed ? 0 : 1;
         }
         if (!paused) {
-            accumulator += frame_time * time_warp_values[time_warp_index];
             const sim::ControlState controls = read_controls();
-
-            int physics_steps = 0;
-
-            while (accumulator >= sim::constants::fixed_time_step
-                && physics_steps < maximum_steps_per_frame) {
+            driver.frame(real_frame, time_warp_values[time_warp_index], false,
+                         maximum_steps_per_frame, [&] {
                 if (civilian_agents) {
-                    civilian_agents->tick(civilian_tick++);
+                    civilian_agents->tick(simulation_state.tick());
                     simulation_state.step(sim::constants::fixed_time_step,
                         player_owns_active_ship() ? controls : sim::ControlState{});
                 } else {
                     simulation_state.step(sim::constants::fixed_time_step, controls);
                 }
-                accumulator -= sim::constants::fixed_time_step;
-                physics_steps++;
-            }
-
-            if (accumulator >= sim::constants::fixed_time_step
-                && time_warp_index > 0) {
-                // Снижаем warp, если кадр не успевает обработать очередь
+            });
+            if (driver.behind() && time_warp_index > 0) {
+                // Отставание сохраняется, сбрасывается только дальнейшая скорость.
                 time_warp_index--;
                 show_status("Warp автоматически снижен: процессор не успевает");
             }
-        } else {
-            accumulator = 0.0;
         }
         // Камера и эффекты используют реальное время кадра
         sync_strategic_map_after_active_system_change();
         visual_time += frame_time;
         status_timer = std::max(0.0, status_timer - frame_time);
         update_camera(frame_time);
-        if (!strategic_map_visible()) {
-            simulation_state.maintain_asteroid_field(
-                camera.viewed_system_id,
-                camera.position,
-                visible_world_radius()
-            );
-        }
         update_effects(frame_time);
         // Плавно открываем панель активных ракет
         const bool should_show_panel = active_system_missile_count() > 0
@@ -563,6 +548,12 @@ int main(int argument_count, char* arguments[]) {
             return application.run(true, true);
         if (argument_count == 2 && std::string(arguments[1]) == "--factions-demo")
             return application.run_factions_demo();
+        if (argument_count == 2 && std::string(arguments[1]) == "--scale-world-demo")
+            return application.run_populated_scale_demo();
+        if (argument_count == 2 && std::string(arguments[1]) == "--scale-demo-pan")
+            return application.run_agents_demo(true, true);
+        if (argument_count == 2 && std::string(arguments[1]) == "--scale-demo")
+            return application.run_agents_demo(true);
         if (argument_count == 2 && std::string(arguments[1]) == "--agents-demo")
             return application.run_agents_demo();
         if (argument_count == 3 && std::string(arguments[1]) == "--world-demo")

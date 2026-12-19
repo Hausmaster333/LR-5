@@ -1669,11 +1669,9 @@ void test_multi_system_local_scenes() {
         ),
         simulation.asteroids().end()
     );
-    simulation.maintain_asteroid_field(
-        solar->id,
-        simulation.solar_station().structural_origin(),
-        2'000.0
-    );
+    simulation.enable_station_asteroid_fields(true);
+    simulation.step(sim::constants::fixed_time_step, {});
+    simulation.enable_station_asteroid_fields(false);
 
     const bool trappist_field_preserved = std::all_of(
         trappist_asteroid_ids.begin(),

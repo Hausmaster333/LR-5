@@ -211,7 +211,7 @@ void Application::draw_warp_effects() {
                     : warp.state == sim::WarpState::Exiting
                         ? warp.exit_duration
                         : warp.cooldown_duration;
-        const double progress = sim::clamp(warp.state_timer / std::max(duration, 1e-6), 0.0, 1.0);
+        const double progress = sim::clamp(warp.elapsed_seconds(simulation_state.tick()) / std::max(duration, 1e-6), 0.0, 1.0);
         const sf::Vector2f center = world_to_screen(ship.body.position);
         const sim::Vec2 forward = sim::rotated({1.0, 0.0}, ship.body.angle);
         const sim::Vec2 side = sim::perpendicular(forward);

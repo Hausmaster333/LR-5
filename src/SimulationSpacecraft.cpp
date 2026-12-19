@@ -21,10 +21,11 @@ static double approach(double value, double target, double maximum_delta) {
 // Обновляет все корабли
 void Simulation::update_spacecrafts(double time_step, const ControlState& controls) {
     ship_telemetry = {};
+    update_isolated_coast_owners(time_step);
 
     // Обновляем каждый корабль в его собственной системе
     for (Spacecraft& ship : spacecraft_list) {
-        update_spacecraft(ship, time_step, controls);
+        if (!step_isolated_coast(ship, time_step)) update_spacecraft(ship, time_step, controls);
     }
 }
 

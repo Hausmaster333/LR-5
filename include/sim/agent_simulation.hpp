@@ -53,6 +53,26 @@ struct CivilianLogEntry {
     bool operator==(const CivilianLogEntry&) const = default;
 };
 
+enum class CivilianDetail {
+    Detailed,
+    Aggregate,
+    EventDriven
+};
+
+struct CivilianSchedule {
+    // Ноль сохраняет исходную частоту для сравнительных прогонов.
+    travel::Tick aggregate_interval{};
+    bool transit_sleep{};
+    bool indexed_wake{};
+};
+
+struct CivilianScheduleStats {
+    std::uint64_t detailed{};
+    std::uint64_t aggregate{};
+    std::uint64_t deferred{};
+    std::uint64_t selected{};
+};
+
 // Отдельный управляющий слой над существующей симуляцией; не владеет физикой.
 class AgentSimulation final : private agents::AgentDomain {
     private:
@@ -85,6 +105,8 @@ class AgentSimulation final : private agents::AgentDomain {
             bool route_cost_changed{};
             std::optional<std::pair<std::size_t, std::uint64_t>> route_repair_attempt;
             WarpIssue refusal{WarpIssue::None};
+            std::optional<std::uint64_t> observed_controller_epoch;
+            std::optional<CivilianDetail> last_detail;
         };
 
         struct PlayerCommand {
@@ -94,7 +116,16 @@ class AgentSimulation final : private agents::AgentDomain {
 
         Simulation& simulation;
         agents::AgentRuntime runtime;
+        CivilianSchedule schedule;
+        CivilianScheduleStats schedule_stats;
         std::map<std::uint32_t, Mission> missions;
+        std::set<std::uint32_t> awake;
+        std::set<std::pair<SimTick, std::uint32_t>> waking;
+        std::map<std::uint32_t, SimTick> sleeps;
+        std::vector<std::uint32_t> work_ids;
+        void awaken(std::uint32_t ship);
+        void index_next(std::uint32_t ship, SimTick tick);
+        bool has_live_subscription(const Mission& mission) const;
         std::map<std::uint32_t, PlayerCommand> player_commands;
         std::map<std::uint32_t, CivilianService> service_points;
         std::map<std::uint32_t, agents::StationService> services;
@@ -107,6 +138,8 @@ class AgentSimulation final : private agents::AgentDomain {
         std::deque<CivilianLogEntry> journal;
 
         void apply_events(std::uint64_t tick) override;
+        bool decision_due(const agents::AgentRecord& agent, std::uint64_t tick) override;
+        void build_observation_frame();
         std::optional<agents::OwnState> observe(agents::AgentRecord& agent, std::uint64_t tick) override;
         agents::PlanningInput evaluate(const agents::AgentRecord& agent,
                                        const agents::OwnState& observed) const override;
@@ -123,7 +156,10 @@ class AgentSimulation final : private agents::AgentDomain {
         void report(std::uint32_t ship, Mission& mission, agents::ActionOutcome result);
 
     public:
-        explicit AgentSimulation(Simulation& world) : simulation(world) {}
+        explicit AgentSimulation(Simulation& world, CivilianSchedule settings = {})
+            : simulation(world), schedule(settings) {}
+        CivilianDetail detail(std::uint32_t ship) const;
+        CivilianScheduleStats stats() const noexcept { return schedule_stats; }
         bool assign(std::uint32_t ship, CivilianTask task, std::uint32_t current_beacon);
         bool add_service(CivilianService service);
         bool set_service_enabled(std::uint32_t station, agents::ServiceKind kind, bool enabled);

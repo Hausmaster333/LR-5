@@ -25,80 +25,48 @@ static double solve_eccentric_anomaly(double mean_anomaly, double eccentricity) 
     return anomaly;
 }
 
-Vec2 OrbitalMotionSystem::orbit_position(
-    const Orbit& orbit,
-    double parent_mass,
-    double time
-) {
-    if (orbit.semi_major_axis <= 0.0 || parent_mass <= 0.0) {
-        return {};
-    }
+namespace {
+
+struct OrbitSample {
+    Vec2 position;
+    Vec2 velocity;
+};
+
+OrbitSample sample_orbit(const Orbit& orbit, double parent_mass, double time) {
+    if (orbit.semi_major_axis <= 0.0 || parent_mass <= 0.0) return {};
 
     const double gravitational_parameter = constants::gravitational_constant * parent_mass;
     const double mean_motion = std::sqrt(
         gravitational_parameter / std::pow(orbit.semi_major_axis, 3.0)
     );
     const double initial_eccentric_anomaly = eccentric_anomaly_from_true(
-        orbit.initial_true_anomaly,
-        orbit.eccentricity
+        orbit.initial_true_anomaly, orbit.eccentricity
     );
     const double initial_mean_anomaly = initial_eccentric_anomaly
         - orbit.eccentricity * std::sin(initial_eccentric_anomaly);
     const double mean_anomaly = std::remainder(
-        initial_mean_anomaly + mean_motion * (time - orbit.epoch),
-        2.0 * constants::pi
+        initial_mean_anomaly + mean_motion * (time - orbit.epoch), 2.0 * constants::pi
     );
-    const double eccentric_anomaly = solve_eccentric_anomaly(
-        mean_anomaly,
-        orbit.eccentricity
-    );
-
-    const double local_x = orbit.semi_major_axis
-        * (std::cos(eccentric_anomaly) - orbit.eccentricity);
-    const double local_y = orbit.semi_major_axis
-        * std::sqrt(1.0 - orbit.eccentricity * orbit.eccentricity)
-        * std::sin(eccentric_anomaly);
-
-    return rotated({local_x, local_y}, orbit.argument_of_periapsis);
+    const double eccentric_anomaly = solve_eccentric_anomaly(mean_anomaly, orbit.eccentricity);
+    const double cosine = std::cos(eccentric_anomaly);
+    const double sine = std::sin(eccentric_anomaly);
+    const double axis_ratio = std::sqrt(1.0 - orbit.eccentricity * orbit.eccentricity);
+    const double scale = mean_motion * orbit.semi_major_axis / (1.0 - orbit.eccentricity * cosine);
+    return {
+        rotated({orbit.semi_major_axis * (cosine - orbit.eccentricity),
+                 orbit.semi_major_axis * axis_ratio * sine}, orbit.argument_of_periapsis),
+        rotated({-scale * sine, scale * axis_ratio * cosine}, orbit.argument_of_periapsis)
+    };
 }
 
-Vec2 OrbitalMotionSystem::orbit_velocity(
-    const Orbit& orbit,
-    double parent_mass,
-    double time
-) {
-    if (orbit.semi_major_axis <= 0.0 || parent_mass <= 0.0) {
-        return {};
-    }
+}
 
-    const double gravitational_parameter = constants::gravitational_constant * parent_mass;
-    const double mean_motion = std::sqrt(
-        gravitational_parameter / std::pow(orbit.semi_major_axis, 3.0)
-    );
-    const double initial_eccentric_anomaly = eccentric_anomaly_from_true(
-        orbit.initial_true_anomaly,
-        orbit.eccentricity
-    );
-    const double initial_mean_anomaly = initial_eccentric_anomaly
-        - orbit.eccentricity * std::sin(initial_eccentric_anomaly);
-    const double mean_anomaly = std::remainder(
-        initial_mean_anomaly + mean_motion * (time - orbit.epoch),
-        2.0 * constants::pi
-    );
-    const double eccentric_anomaly = solve_eccentric_anomaly(
-        mean_anomaly,
-        orbit.eccentricity
-    );
+Vec2 OrbitalMotionSystem::orbit_position(const Orbit& orbit, double parent_mass, double time) {
+    return sample_orbit(orbit, parent_mass, time).position;
+}
 
-    const double denominator = 1.0 - orbit.eccentricity
-        * std::cos(eccentric_anomaly);
-    const double scale = mean_motion * orbit.semi_major_axis / denominator;
-    const double local_x = -scale * std::sin(eccentric_anomaly);
-    const double local_y = scale
-        * std::sqrt(1.0 - orbit.eccentricity * orbit.eccentricity)
-        * std::cos(eccentric_anomaly);
-
-    return rotated({local_x, local_y}, orbit.argument_of_periapsis);
+Vec2 OrbitalMotionSystem::orbit_velocity(const Orbit& orbit, double parent_mass, double time) {
+    return sample_orbit(orbit, parent_mass, time).velocity;
 }
 
 void OrbitalMotionSystem::update(StarSystem& system, double time) {
@@ -118,10 +86,9 @@ void OrbitalMotionSystem::update(StarSystem& system, double time) {
             continue;
         }
 
-        body.body.position = parent->body.position
-            + orbit_position(body.orbit, parent->mass, time);
-        body.body.velocity = parent->body.velocity
-            + orbit_velocity(body.orbit, parent->mass, time);
+        const auto sample = sample_orbit(body.orbit, parent->mass, time);
+        body.body.position = parent->body.position + sample.position;
+        body.body.velocity = parent->body.velocity + sample.velocity;
         body.body.mass = body.mass;
     }
 
@@ -134,10 +101,9 @@ void OrbitalMotionSystem::update(StarSystem& system, double time) {
             continue;
         }
 
-        beacon.body.position = parent->body.position
-            + orbit_position(beacon.orbit, parent->mass, time);
-        beacon.body.velocity = parent->body.velocity
-            + orbit_velocity(beacon.orbit, parent->mass, time);
+        const auto sample = sample_orbit(beacon.orbit, parent->mass, time);
+        beacon.body.position = parent->body.position + sample.position;
+        beacon.body.velocity = parent->body.velocity + sample.velocity;
     }
 }
 

@@ -19,12 +19,21 @@ void Simulation::reset(std::uint32_t seed) {
     // Сбрасываем счетчики и генератор случайных чисел
     seed_value = seed;
     random_generator.seed(seed_value);
+    asteroid_streams.clear();
     next_entity_id = 1;
     active_spacecraft_id = 0;
     simulation_time = 0.0;
     warp_request_sequence = 0;
     warp_transit_sequence = 0;
-    warp_tick_fraction = 0;
+    sim_tick = 0;
+    tick_fraction = 0;
+    scheduler = {};
+    coast_owners.clear();
+    coast_pins.clear();
+    coast_wakeups.clear();
+    coast_work = 0;
+    warp_work.clear();
+    spacecraft_indices.clear();
     last_time_step = constants::fixed_time_step;
     score_value = 0;
 
@@ -69,15 +78,25 @@ bool Simulation::queue_civilian_acceleration(std::uint32_t ship_id, Vec2 acceler
 }
 
 void Simulation::step(double time_step, const ControlState& controls) {
-    if (time_step <= 0.0) {
+    if (!std::isfinite(time_step) || time_step <= 0.0) {
         return;
     }
 
+    constexpr long double rate = travel::ticks_per_second;
+    constexpr long double epsilon = 1.0e-12L;
+    const auto ticks = tick_fraction + static_cast<long double>(time_step) * rate;
+    const auto whole = std::floor(ticks + epsilon);
+    if (whole >= std::ldexp(1.0L, std::numeric_limits<SimTick>::digits)
+        || static_cast<SimTick>(whole) > std::numeric_limits<SimTick>::max() - sim_tick) {
+        throw std::overflow_error("simulation time exhausted");
+    }
+    const auto target_tick = sim_tick + static_cast<SimTick>(whole);
+    tick_fraction = std::max(0.0L, ticks - whole);
     last_time_step = time_step;
 
-    // Сначала перемещаем все физические объекты
-    update_universe();
-    update_warp_drives(time_step);
+    // Небесные тела уже опубликованы на левой границе предыдущим шагом.
+    // Сначала перемещаем все физические объекты.
+    update_warp_drives(target_tick);
     update_spacecrafts(time_step, controls);
     civilian_acceleration.clear();
     update_stations(time_step);
@@ -87,7 +106,7 @@ void Simulation::step(double time_step, const ControlState& controls) {
     update_asteroids(time_step);
 
     // Переводим небесные тела в новый момент времени
-    simulation_time += time_step;
+    simulation_time = static_cast<double>((sim_tick + tick_fraction) / rate);
     update_universe();
     update_gravity_sources();
 
@@ -97,6 +116,7 @@ void Simulation::step(double time_step, const ControlState& controls) {
     resolve_celestial_collisions();
     remove_dead_entities();
     update_docked_ships();
+    if (replenish_station_fields) maintain_station_asteroid_fields();
 }
 
 // Удаляет неактивные объекты
@@ -256,28 +276,13 @@ Spacecraft& Simulation::active_spacecraft() {
 
 // Ищет корабль по ID для чтения
 const Spacecraft* Simulation::find_spacecraft(std::uint32_t id) const {
-    const auto iterator = std::find_if(
-        spacecraft_list.begin(),
-        spacecraft_list.end(),
-        [id](const Spacecraft& ship) {
-            return ship.id == id;
-        }
-    );
-
-    return iterator == spacecraft_list.end() ? nullptr : &*iterator;
+    const auto found = spacecraft_indices.find(id);
+    return found == spacecraft_indices.end() ? nullptr : &spacecraft_list[found->second];
 }
 
 // Ищет корабль по ID для изменения
 Spacecraft* Simulation::find_spacecraft(std::uint32_t id) {
-    const auto iterator = std::find_if(
-        spacecraft_list.begin(),
-        spacecraft_list.end(),
-        [id](const Spacecraft& ship) {
-            return ship.id == id;
-        }
-    );
-
-    return iterator == spacecraft_list.end() ? nullptr : &*iterator;
+    return const_cast<Spacecraft*>(static_cast<const Simulation&>(*this).find_spacecraft(id));
 }
 
 const OrbitalStation& Simulation::solar_station() const {
@@ -372,25 +377,6 @@ const Asteroid* Simulation::find_asteroid(std::uint32_t id) const {
 // Проверяет существование астероида
 bool Simulation::target_exists(std::uint32_t id) const {
     return find_asteroid(id) != nullptr;
-}
-
-// Проверяет защиту астероида от удаления
-bool Simulation::asteroid_is_protected(std::uint32_t id) const {
-    // Не удаляем цели кораблей
-    for (const Spacecraft& ship : spacecraft_list) {
-        if (ship.selected_target == id) {
-            return true;
-        }
-    }
-
-    // Не удаляем цели активных ракет
-    return std::any_of(
-        missile_list.begin(),
-        missile_list.end(),
-        [id](const Missile& missile) {
-            return missile.alive && missile.target == id;
-        }
-    );
 }
 
 // Возвращает расстояние до цели
