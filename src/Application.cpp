@@ -542,6 +542,10 @@ int main(int argument_count, char* arguments[]) {
             ? arguments[0]
             : "space_sim";
         Application application(executable_path);
+        if (argument_count == 2 && std::string(arguments[1]) == "--strategy-session")
+            return application.run_strategy_session();
+        if (argument_count == 2 && std::string(arguments[1]) == "--strategy-demo")
+            return application.run_strategy_demo();
         if (argument_count == 2 && std::string(arguments[1]) == "--agents-session")
             return application.run(true);
         if (argument_count == 2 && std::string(arguments[1]) == "--agents-session-smoke")

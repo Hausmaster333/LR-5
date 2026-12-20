@@ -159,8 +159,11 @@ add_library(sim_core STATIC
     src/SimulationWeapons.cpp
     src/SimulationWarp.cpp
     src/agent_simulation.cpp
+    src/agent_strategy.cpp
     src/SimulationWorld.cpp
     src/simulation_coast.cpp
+    src/hierarchical_navigation.cpp
+    src/simulation_strategy.cpp
     src/simulation_generation.cpp
     src/simulation_factions.cpp
     src/World.cpp
@@ -179,6 +182,8 @@ endif()
 if(SIMULATION_BUILD_BENCHMARKS)
     add_executable(populated_world_benchmark benchmarks/populated_world_benchmark.cpp)
     target_link_libraries(populated_world_benchmark PRIVATE sim_core)
+    add_executable(hierarchical_navigation_benchmark benchmarks/hierarchical_navigation_benchmark.cpp)
+    target_link_libraries(hierarchical_navigation_benchmark PRIVATE sim_core)
 endif()
 
 if(BUILD_SIMULATOR_UI)
@@ -194,6 +199,7 @@ if(BUILD_SIMULATOR_UI)
         src/application_navigation_ui.cpp
         src/application_pilot_ui.cpp
         src/application_observer_ui.cpp
+        src/application_strategy.cpp
     )
     target_link_libraries(space_sim PRIVATE sim_core sfml-graphics sfml-window sfml-system)
 
@@ -221,6 +227,8 @@ if(BUILD_TESTING)
     add_library_test(simulation_clock_tests sim_core)
     add_library_test(scaling_sim_tests sim_core)
     add_library_test(scaling_world_tests sim_core)
+    add_library_test(hierarchical_navigation_tests sim_core)
+    add_library_test(strategy_logistics_tests sim_core)
     add_library_test(agents_sim_tests sim_core)
     add_library_test(worldgen_sim_tests sim_core)
 

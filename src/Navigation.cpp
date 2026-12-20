@@ -20,6 +20,7 @@ travel::Link travel_link(const RouteEdge& edge) {
 }
 
 travel::Profile travel_profile(RouteCostMode mode) {
+    if (mode == RouteCostMode::EarliestArrival) return {1.0, 0.0, 0.0, 0.0};
     return {1.0, 0.0, 0.0, mode == RouteCostMode::Fast ? 3.0 : mode == RouteCostMode::Safe ? 160.0 : 90.0};
 }
 

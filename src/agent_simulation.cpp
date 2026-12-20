@@ -272,6 +272,7 @@ void AgentSimulation::build_observation_frame() {
 
 void AgentSimulation::apply_events(std::uint64_t tick) {
     now = tick;
+    apply_strategy_commands();
     frame.reset();
     occupied_gates.clear();
     if (!work_ids.empty()) for (const auto& ship : simulation.spacecrafts()) {
@@ -313,11 +314,29 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
     const auto* ship = simulation.find_spacecraft(agent.ship);
     if (!ship || !ship->alive()) {
         cancel_service(agent.ship);
+        if (const auto found = missions.find(agent.ship); found != missions.end() && found->second.delivery) {
+            logistics.abort(*found->second.delivery, true);
+        }
         simulation.pin_coast_detail(agent.ship, false);
         missions.erase(agent.ship);
         return std::nullopt;
     }
     auto& mission = missions.at(agent.ship);
+    if (mission.delivery) {
+        const auto& order = *logistics.get(*mission.delivery);
+        const auto port = mission.loaded ? order.destination : order.source;
+        const bool open = depot_available(agent.ship, port);
+        if (order.status == DeliveryStatus::Reserved && (!open || !depot_available(agent.ship, order.destination))) {
+            logistics.abort(order.id);
+        }
+        const bool available = open && order.status != DeliveryStatus::Cancelled;
+        if (mission.logistics_access != available) {
+            mission.logistics_access = available;
+            ++mission.revision;
+            agent.plan.request_replan();
+            logistics.wait_reason(order.id, available ? "" : "Ожидание доступа к складу");
+        }
+    }
     const auto scene = in_warp_space(*ship) ? std::nullopt : std::optional{ship->current_system_id};
     if (scene && !mission.pending && !ship->warp_drive.active()) {
         std::optional<std::uint32_t> anchor;
@@ -442,7 +461,7 @@ agents::PlanningInput AgentSimulation::evaluate(const agents::AgentRecord& agent
     agents::PlanningInput result{mission.revision,
         critical ? agents::NeedLevel::Critical : agents::NeedLevel::Normal, {}};
     if (mission.task.role == agents::Role::Cargo) {
-        result.goals.push_back({normal_goal, agents::NeedLevel::Normal, 20, !complete(agent.ship)});
+        result.goals.push_back({normal_goal, agents::NeedLevel::Normal, 20, !complete(agent.ship) && mission.logistics_access.value_or(true)});
     } else {
         for (std::size_t i = 0; i < mission.task.objectives.size(); ++i) {
             const auto point = mission.task.objectives[i];
@@ -562,10 +581,48 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRecord& agent,
             }
             if (state.facts & docked) continue;
             const travel::Resources resources{static_cast<double>(state.fuel), static_cast<double>(state.energy)};
-            auto paths = simulation.preview_known_routes_for_ship(agent.ship, state.location,
-                target, snapshot, resources, RouteCostMode::Fast,
-                {mission.task.free_warp ? budget.remaining / 2 : budget.remaining});
-            charge(paths);
+            RoutePreviewResult paths;
+            // Утверждённое иерархическое предложение — только подсказка. Каждый EdgeId
+            // заново проверяется по знанию агента и входит в общий бюджет GOAP.
+            const auto* hint = mission.strategy_route ? &*mission.strategy_route : nullptr;
+            if (hint && hint->beacon_ids.front() == state.location && hint->beacon_ids.back() == target &&
+                hint->legs.size() <= budget.remaining) {
+                Route validated = *hint;
+                validated.total_cost = 0;
+                auto fuel_left = state.fuel;
+                auto energy_left = state.energy;
+                bool conditional = false;
+                bool valid = true;
+                for (auto& leg : validated.legs) {
+                    --budget.remaining;
+                    const auto* edge = snapshot.find_edge(leg.edge);
+                    if (!edge || edge->from_node_id != leg.from.value || edge->to_node_id != leg.to.value) {
+                        valid = false;
+                        break;
+                    }
+                    const auto quote = travel::TravelModel::estimate(travel_link(*edge),
+                        travel_profile(RouteCostMode::EarliestArrival));
+                    if (!quote) { valid = false; break; }
+                    leg.quote = *quote;
+                    validated.total_cost += quote->cost;
+                    const auto fuel = whole(std::ceil(quote->metrics.use.fuel_kg));
+                    const auto energy = whole(std::ceil(quote->metrics.use.energy_j));
+                    if (fuel > fuel_left || energy > energy_left) { valid = false; break; }
+                    fuel_left -= fuel;
+                    energy_left -= energy;
+                    conditional = conditional || agent.navigation.route_use(leg.edge, now, status_lifetime, true) ==
+                        agents::RouteUse::Conditional;
+                }
+                if (valid && (!conditional || fuel_left >= whole(reserve_fuel)))
+                    paths.routes.push_back(std::move(validated));
+            }
+            if (paths.routes.empty()) {
+                paths = simulation.preview_known_routes_for_ship(agent.ship, state.location,
+                    target, snapshot, resources,
+                    mission.delivery ? RouteCostMode::EarliestArrival : RouteCostMode::Fast,
+                    {mission.task.free_warp ? budget.remaining / 2 : budget.remaining});
+                charge(paths);
+            }
             if (mission.task.free_warp && !budget.remaining) budget.cut = true;
             if (mission.task.free_warp && budget.remaining) {
                 auto hybrid = simulation.preview_known_hybrid_for_ship(agent.ship, state.location,
@@ -663,7 +720,8 @@ bool AgentSimulation::start_segment(std::uint32_t ship, Mission& mission, std::s
         const auto snapshot = knowledge_graph(*agent, object->fuel_mass > reserve_fuel);
         const travel::Resources resources{object->fuel_mass, object->warp_energy_j};
         auto alternatives = simulation.preview_known_routes_for_ship(ship, mission.current_beacon,
-            action.target, snapshot, resources, RouteCostMode::Fast,
+            action.target, snapshot, resources,
+            mission.delivery ? RouteCostMode::EarliestArrival : RouteCostMode::Fast,
             {mission.task.free_warp ? budget / 2 : budget});
         if (alternatives.expanded > budget) throw std::logic_error("route repair exceeded budget");
         budget -= alternatives.expanded;
@@ -737,7 +795,8 @@ bool AgentSimulation::start_segment(std::uint32_t ship, Mission& mission, std::s
     }
     Route segment;
     segment.success = true;
-    segment.cost_mode = selected.free ? RouteCostMode::Balanced : RouteCostMode::Fast;
+    segment.cost_mode = selected.free ? RouteCostMode::Balanced :
+        mission.delivery ? RouteCostMode::EarliestArrival : RouteCostMode::Fast;
     segment.node_ids = {from->id, to->id};
     segment.beacon_ids = {selected.from, selected.to};
     segment.legs = {{selected.edge.value_or(graph::EdgeId{std::numeric_limits<std::uint32_t>::max()}),
@@ -1002,6 +1061,11 @@ std::optional<agents::ActionOutcome> AgentSimulation::execute(const agents::Agen
         case ActionKind::Load:
             if (mission.task.role != agents::Role::Cargo || action.target != mission.task.pickup ||
                 mission.current_beacon != action.target || mission.loaded) return ActionOutcome::Rejected;
+            if (mission.delivery && (!at_depot(*ship, action.target) ||
+                !depot_available(ship->id, action.target) ||
+                !logistics.load(*mission.delivery, ship->id, action.target))) {
+                return ActionOutcome::Rejected;
+            }
             mission.loaded = true;
             ++mission.revision;
             return ActionOutcome::Succeeded;
@@ -1011,6 +1075,12 @@ std::optional<agents::ActionOutcome> AgentSimulation::execute(const agents::Agen
                 (action.kind == ActionKind::Deliver && !mission.loaded) ||
                 std::ranges::find(mission.task.objectives, action.target) == mission.task.objectives.end() ||
                 std::ranges::find(mission.visited, action.target) != mission.visited.end()) {
+                return ActionOutcome::Rejected;
+            }
+            mission.visited.reserve(mission.visited.size() + 1);
+            if (action.kind == ActionKind::Deliver && mission.delivery && (!at_depot(*ship, action.target) ||
+                !depot_available(ship->id, action.target) ||
+                !logistics.deliver(*mission.delivery, ship->id, action.target))) {
                 return ActionOutcome::Rejected;
             }
             mission.visited.push_back(action.target);

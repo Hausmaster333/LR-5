@@ -22,6 +22,8 @@ public:
     int run(bool civilian_session = false, bool smoke = false);
     int run_travel_demo();
     int run_factions_demo();
+    int run_strategy_demo();
+    int run_strategy_session();
     int run_world_demo(const std::filesystem::path& catalog_path);
     int run_agents_demo(bool scale = false, bool pan = false);
     int run_populated_scale_demo();
@@ -150,6 +152,7 @@ private:
     );
     void draw_panel(float x, float y, float width, float height, sf::Color color);
     bool start_civilian_session();
+    bool start_strategy_session();
     bool player_owns_active_ship() const;
     void draw_civilian_inspector();
     void draw_pilot_ui();
@@ -157,6 +160,19 @@ private:
     bool handle_observer_key(sf::Keyboard::Key key);
     bool handle_observer_click(sf::Vector2i mouse);
     void update_observer_camera();
+    sf::FloatRect strategy_panel_bounds() const;
+    void draw_strategy_orders();
+    void refresh_strategy_draft();
+    void cycle_strategy_field(unsigned field, int direction);
+    void confirm_strategy_order();
+    bool handle_strategy_key(sf::Keyboard::Key key);
+    bool handle_strategy_click(sf::Vector2f point);
+    bool strategy_confirming{};
+    std::string strategy_notice;
+    std::optional<std::uint32_t> strategy_ship;
+    std::optional<std::uint32_t> strategy_source;
+    std::optional<std::uint32_t> strategy_destination;
+    std::optional<std::uint64_t> strategy_order;
     enum class ObserverMode { Off, Sandbox, Strategy };
     ObserverMode observer_mode{ObserverMode::Off};
     std::optional<std::uint32_t> observed_ship;

@@ -20,6 +20,9 @@ namespace worldgen { struct World; }
 
 namespace sim {
 
+class HierarchicalNavigation;
+struct HierarchyResult;
+
 // Управляет всеми объектами, физическими шагами и игровыми действиями.
 class Simulation {
 public:
@@ -160,6 +163,10 @@ public:
 
     factions::Diplomacy& diplomacy() noexcept { return faction_diplomacy; }
     factions::Permits& faction_permits() noexcept { return passage_permits; }
+    std::optional<factions::FactionId> ship_faction(std::uint32_t ship) const;
+    RoutePreviewResult preview_hierarchical_for_ship(std::uint32_t ship, std::uint32_t from,
+        std::uint32_t to, HierarchicalNavigation& hierarchy, HierarchyResult* diagnostics = nullptr,
+        std::optional<travel::Resources> reserve = std::nullopt) const;
     void set_ship_faction(std::uint32_t ship, factions::FactionId faction);
     void set_edge_policy(graph::EdgeId edge, factions::AccessRule rule);
     void set_gate_policy(std::uint32_t gate, factions::AccessRule rule);
@@ -180,7 +187,6 @@ private:
     std::map<std::uint32_t, factions::AccessRule> gate_policies;
     std::map<std::uint32_t, factions::AccessRule> edge_policies;
     std::map<std::uint32_t, factions::AccessRule> station_policies;
-    std::optional<factions::FactionId> ship_faction(std::uint32_t ship) const;
     RouteGraph live_navigation_for_ship(std::uint32_t ship) const;
 
     // Ограничивает длину вектора без изменения его направления

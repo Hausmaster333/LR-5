@@ -1,0 +1,117 @@
+#include <sim/strategy_scenario.hpp>
+#include <stdexcept>
+
+namespace {
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+}
+
+int main() {
+    sim::LogisticsLedger ledger;
+    require(ledger.add(1,8,12,4) && ledger.add(2,2,7,5), "depots");
+    require(ledger.depots().at(2).shortage() == 3 && ledger.supply(1,1) && ledger.consume(1,1) &&
+        ledger.depots().at(1).supplied == 1 && ledger.depots().at(1).consumed == 1, "explicit stock flows");
+    require(ledger.add(3,0,9,1,sim::CargoKind::RepairSupplies), "typed depot");
+    const auto wrong_kind = ledger.submit(4,1,3,1,1);
+    require(!ledger.reserve(wrong_kind), "incompatible supplies cannot be mixed");
+    const auto first = ledger.submit(4,1,2,4,1);
+    const auto excess = ledger.submit(5,1,2,2,1);
+    require(ledger.reserve(first) && !ledger.reserve(excess), "protected capacity");
+    require(!ledger.consume(1,5) && !ledger.supply(2,2), "existing reservations protect circulation");
+    require(ledger.depots().at(1).stock == 8 && ledger.depots().at(1).reserved_out == 4, "reservation isn't cargo");
+    require(!ledger.load(first,5,1) && ledger.load(first,4,1) && !ledger.load(first,4,1), "only one live pickup");
+    require(!ledger.abort(first) && !ledger.deliver(first,4,1) &&
+        ledger.deliver(first,4,2) && !ledger.deliver(first,4,2), "idempotent delivery");
+    const auto lost = ledger.submit(7,2,1,1,1);
+    require(ledger.reserve(lost) && ledger.load(lost,7,2) &&
+        ledger.abort(lost,true) && !ledger.abort(lost,true) && ledger.lost() == 1, "explicit once-only loss");
+
+    sim::Simulation world(871);
+    sim::AgentSimulation agents(world,{24,true,true});
+    const auto demo = sim::create_strategy_scenario(world,agents);
+    sim::HierarchicalNavigation hierarchy;
+    sim::HierarchyResult witness;
+    const auto route = world.preview_hierarchical_for_ship(demo.ship,demo.source,demo.target,hierarchy,&witness);
+    require(sim::travel_profile(sim::RouteCostMode::Fast).hazard_weight > 0 &&
+        sim::travel_profile(sim::RouteCostMode::EarliestArrival).hazard_weight == 0,
+        "public Fast profile continues to account for risk");
+    require(route.success && route.routes.front().cost_mode == sim::RouteCostMode::EarliestArrival && witness.status == sim::HierarchyStatus::Found &&
+        route.routes.front().legs.size() == 1 && route.routes.front().legs.front().edge == demo.shortcut,
+        "real portal chooses the direct edge");
+    const auto copied_engines = world.find_spacecraft(demo.ship)->engines;
+    const auto* source_system = world.find_star_system_for_beacon(demo.source);
+    const auto far = world.add_civilian_coaster(source_system->id, 2.52e9, 0);
+    world.set_ship_faction(far, 1);
+    world.find_spacecraft(far)->engines = copied_engines;
+    world.find_spacecraft(far)->cargo_capacity_lots = 8;
+    const auto off_beacon = agents.submit_delivery(far,demo.source,demo.target,1);
+    const auto unauthorized = agents.submit_delivery(world.active_spacecraft_id_value(),demo.source,demo.target,1);
+    const auto oversized = agents.submit_delivery(demo.ship,demo.source,demo.target,9);
+    const auto accepted = agents.submit_delivery(demo.ship,demo.source,demo.target,1);
+    const auto repeat = agents.submit_delivery(demo.ship,demo.source,demo.target,1);
+    require(agents.delivery_order(accepted)->status == sim::DeliveryStatus::Queued, "deferred command");
+    bool closed = false, detoured = false, in_transit = false;
+    const auto player = world.active_spacecraft_id_value();
+    while (world.tick() < 18'000 && agents.delivery_order(accepted)->status != sim::DeliveryStatus::Delivered) {
+        const auto* carrier = world.find_spacecraft(demo.ship);
+        const auto& warp = carrier->warp_drive;
+        if (!closed && warp.state == sim::WarpState::Opening &&
+            warp.route.legs.front().edge == demo.shortcut) {
+            require(agents.delivery_order(accepted)->status == sim::DeliveryStatus::InCargo, "cargo before departure");
+            closed = world.set_warp_edge_status(demo.shortcut,false,false);
+            const auto bypass = world.preview_hierarchical_for_ship(demo.ship,demo.source,demo.target,hierarchy,&witness);
+            require(bypass.success && !witness.snapshot_reused && bypass.routes.front().legs.size() == 2,
+                "closure invalidates shortcut and expands two concrete edges");
+        }
+        if (warp.state == sim::WarpState::Transit) {
+            in_transit = true;
+            require(warp.route.legs.front().edge != demo.shortcut, "closed gate never entered");
+        }
+        if (carrier->current_system_id == world.find_star_system_for_beacon(demo.transfer)->id) detoured = true;
+        agents.tick(world.tick());
+        world.step(sim::constants::fixed_time_step,{});
+    }
+    require(closed && detoured && in_transit, "opening closure must invoke actual remote reroute");
+    require(agents.delivery_order(off_beacon)->status == sim::DeliveryStatus::Denied &&
+        agents.delivery_order(unauthorized)->status == sim::DeliveryStatus::Denied &&
+        agents.delivery_order(oversized)->status == sim::DeliveryStatus::Denied &&
+        agents.delivery_order(repeat)->status == sim::DeliveryStatus::Denied, "authority and duplicate dispatch");
+    require(agents.delivery_order(accepted)->status == sim::DeliveryStatus::Delivered, "destination received cargo");
+    require(agents.complete(demo.scout), "other faction's scout is active in the same world");
+    const auto& stock = agents.depots();
+    require(stock.at(demo.source).stock == 15 && stock.at(demo.target).stock == 1 &&
+        !stock.at(demo.source).reserved_out && !stock.at(demo.target).reserved_in && !agents.cargo_lost(),
+        "conservation and once-only transfer");
+    require(world.active_spacecraft_id_value() == player &&
+        agents.inspect(demo.ship)->control.permit().owner == agents::Controller::Agent,
+        "command never transfers control");
+
+    sim::Simulation restricted(871);
+    sim::AgentSimulation controller(restricted);
+    const auto& beacons = restricted.solar_system().navigation_beacons;
+    const auto origin = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
+    const auto end = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
+    require(origin != beacons.end() && end != beacons.end(), "station fixture points");
+    const auto station = restricted.solar_station().id;
+    const auto npc = restricted.spacecrafts().at(1).id;
+    auto* carrier = restricted.find_spacecraft(npc);
+    if (carrier->docked()) restricted.try_toggle_docking_for_ship(npc);
+    carrier->body.position = carrier->previous_position = origin->body.position;
+    carrier->body.velocity = origin->body.velocity;
+    carrier->cargo_capacity_lots = 2;
+    restricted.set_ship_faction(npc,1);
+    controller.configure_strategy(1);
+    require(controller.add_depot(origin->id,4,8,2,station) &&
+        controller.add_depot(end->id,0,8,4), "station-linked depot fixture");
+    const auto awaiting = controller.submit_delivery(npc,origin->id,end->id,1);
+    controller.tick(0);
+    require(controller.delivery_order(awaiting)->status == sim::DeliveryStatus::Reserved,
+        "stock reserved before the pickup phase");
+    restricted.set_station_policy(station, {factions::AccessPolicy::Closed,1});
+    restricted.step(sim::constants::fixed_time_step,{});
+    controller.tick(restricted.tick());
+    require(controller.delivery_order(awaiting)->status == sim::DeliveryStatus::Cancelled &&
+        controller.depots().at(origin->id).stock == 4 && !controller.depots().at(origin->id).reserved_out &&
+        !controller.depots().at(end->id).reserved_in, "pre-pickup access loss releases both reservations");
+}

@@ -30,7 +30,8 @@ enum class RouteEdgeType {
 enum class RouteCostMode {
     Balanced,
     Fast,
-    Safe
+    Safe,
+    EarliestArrival
 };
 
 struct RouteNode {

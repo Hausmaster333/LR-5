@@ -3,6 +3,8 @@
 #include <agents/runtime.hpp>
 #include <agents/station_service.hpp>
 #include <sim/Simulation.hpp>
+#include <sim/hierarchical_navigation.hpp>
+#include <sim/logistics.hpp>
 
 #include <deque>
 #include <map>
@@ -83,6 +85,9 @@ class AgentSimulation final : private agents::AgentDomain {
 
         struct Mission {
             CivilianTask task;
+            std::optional<std::uint64_t> delivery;
+            std::optional<Route> strategy_route;
+            std::optional<bool> logistics_access;
             std::uint32_t current_beacon;
             bool loaded{};
             std::vector<std::uint32_t> visited;
@@ -115,6 +120,15 @@ class AgentSimulation final : private agents::AgentDomain {
         };
 
         Simulation& simulation;
+        LogisticsLedger logistics;
+        HierarchicalNavigation strategic_navigation;
+        std::optional<factions::FactionId> strategy_permission;
+        std::deque<std::uint64_t> strategy_queue;
+        std::map<std::uint32_t, std::uint32_t> depot_stations;
+        void apply_strategy_commands();
+        bool depot_available(std::uint32_t ship, std::uint32_t beacon) const;
+        bool at_depot(const Spacecraft& ship, std::uint32_t beacon) const;
+        void assign_delivery_task(const DeliveryOrder& order, std::uint32_t start, Route witness);
         agents::AgentRuntime runtime;
         CivilianSchedule schedule;
         CivilianScheduleStats schedule_stats;
@@ -161,6 +175,17 @@ class AgentSimulation final : private agents::AgentDomain {
         CivilianDetail detail(std::uint32_t ship) const;
         CivilianScheduleStats stats() const noexcept { return schedule_stats; }
         bool assign(std::uint32_t ship, CivilianTask task, std::uint32_t current_beacon);
+        void configure_strategy(factions::FactionId faction) { strategy_permission = faction; }
+        std::optional<factions::FactionId> strategy_faction() const noexcept { return strategy_permission; }
+        bool add_depot(std::uint32_t beacon, std::uint64_t stock, std::uint64_t capacity,
+                       std::uint64_t desired, std::uint32_t station = 0,
+                       CargoKind kind = CargoKind::Materials);
+        const std::map<std::uint32_t, Depot>& depots() const noexcept { return logistics.depots(); }
+        bool can_dispatch(std::uint32_t ship) const;
+        std::uint64_t submit_delivery(std::uint32_t ship, std::uint32_t source,
+                                      std::uint32_t destination, std::uint64_t amount);
+        const DeliveryOrder* delivery_order(std::uint64_t id) const noexcept { return logistics.get(id); }
+        std::uint64_t cargo_lost() const noexcept { return logistics.lost(); }
         bool add_service(CivilianService service);
         bool set_service_enabled(std::uint32_t station, agents::ServiceKind kind, bool enabled);
         void tick(std::uint64_t step);
