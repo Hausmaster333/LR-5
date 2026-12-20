@@ -53,7 +53,10 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
     const auto scene = ship->physically_present() ? std::optional{ship->current_system_id} : std::nullopt;
     if (scene && !mission.pending && !ship->warp_drive.active()) {
         std::optional<std::uint32_t> anchor;
-        if (ship->docking) {
+        if (mission.delivery &&
+            at_depot(*ship, logistics.get(*mission.delivery)->source)) {
+            anchor = logistics.get(*mission.delivery)->source;
+        } else if (ship->docking) {
             const auto service = service_points.find(ship->docking->station_id);
             if (service != service_points.end()) anchor = service->second.beacon;
         } else if (const auto* system = simulation.find_star_system(*scene)) {
@@ -170,7 +173,8 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
         }
     } else {
         const auto* local = scene ? simulation.find_beacon(mission.route_anchor) : nullptr;
-        if (local && (ship->body.position - local->body.position).length() <= ship->radar_range) {
+        const auto* local_system = local ? simulation.find_star_system_for_beacon(local->id) : nullptr;
+        if (local_system && local_system->id == *scene && (ship->body.position - local->body.position).length() <= ship->radar_range) {
             if (const auto* node = graph.find_node_by_beacon(local->id))
                 for (auto id : graph.outgoing_edges(node->id)) updates.try_emplace(id.value, nullptr);
         }

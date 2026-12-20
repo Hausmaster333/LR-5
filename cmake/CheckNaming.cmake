@@ -11,9 +11,11 @@ file(GLOB_RECURSE project_files
 # SFML 2.6 использует camelCase API, изменить эти внешние имена проект не может.
 set(allowed_external_identifiers
     asSeconds
+    copyToImage
     fromUtf8
     toUtf8
     getLocalBounds
+    getPixelsPtr
     getRadius
     getSize
     isKeyPressed

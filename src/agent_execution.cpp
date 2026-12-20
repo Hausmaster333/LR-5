@@ -16,6 +16,11 @@ bool AgentSimulation::start_segment(std::uint32_t ship, Mission& mission, std::s
     const auto* object = simulation.find_spacecraft(ship);
     if (!object || !agent || agent->control.permit().owner != agents::Controller::Agent ||
         mission.next_leg >= action.route.size()) return false;
+    if (mission.retired_travel == mission.pending->token) {
+        // Старый подлёт может закончиться, но новое плечо этого действия уже не принимается.
+        return mission.approach_started &&
+            approach_to_beacon(ship, mission, action.route[mission.next_leg].from) == agents::ApproachStatus::Steering;
+    }
     const auto allowed = [&](const agents::NavigationStep& candidate) {
         if (!candidate.edge) return true;
         const auto policy = mission.known_edge_policy.find(candidate.edge->value);
@@ -95,7 +100,6 @@ bool AgentSimulation::start_segment(std::uint32_t ship, Mission& mission, std::s
     const auto approach = approach_to_beacon(ship, mission, selected.from);
     if (approach == agents::ApproachStatus::Rejected) return false;
     if (approach == agents::ApproachStatus::Steering) return true;
-    if (mission.work_retired) return false;
     Route segment;
     segment.success = true;
     segment.cost_mode = selected.free ? RouteCostMode::Balanced :
@@ -192,6 +196,7 @@ bool AgentSimulation::request_service(const Spacecraft& ship, Mission& mission,
 }
 
 bool AgentSimulation::cancel_service(std::uint32_t ship) {
+    if (!current_session()) return false;
     const auto found = missions.find(ship);
     if (found == missions.end() || !found->second.service_ticket) return false;
     auto& mission = found->second;
@@ -212,6 +217,7 @@ void AgentSimulation::report(std::uint32_t ship, Mission& mission, agents::Actio
     const bool retain_ticket = mission.pending->action.kind == agents::ActionKind::Dock &&
         result == agents::ActionOutcome::Succeeded;
     mission.pending.reset();
+    mission.retired_travel.reset();
     if (!retain_ticket && mission.service_ticket) {
         services.at(mission.reserved_station).cancel(mission.service_ticket);
         mission.service_ticket = 0;

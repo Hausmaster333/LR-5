@@ -19,16 +19,19 @@ jobs:
             build-essential cmake git \
             libfreetype6-dev libgl1-mesa-dev libudev-dev \
             libx11-dev libx11-xcb-dev libxrandr-dev libxcursor-dev libxi-dev \
-            fonts-dejavu-core xvfb
+            fonts-dejavu-core xauth xvfb
 
       - name: Configure
-        run: cmake -S . -B build-ubuntu -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build-ubuntu -DCMAKE_BUILD_TYPE=Release -DNEXUS_ENABLE_GRAPHICS_TESTS=ON
 
       - name: Build
         run: cmake --build build-ubuntu --parallel 2
 
       - name: Test
-        run: ctest --test-dir build-ubuntu --output-on-failure
+        run: ctest --test-dir build-ubuntu --output-on-failure -LE graphics
+
+      - name: Native SFML contract
+        run: xvfb-run -a ctest --test-dir build-ubuntu --output-on-failure -L graphics
 
       - name: Install runtime
         run: cmake --install build-ubuntu --prefix dist-ubuntu --component Runtime

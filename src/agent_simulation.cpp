@@ -36,11 +36,12 @@ bool AgentSimulation::assign(std::uint32_t ship, CivilianTask task, std::uint32_
             missions.erase(ship);
             return false;
         }
+        awaken(ship);
     } catch (...) {
+        runtime.agents().erase(ship);
         missions.erase(ship);
         throw;
     }
-    awaken(ship);
     return true;
 }
 
@@ -92,6 +93,7 @@ void AgentSimulation::index_next(std::uint32_t id, SimTick tick) {
 }
 
 bool AgentSimulation::add_service(CivilianService service) {
+    if (!current_session()) return false;
     const auto* station = simulation.find_station(service.station);
     const auto* scene = simulation.find_star_system_for_beacon(service.beacon);
     if (!station || !scene || station->current_system_id != scene->id ||
@@ -109,6 +111,7 @@ bool AgentSimulation::add_service(CivilianService service) {
 }
 
 bool AgentSimulation::set_service_enabled(std::uint32_t station, agents::ServiceKind kind, bool enabled) {
+    if (!current_session()) return false;
     const auto found = services.find(station);
     if (found == services.end()) return false;
     found->second.set_enabled(kind, enabled);

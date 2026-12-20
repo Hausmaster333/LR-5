@@ -9,6 +9,7 @@ namespace sim {
 
 bool AgentSimulation::add_depot(std::uint32_t beacon, std::uint64_t stock, std::uint64_t capacity,
                                std::uint64_t desired, std::uint32_t station, CargoKind kind) {
+    if (!current_session()) return false;
     const auto* system = simulation.find_star_system_for_beacon(beacon);
     if (!system) return false;
     if (station) {
@@ -38,6 +39,7 @@ bool AgentSimulation::at_depot(const Spacecraft& ship, std::uint32_t beacon) con
 }
 
 void AgentSimulation::configure_strategy(factions::FactionId faction) {
+    require_current_session();
     if (strategy_permission == faction) return;
     if (strategy_epoch == std::numeric_limits<std::uint64_t>::max())
         throw std::overflow_error("strategy control epoch exhausted");
@@ -90,6 +92,7 @@ void AgentSimulation::finish_delivery_mission(std::uint32_t ship, bool confirm_c
     agent->goal.reset();
     agent->retry.needs_plan = true;
     if (mission.pending && mission.pending->action.kind == agents::ActionKind::Travel) {
+        mission.retired_travel = mission.pending->token;
         const auto phase = object ? object->warp_drive.state : WarpState::Idle;
         if (phase == WarpState::Preparing || phase == WarpState::Opening) {
             // До допуска заявка принадлежит прежнему заказу. Принятый транзит не трогаем.
@@ -266,16 +269,18 @@ void AgentSimulation::apply_strategy_commands() {
         logistics.deny(id, "В системе корабля нет маяка");
         return;
     }
-    std::uint32_t start{};
+    std::uint32_t start = at_depot(*ship, order.source) ? order.source : 0;
+    const bool already_at_source = start != 0;
     auto nearest = std::numeric_limits<double>::infinity();
     for (const auto& beacon : system->navigation_beacons) {
+        if (already_at_source || !at_depot(*ship, beacon.id)) continue;
         const auto distance = (ship->body.position - beacon.body.position).length();
         if (distance < nearest || (distance == nearest && beacon.id < start)) {
             nearest = distance;
             start = beacon.id;
         }
     }
-    if (ship->docking) {
+    if (!already_at_source && ship->docking) {
         const auto service = service_points.find(ship->docking->station_id);
         if (service != service_points.end()) start = service->second.beacon;
         else {

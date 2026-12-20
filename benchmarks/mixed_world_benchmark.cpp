@@ -1,3 +1,4 @@
+#include <array>
 #include <sim/hierarchical_navigation.hpp>
 #include <sim/scaling_scenario.hpp>
 #include <sim/strategy_scenario.hpp>
@@ -35,6 +36,11 @@ struct Run {
     std::uint64_t loss{};
     std::uint32_t waiting_ship{};
     unsigned transit_count{};
+    std::array<sim::SimTick, 2> admitted{};
+    std::array<sim::SimTick, 2> exited{};
+    sim::SimTick service_tick{};
+    sim::SimTick load_tick{};
+    sim::SimTick delivered_tick{};
 };
 
 void require(bool condition, const char* message) {
@@ -88,11 +94,22 @@ Run execute(unsigned seed, unsigned zones, bool scaled) {
         agents.tick(world.tick());
         world.step(sim::constants::fixed_time_step, {});
         result.tick_us.push_back(std::chrono::duration<double, std::micro>(Clock::now() - start).count());
+        if (!result.service_tick && world.find_spacecraft(client_id)->fuel_mass == 50)
+            result.service_tick = world.tick();
+        const auto status = agents.delivery_order(order)->status;
+        if (!result.load_tick && status == sim::DeliveryStatus::InCargo) result.load_tick = world.tick();
+        if (!result.delivered_tick && status == sim::DeliveryStatus::Delivered) result.delivered_tick = world.tick();
         for (auto id : {demo.ship, peer}) {
             const auto& warp = world.find_spacecraft(id)->warp_drive;
             if (warp.issue == sim::WarpIssue::WaitingGate) result.waiting_ship = id;
             auto& prior = id == peer ? prior_peer : prior_cargo;
-            if (warp.state == sim::WarpState::Transit && warp.state != prior) ++result.transit_count;
+            const auto flight = id == peer ? 1U : 0U;
+            if (warp.state == sim::WarpState::Transit && warp.state != prior) {
+                ++result.transit_count;
+                if (!result.admitted[flight]) result.admitted[flight] = warp.admitted_tick;
+            }
+            if (prior == sim::WarpState::Transit && warp.state == sim::WarpState::Exiting && !result.exited[flight])
+                result.exited[flight] = world.tick();
             prior = warp.state;
         }
     }
@@ -133,6 +150,11 @@ void measure(unsigned zones, unsigned repeat) {
     require(first.outcomes.size() == second.outcomes.size() && first.waiting_ship == second.waiting_ship &&
         first.transit_count == second.transit_count && !first.coast_steps && second.coast_steps,
         "mixed benchmark mode event mismatch");
+    require(first.admitted == second.admitted && first.exited == second.exited &&
+        first.service_tick == second.service_tick && first.load_tick == second.load_tick &&
+        first.delivered_tick == second.delivered_tick && first.service_tick && first.load_tick &&
+        first.delivered_tick && first.admitted[0] && first.admitted[1] && first.exited[0] && first.exited[1],
+        "mixed benchmark disagrees on authoritative event ticks");
     double position_delta = 0;
     double speed_delta = 0;
     for (std::size_t i = 0; i < first.outcomes.size(); ++i) {
@@ -152,7 +174,9 @@ void measure(unsigned zones, unsigned repeat) {
                   << run.tick_us.size() << ',' << run.wall_us << ',' << q(.5) << ',' << q(.95) << ',' << q(.99)
                   << ',' << run.decisions << ',' << run.coast_steps << ',' << run.waiting_ship << ','
                   << run.transit_count << ',' << run.origin_stock << ',' << run.destination_stock << ','
-                  << position_delta << ',' << speed_delta << '\n';
+                  << position_delta << ',' << speed_delta << ',' << run.admitted[0] << ',' << run.exited[0]
+                  << ',' << run.admitted[1] << ',' << run.exited[1] << ',' << run.service_tick
+                  << ',' << run.load_tick << ',' << run.delivered_tick << '\n';
     };
     print(first, "detailed");
     print(second, "scaled");
@@ -162,7 +186,7 @@ void measure(unsigned zones, unsigned repeat) {
 
 int main() {
     std::cout << "zones,seed,repeat,mode,ships,ticks,wall_us,p50_tick_us,p95_tick_us,p99_tick_us,decision_entries,"
-                 "coast_steps,waiting_ship,admitted_transits,source_stock,destination_stock,position_delta_m,speed_delta_m_s\n";
+                 "coast_steps,waiting_ship,admitted_transits,source_stock,destination_stock,position_delta_m,speed_delta_m_s,carrier_admit_tick,carrier_exit_tick,peer_admit_tick,peer_exit_tick,service_tick,load_tick,deliver_tick\n";
     for (auto zones : {8U, 24U, 64U}) {
         for (unsigned repeat = 0; repeat <= 5; ++repeat) measure(zones, repeat);
     }

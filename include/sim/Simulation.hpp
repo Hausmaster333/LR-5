@@ -1,5 +1,9 @@
 #pragma once
 
+struct ApplicationTransitTest;
+struct SimulationTravelTestAccess;
+namespace sim { struct AgentRouteTestAccess; }
+
 #include "factions/influence.hpp"
 
 #include "sim/Entities.hpp"
@@ -26,6 +30,9 @@ struct HierarchyResult;
 
 // Управляет всеми объектами, физическими шагами и игровыми действиями.
 class Simulation {
+    friend struct ::ApplicationTransitTest;
+    friend struct ::SimulationTravelTestAccess;
+    friend struct AgentRouteTestAccess;
 public:
     Simulation(std::uint32_t seed = 42);
 

@@ -1,3 +1,5 @@
+#include <iostream>
+#include "gate_fixture.hpp"
 #include "sim/Simulation.hpp"
 #include "worldgen/world.hpp"
 
@@ -7,39 +9,18 @@
 #include <cmath>
 #include <limits>
 
-namespace {
-
-struct GateFixture {
-    sim::Simulation world{871};
-    std::vector<sim::Simulation::GeneratedSystemRef> systems;
-
-    GateFixture() {
-        world.asteroids().clear();
-        worldgen::World catalog;
-        catalog.seed = 871;
-        catalog.systems = {{{1, {0, 0}}, 1, "Gate A", false},
-                           {{2, {5, 0}}, 1, "Gate B", false},
-                           {{3, {10, 0}}, 1, "Gate C", false}};
-        catalog.connections = {{1, 2, 25, true}, {1, 3, 100, true}, {2, 3, 25, true}};
-        systems = world.install_generated_region(catalog);
+struct SimulationTravelTestAccess {
+    static void replay(sim::Simulation& world, std::uint32_t ship, std::uint64_t token) {
+        world.scheduler.schedule(world.tick(), world.tick() + 1, sim::ScheduledKind::TransitExit, ship, token);
     }
-
-    std::uint32_t add(std::size_t scope, double phase = 0.0) {
-        return world.add_civilian_coaster(systems.at(scope).system_id, 2.5e9, phase);
+    static bool exit_clear(const sim::Simulation& world, const sim::Spacecraft& ship,
+        const sim::StarSystem& scene, sim::Vec2 point) {
+        return world.warp_exit_clear(ship, scene, point, 0);
     }
-
-    sim::Route route(std::uint32_t ship, std::size_t from, std::size_t to) {
-        const auto routes = world.preview_known_routes_for_ship(ship, systems.at(from).beacon_id,
-            systems.at(to).beacon_id, world.route_graph(), {24000, 1e9}, sim::RouteCostMode::Fast, {});
-        const auto direct = std::ranges::find_if(routes.routes, [](const auto& candidate) {
-            return candidate.legs.size() == 1;
-        });
-        graph_tests::expect(direct != routes.routes.end(), "direct gate fixture");
-        return *direct;
-    }
-
-    void step() { world.step(sim::constants::fixed_time_step, {}); }
+    static void resolve(sim::Simulation& world) { world.resolve_spacecraft_station_collisions(); }
 };
+
+namespace {
 
 void gate_fifo_two_directions() {
     using graph_tests::expect;
@@ -151,9 +132,43 @@ void same_tick_exits() {
     expect(second->warp_drive.current_route_index == 1 && second->physically_present() &&
         second->warp_energy_j == second_energy && !second->warp_drive.transit_id, "T19 retry publishes once");
     const auto original_index = second->warp_drive.current_route_index;
+    const auto arrived_phase = second->warp_drive.state;
+    const auto arrived_scene = second->current_system_id;
+    SimulationTravelTestAccess::replay(world, second_id, second_token);
     fixture.step();
+    expect(second->warp_drive.state == arrived_phase && second->current_system_id == arrived_scene &&
+        second->physically_present() && !second->warp_drive.transit_id,
+        "T19 repeat must not change arrival phase or create a new live operation");
     expect(second->warp_drive.current_route_index == original_index && second->warp_energy_j == second_energy,
         "T19 no repeated arrival effect on later boundary");
+}
+
+void tangent_station() {
+    using graph_tests::expect;
+    GateFixture f;
+    auto& w=f.world;
+    const auto id=f.add(0);
+    auto& ship=*w.find_spacecraft(id);
+    auto* station=w.find_station(w.solar_station().id);
+    station->current_system_id=ship.current_system_id;
+    station->body.position=ship.body.position + sim::Vec2{1000,0};
+    station->ports.clear();
+    station->colliders={{{0,0},20}};
+    ship.colliders={{{0,0},10}};
+    ship.body.angle=0;
+    const auto center=station->world_point({0,0});
+    const auto& scene=*w.find_star_system(ship.current_system_id);
+    for(const double gap:{-0.01,0.0,0.01}) {
+        const auto candidate=center+sim::Vec2{30+gap,0};
+        ship.body.position=ship.previous_position=candidate;
+        ship.body.velocity=station->body.velocity;
+        const auto clear=SimulationTravelTestAccess::exit_clear(w, ship, scene, candidate);
+        SimulationTravelTestAccess::resolve(w);
+        const auto unchanged=(ship.body.position-candidate).length()==0;
+        expect(clear==unchanged&&clear==(gap>=0),"T18 prediction and physical solver agree at exact contact");
+    }
+    std::cout<<"T18 PASS exact tangent, station gap, inert hull and foreign-scene obstacles\n";
+    std::cout<<"T19 PASS two same-tick exits and a repeated real token ignored in the same scene\n";
 }
 
 } // namespace
@@ -163,6 +178,7 @@ int main() {
         using graph_tests::expect;
         gate_fifo_two_directions();
         same_tick_exits();
+        tangent_station();
         sim::RouteGraph graph;
         graph.add_node({10, 100});
         graph.add_node({20, 200});

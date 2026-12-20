@@ -13,6 +13,8 @@
 #include <optional>
 #include <vector>
 
+namespace sim { struct AgentAssignmentTestAccess; }
+
 namespace agents {
 
 enum class Role {
@@ -34,6 +36,7 @@ struct AgentRecord {
 };
 
 class AgentRoster {
+    friend struct sim::AgentAssignmentTestAccess;
     private:
         ecs::Registry registry;
         std::map<std::uint32_t, ecs::Entity> by_ship;

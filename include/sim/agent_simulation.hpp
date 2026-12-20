@@ -97,6 +97,11 @@ struct CivilianScheduleStats {
 
 // Отдельный управляющий слой над существующей симуляцией; не владеет физикой.
 class AgentSimulation final : private agents::AgentDomain {
+    friend struct AgentObservationTestAccess;
+    friend struct AgentRouteTestAccess;
+    friend struct AgentPhaseTestAccess;
+    friend struct AgentReceiptTestAccess;
+    friend struct AgentAssignmentTestAccess;
     private:
         struct ServiceNotice {
             std::pair<bool, bool> available;
@@ -124,6 +129,7 @@ class AgentSimulation final : private agents::AgentDomain {
             std::uint32_t route_anchor{};
             bool loaded{};
             bool work_retired{};
+            std::optional<std::uint64_t> retired_travel;
             std::vector<std::uint32_t> visited;
             std::vector<agents::Contact> contacts;
             agents::ObservationStatus observation = agents::ObservationStatus::Valid;

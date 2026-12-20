@@ -129,22 +129,28 @@ if(NOT BUILD_SIMULATOR)
     return()
 endif()
 
+option(NEXUS_USE_SYSTEM_SFML "Use an installed SFML 2.6.2 package" OFF)
+option(NEXUS_ENABLE_GRAPHICS_TESTS "Build native display-dependent tests" OFF)
 if(BUILD_SIMULATOR_UI)
-    include(FetchContent)
+    if(NEXUS_USE_SYSTEM_SFML)
+        find_package(SFML 2.6.2 EXACT CONFIG REQUIRED COMPONENTS graphics window system)
+    else()
+        include(FetchContent)
 
-    set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries" FORCE)
-    set(SFML_BUILD_AUDIO OFF CACHE BOOL "" FORCE)
-    set(SFML_BUILD_NETWORK OFF CACHE BOOL "" FORCE)
-    set(SFML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(SFML_BUILD_DOC OFF CACHE BOOL "" FORCE)
+        set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries" FORCE)
+        set(SFML_BUILD_AUDIO OFF CACHE BOOL "" FORCE)
+        set(SFML_BUILD_NETWORK OFF CACHE BOOL "" FORCE)
+        set(SFML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(SFML_BUILD_DOC OFF CACHE BOOL "" FORCE)
 
-    FetchContent_Declare(
-        SFML
-        GIT_REPOSITORY https://github.com/SFML/SFML.git
-        GIT_TAG 2.6.2
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(SFML)
+        FetchContent_Declare(
+            SFML
+            GIT_REPOSITORY https://github.com/SFML/SFML.git
+            GIT_TAG 2.6.2
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(SFML)
+    endif()
 endif()
 
 add_library(sim_core STATIC
@@ -194,7 +200,7 @@ if(SIMULATION_BUILD_BENCHMARKS)
 endif()
 
 if(BUILD_SIMULATOR_UI)
-    add_executable(space_sim
+    add_library(space_sim_frontend STATIC
         src/Application.cpp
         src/ApplicationCamera.cpp
         src/application_world_demo.cpp
@@ -208,11 +214,27 @@ if(BUILD_SIMULATOR_UI)
         src/application_observer_ui.cpp
         src/application_strategy.cpp
     )
-    target_link_libraries(space_sim PRIVATE sim_core sfml-graphics sfml-window sfml-system)
+    target_link_libraries(space_sim_frontend PUBLIC sim_core sfml-graphics sfml-window sfml-system)
+    add_executable(space_sim src/main.cpp)
+    target_link_libraries(space_sim PRIVATE space_sim_frontend)
+    if(BUILD_TESTING AND NEXUS_ENABLE_GRAPHICS_TESTS)
+        add_executable(transit_ui_tests tests/transit_ui_tests.cpp)
+        target_link_libraries(transit_ui_tests PRIVATE space_sim_frontend)
+        add_test(NAME transit_ui_tests COMMAND transit_ui_tests "$<TARGET_FILE:space_sim>")
+        set_tests_properties(transit_ui_tests PROPERTIES LABELS graphics)
+        if(MSVC)
+            target_compile_options(transit_ui_tests PRIVATE /W4 /permissive- /utf-8)
+        endif()
+        add_custom_command(TARGET transit_ui_tests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+                "$<TARGET_FILE_DIR:space_sim>/assets")
+    endif()
 
     if(MSVC)
+        target_compile_options(space_sim_frontend PRIVATE /W4 /permissive- /utf-8)
         target_compile_options(space_sim PRIVATE /W4 /permissive- /utf-8)
     else()
+        target_compile_options(space_sim_frontend PRIVATE -Wall -Wextra -Wpedantic)
         target_compile_options(space_sim PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 
@@ -239,6 +261,12 @@ if(BUILD_TESTING)
     add_library_test(navigation_index_tests sim_core)
     add_library_test(strategy_logistics_tests sim_core)
     add_library_test(order_lifecycle_tests sim_core)
+    add_library_test(agent_route_contract_tests sim_core)
+    add_library_test(strategy_assignment_failure_tests sim_core)
+    add_library_test(agent_session_reset_tests sim_core)
+    add_library_test(agent_scene_knowledge_tests sim_core)
+    add_library_test(overlapping_depot_tests sim_core)
+    add_library_test(retired_order_service_tests sim_core)
     add_library_test(agents_sim_tests sim_core)
     add_library_test(agent_work_contract_tests sim_core)
     add_library_test(worldgen_sim_tests sim_core)
@@ -252,8 +280,10 @@ if(BUILD_SIMULATOR_UI)
     install(TARGETS space_sim RUNTIME DESTINATION . COMPONENT Runtime)
     install(FILES README.md DESTINATION . COMPONENT Runtime)
     install(FILES data/m4_catalog.csv DESTINATION data COMPONENT Runtime)
-    install(FILES ${sfml_SOURCE_DIR}/license.md DESTINATION .
-            RENAME SFML_LICENSE.md COMPONENT Runtime)
+    if(NOT NEXUS_USE_SYSTEM_SFML)
+        install(FILES ${sfml_SOURCE_DIR}/license.md DESTINATION .
+                RENAME SFML_LICENSE.md COMPONENT Runtime)
+    endif()
     install(DIRECTORY assets DESTINATION . COMPONENT Runtime
             FILES_MATCHING
             PATTERN "*.png"

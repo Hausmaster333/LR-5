@@ -247,6 +247,29 @@ void orders_require_physical_presence() {
     flight.counts(15, 1, 0, 0);
 }
 
+void cancel_during_transit() {
+    Flight flight;
+    require(flight.controller.add_depot(flight.route.transfer,2,8,2,0,sim::CargoKind::Propellant),
+            "deadhead source depot");
+    auto* ship = flight.world.find_spacecraft(flight.route.ship);
+
+    const auto old=flight.controller.submit_delivery(flight.route.ship,flight.route.transfer,flight.route.target,1);
+    for (unsigned i=0;i<2400 && ship->warp_drive.state!=sim::WarpState::Transit;++i) flight.step();
+    require(ship->warp_drive.state==sim::WarpState::Transit && flight.state(old)==DeliveryStatus::Reserved,"transit");
+    const auto request=flight.controller.cancel_delivery(old);
+    flight.step();
+    require(flight.state(old)==DeliveryStatus::Cancelled && flight.controller.cancellation_receipt(request)->status==sim::CancellationStatus::Applied,"cancel");
+    require(flight.controller.depots().at(flight.route.transfer).reserved_out==0 && flight.controller.depots().at(flight.route.target).reserved_in==0,"reservations");
+    require(ship->warp_drive.state==sim::WarpState::Transit && !flight.controller.can_dispatch(flight.route.ship),"active transit");
+    std::cout << "cancelled_in_transit=1 reservations=0 can_dispatch=0 tick=" << flight.world.tick() << std::endl;
+    for (unsigned i=0;i<18000 && !flight.controller.can_dispatch(flight.route.ship);++i) flight.step();
+    require(flight.controller.can_dispatch(flight.route.ship),"free");
+    const auto next=flight.controller.submit_delivery(flight.route.ship,flight.route.transfer,flight.route.target,1);
+    flight.run_until(next,DeliveryStatus::Delivered);
+    require(flight.state(old)==DeliveryStatus::Cancelled,"history");
+    std::cout << "new_delivered=1 old_cancelled=1 tick=" << flight.world.tick() << std::endl;
+}
+
 void destruction_releases_commitments() {
     for (const bool after_pickup : {false,true}) {
         Flight flight;
@@ -339,12 +362,48 @@ void ledger_transaction_and_sequence() {
 }
 }
 
+namespace sim {
+struct AgentReceiptTestAccess {
+static void stale_receipt(){
+    Flight f;
+    auto token_for=[&](std::uint64_t id){
+        for(unsigned i=0;i<18000;++i){
+            f.step();
+            auto* a=f.controller.runtime.agents().find(f.route.ship);
+            if(f.state(id)==DeliveryStatus::InCargo&&a&&a->plan.in_flight)return *a->plan.in_flight;
+        }
+        throw std::runtime_error("T30 no genuine issued action");
+    };
+    const auto one=f.submit(), old=token_for(one);
+    f.run_until(one,DeliveryStatus::Delivered);
+    f.counts(15,1,0,0);
+    const auto two=f.submit(true), ongoing=token_for(two);
+    require(one!=two&&old!=ongoing,"T30 independent orders and authentic tokens");
+    auto& plan=f.controller.runtime.agents().find(f.route.ship)->plan;
+    const auto cancel=f.controller.cancel_delivery(one);
+    require(!plan.confirm(old,agents::ActionOutcome::Succeeded)&&plan.in_flight==ongoing&&
+      f.state(two)==DeliveryStatus::InCargo,"T30 actual old report rejected during new flight");
+    const auto& depots=f.controller.depots();
+    require(depots.at(f.route.source).stock==15&&depots.at(f.route.source).reserved_in==1&&
+        depots.at(f.route.target).stock==0&&depots.at(f.route.target).reserved_out==0,
+        "T30 reverse freight on board, incoming reserve at correct depot");
+    f.run_until(two,DeliveryStatus::Delivered);
+    require(f.controller.cancellation_receipt(cancel)->status==sim::CancellationStatus::Denied&&
+        f.state(one)==DeliveryStatus::Delivered,"T30 repeated cancellation rejected");
+    f.counts(16,0,0,0);
+    std::cout<<"T30 PASS same ship, distinct receipts/tokens, stale report and cancellation inert\n";
+}
+};
+}
+
 int main() {
+    sim::AgentReceiptTestAccess::stale_receipt();
     ledger_transaction_and_sequence();
     queued_and_reserved_cancellation();
     cancellation_wins_on_load_tick();
     stale_authority();
     cancel_accepted_approach();
+    cancel_during_transit();
     destruction_releases_commitments();
     orders_require_physical_presence();
     independent_orders_and_competition();

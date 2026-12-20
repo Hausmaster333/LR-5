@@ -1,3 +1,4 @@
+#include <iostream>
 #include <sim/agent_simulation.hpp>
 #include <worldgen/world.hpp>
 
@@ -410,7 +411,58 @@ void reject_stale_session() {
 static_assert(std::is_same_v<decltype(std::declval<sim::AgentSimulation&>().inspect(1)),
     std::optional<sim::CivilianAgentView>>);
 
+namespace sim {
+struct AgentPhaseTestAccess {
+static agents::PlannerOutcome plan_work(sim::AgentSimulation& c, agents::AgentRecord& a, unsigned goal) {
+    c.apply_events(c.simulation.tick());
+    const auto own=c.observe(a,c.simulation.tick());
+    require(own.has_value(),"actual observation");
+    const auto input=c.evaluate(a,*own);
+    require(std::ranges::any_of(input.goals,[&](const auto& g){return g.id==goal&&g.feasible;}),"Utility selected actionable goal");
+    a.goal=goal;
+    auto p=c.plan(a,*own,*a.goal,128);
+    if(p.status!=search::SearchStatus::Found)
+        std::cerr<<"plan status="<<int(p.status)<<" expanded="<<p.expanded<<"\n";
+    require(p.status==search::SearchStatus::Found,"actual GOAP plan");
+    return p;
+}
+static agents::IssuedAction issue(agents::AgentRecord& a, agents::PlannerOutcome p, agents::ActionKind kind, unsigned id){
+    a.plan.reset();
+    std::cerr<<"issue expect "<<int(kind)<<":"<<id<<" got";
+    for(const auto& step:p.path)std::cerr<<" "<<int(step.kind)<<":"<<step.target;
+    std::cerr<<"\n";
+    require(!p.path.empty()&&p.path.front().kind==kind&&p.path.front().target==id,"actual first work action and target");
+    require(a.plan.replace(std::move(p.path)),"install actual plan");
+    return a.plan.issue().value();
+}
+static void displacement(){
+    sim::Simulation w(871); w.asteroids().clear();
+    const auto id=w.spacecrafts().at(1).id;
+    auto& ship=*w.find_spacecraft(id);
+    if(ship.docked()) w.try_toggle_docking_for_ship(id);
+    const auto& beacon=named(w,"Earth: beacon 1");
+    put_at(ship,beacon);
+    sim::AgentSimulation c(w);
+    require(c.assign(id,{17,agents::Role::Scout,0,{beacon.id}},beacon.id),"T04 assignment");
+    auto& a=*c.runtime.agents().find(id);
+    const auto command=issue(a,plan_work(c,a,100),agents::ActionKind::Survey,beacon.id);
+    // Точная фазовая инъекция дрейфа: между настоящими issue и execute.
+    put_at(ship,beacon,{beacon.activation_radius+5,0});
+    const auto outcome=c.execute({id,a.control.permit(),command});
+    require(outcome==agents::ActionOutcome::Rejected&&!c.complete(id)&&c.visited(id).empty(),"T04 no distant effect");
+    a.plan.confirm(command.token,*outcome);
+    const auto fuel=ship.fuel_mass;
+    for(unsigned i=0;i<1400&&!c.complete(id);++i){c.tick(w.tick());w.step(sim::constants::fixed_time_step,{});}
+    require(c.visited(id)==std::vector{beacon.id}&&ship.fuel_mass<fuel,"T04 actual thrust and one visit");
+    for(unsigned i=0;i<10;++i){c.tick(w.tick());w.step(sim::constants::fixed_time_step,{});}
+    require(c.visited(id)==std::vector{beacon.id},"T04 no repeat");
+    std::cout<<"T04 PASS actual Survey issue => displacement => refused effect => physical return and one visit\n";
+}
+};
+}
+
 int main() {
+    sim::AgentPhaseTestAccess::displacement();
     observation_range();
     observation_and_survey();
     real_presence_and_service_targets();

@@ -267,3 +267,14 @@ SCC и мосты, seed, точные Grid/KD и смешанный перелё
 
 ## Исправления границ M2–M8
 В штатном CTest: `agent_work_contract_tests`, `route_diagnostics_tests`, `order_lifecycle_tests`, `navigation_index_tests` и расширенные `travel_sim_tests`, `strategy_logistics_tests`. Доменные тесты собираются при `BUILD_SIMULATOR_UI=OFF` и не требуют графического контекста. Полную физику запускать в Release; санитайзеры — отдельным прогоном, не выдавая фильтр за весь набор. CI после установки Runtime проверяет реальный выход и содержание журнала `--strategy-demo` и `--agents-session-smoke` под Xvfb.
+
+
+### Повторная приёмка заказа, наблюдения и транзита
+
+Доменные проверки запускаются штатно, без экрана и без `-fno-access-control`.
+На машине с экраном или Xvfb можно отдельно включить `-DNEXUS_ENABLE_GRAPHICS_TESTS=ON`
+и выполнить `xvfb-run -a ctest --test-dir build --output-on-failure -L graphics`.
+Обычный доменный прогон с включённым графическим тестом использует `-LE graphics`.
+Контроль сверяет framebuffer до swap, состояния наблюдателя и пилота, выбор объекта
+по клику и общий тик. Бенчмарк смешанного мира дополнительно сравнивает тики
+допусков, выходов, обслуживания, погрузки и доставки между режимами.

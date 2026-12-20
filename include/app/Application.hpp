@@ -17,6 +17,7 @@
 #include <vector>
 
 class Application {
+    friend struct ApplicationTransitTest;
 public:
     explicit Application(const std::filesystem::path& executable_path);
 

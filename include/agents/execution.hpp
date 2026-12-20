@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+namespace sim { struct AgentReceiptTestAccess; }
+
 namespace agents {
 
 enum class ActionOutcome {
@@ -31,6 +33,7 @@ struct IssuedAction {
 };
 
 class PlanExecution {
+    friend struct sim::AgentReceiptTestAccess;
     private:
         std::vector<PlannedAction> path;
         std::size_t next_index{};
