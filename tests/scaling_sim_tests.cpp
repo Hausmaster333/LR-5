@@ -11,7 +11,7 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-auto run(sim::CivilianSchedule schedule, double fps) {
+auto run(sim::CivilianSchedule schedule, double fps, double time_scale) {
     sim::Simulation world(871);
     world.asteroids().clear();
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
@@ -46,7 +46,7 @@ auto run(sim::CivilianSchedule schedule, double fps) {
             require(prior == world.tick(), "paused travel advanced");
             paused = true;
         }
-        driver.frame(1.0 / fps, 2, false, 150, fixed_step);
+        driver.frame(1.0 / fps, time_scale, false, 150, fixed_step);
     }
     require(agents.complete(ship.id) && admitted && revoked, "cargo did not finish after revocation");
     return std::pair{
@@ -70,7 +70,11 @@ void docked_aggregate() {
     ship->fuel_mass = 100;
     const auto original_dock = ship->docking;
     sim::AgentSimulation agents(world, {24, true});
-    require(agents.assign(id, {91, agents::Role::Scout, 0, {beacon}}, beacon), "remote scout assignment");
+    // A docked cargo ship may work at its explicitly registered depot,
+    // but docking elsewhere in the scene does not satisfy a survey.
+    require(agents.add_service({original_dock->station_id, beacon, 1'000, 20}),
+            "register the remote depot");
+    require(agents.assign(id, {91, agents::Role::Cargo, beacon, {beacon}}, beacon), "remote cargo assignment");
     const auto step = [&] {
         agents.tick(world.tick());
         world.step(sim::constants::fixed_time_step, {});
@@ -78,14 +82,14 @@ void docked_aggregate() {
     require(agents.detail(id) == sim::CivilianDetail::Aggregate, "docked remote can aggregate");
     for (unsigned i = 0; i < 80; ++i) step();
     require(agents.stats().deferred > 0 && agents.complete(id), "remote aggregate still completes task");
-    const auto epoch = agents.inspect(id)->control.permit().epoch;
+    const auto epoch = agents.inspect(id)->permit.epoch;
     require(agents.request_control(id, agents::Controller::Player), "remote handoff request");
     step();
-    require(agents.inspect(id)->control.permit().epoch == epoch + 1 &&
+    require(agents.inspect(id)->permit.epoch == epoch + 1 &&
         agents.detail(id) == sim::CivilianDetail::Detailed, "player handoff must promote at next boundary");
     require(agents.request_control(id, agents::Controller::Agent), "remote return request");
     step();
-    require(agents.inspect(id)->control.permit().epoch == epoch + 2
+    require(agents.inspect(id)->permit.epoch == epoch + 2
         && ship->id == id && ship->fuel_mass == 100 && ship->docking.has_value()
         && ship->docking->port_id == original_dock->port_id, "handoff preserves dock and resources");
     ship->fuel_mass = 25;
@@ -95,10 +99,13 @@ void docked_aggregate() {
 }
 
 int main() {
-    const auto detailed = run({}, 30);
-    const auto scaled = run({24, true, true}, 144);
+    const auto detailed = run({}, 30, 0.5);
+    const auto scaled = run({24, true, true}, 144, 8.0);
     require(detailed.first == scaled.first, "scale profile changed route, deadline, IDs or resources");
     require(detailed.second.deferred == 0 && scaled.second.deferred > 0 && scaled.second.selected < detailed.second.selected,
             "event profile did not defer transit work");
+    require(run({}, 30, 8.0).first == detailed.first &&
+        run({24, true, true}, 144, 0.5).first == detailed.first,
+        "an inverted frame-speed profile changed the authoritative outcome");
     docked_aggregate();
 }

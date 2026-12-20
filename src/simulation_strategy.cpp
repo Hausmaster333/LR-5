@@ -14,17 +14,17 @@ RoutePreviewResult Simulation::preview_hierarchical_for_ship(std::uint32_t ship_
     const auto graph = live_navigation_for_ship(ship_id);
     const auto* source = graph.find_node_by_beacon(from);
     const auto* target = graph.find_node_by_beacon(to);
-    if (!ship || !source || !target || from == to) return {false, "Некорректный запрос маршрута", {}};
+    RouteSearchDiagnostics info;
+    if (!ship || !source || !target || from == to) {
+        info.status = search::SearchStatus::InvalidQuery;
+        return {false, route_search_error(info), {}, info.status, 0, info};
+    }
     const auto profile = travel_profile(RouteCostMode::EarliestArrival);
     const auto available = reserve.value_or(travel::Resources{ship->fuel_mass, ship->warp_energy_j});
     const auto payable = [&](const Route& route) {
         auto stock = available;
         for (const auto& leg : route.legs) {
-            const travel::Resources debit{std::ceil(leg.quote.metrics.use.fuel_kg),
-                                         std::ceil(leg.quote.metrics.use.energy_j)};
-            if (!travel::can_pay(stock,debit)) return false;
-            stock.fuel_kg -= debit.fuel_kg;
-            stock.energy_j -= debit.energy_j;
+            if (!travel::debit(stock, travel::conservative_debit(leg.quote.metrics.use))) return false;
         }
         return true;
     };
@@ -38,14 +38,21 @@ RoutePreviewResult Simulation::preview_hierarchical_for_ship(std::uint32_t ship_
     }
     for (const auto& edge : graph.edges()) {
         if (!route_edge_available(edge)) continue;
-        const auto quote = travel::TravelModel::estimate(travel_link(edge), profile);
-        if (!quote) continue;
+        const auto link = travel_link(edge);
+        if (!link.open || !link.allowed) continue;
+        const auto quote = travel::TravelModel::estimate(link, profile);
+        if (!quote) {
+            snapshot.single_label_safe = false;
+            continue;
+        }
         if (quote->metrics.duration > (std::uint64_t{1} << 53)) snapshot.single_label_safe = false;
         snapshot.edges.push_back({edge.id, edge.from_node_id, edge.to_node_id,
                                   static_cast<double>(quote->metrics.duration)});
     }
     auto path = hierarchy.find(snapshot, source->id, target->id);
     if (diagnostics) *diagnostics = path;
+    const auto hierarchy_work = path.abstract_expanded + path.local_expanded;
+    info.expanded = hierarchy_work;
     if (path.status == HierarchyStatus::Found) {
         Route route;
         route.success = true;
@@ -72,18 +79,37 @@ RoutePreviewResult Simulation::preview_hierarchical_for_ship(std::uint32_t ship_
         }
         route.total_estimated_time = static_cast<double>(duration) / travel::ticks_per_second;
         if (route.beacon_ids.back() == to && payable(route)) {
-            return {true, {}, {std::move(route)}, search::SearchStatus::Found,
-                    path.abstract_expanded + path.local_expanded};
+            info.status = search::SearchStatus::Found;
+            info.coverage = RouteCoverage::SampleLimit;
+            info.examined = 1;
+            return {true, {}, {std::move(route)}, info.status, info.expanded, info};
         }
     } else if (path.status == HierarchyStatus::NoPath) {
-        return {false, "Порталы недостижимы", {}, search::SearchStatus::CostLimitReached};
+        info.status = search::SearchStatus::NoPath;
+        info.coverage = RouteCoverage::Exhausted;
+        return {false, route_search_error(info), {}, info.status, info.expanded, info};
     }
     // Один минимум по времени не доказывает недостижимость при ограниченных ресурсах.
+    RouteSearchDiagnostics fallback;
     auto alternatives = route_planner.find_routes(graph, source->id, target->id, RouteCostMode::EarliestArrival,
-        3, available, [&](const RouteEdge& edge) { return route_edge_available(edge); });
-    std::erase_if(alternatives, [&](const auto& option) { return !payable(option); });
-    if (alternatives.empty()) return {false, "Не найден доступный маршрут с текущим запасом", {}};
-    return {true, {}, std::move(alternatives), search::SearchStatus::Found};
+        3, available, [&](const RouteEdge& edge) { return route_edge_available(edge); }, {}, &fallback, true);
+    fallback.hierarchy_refusal = path.status == HierarchyStatus::Found
+        ? RouteRefusal::HierarchyUnpayable : RouteRefusal::HierarchyInapplicable;
+    fallback.expanded += hierarchy_work;
+    if (path.status == HierarchyStatus::Found) {
+        ++fallback.examined;
+        ++fallback.resource_rejected;
+    }
+    const auto rejected = std::erase_if(alternatives, [&](const auto& option) { return !payable(option); });
+    fallback.resource_rejected += rejected;
+    if (alternatives.empty() && (rejected || path.status == HierarchyStatus::Found)) {
+        fallback.refusal = RouteRefusal::ResourceLimited;
+        if (fallback.status == search::SearchStatus::Found || fallback.status == search::SearchStatus::NoPath)
+            fallback.status.reset();
+    }
+    if (alternatives.empty())
+        return {false, route_search_error(fallback), {}, fallback.status, fallback.expanded, fallback};
+    return {true, {}, std::move(alternatives), fallback.status, fallback.expanded, fallback};
 }
 
 }

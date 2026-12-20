@@ -41,6 +41,7 @@ struct Link {
     bool open{true};
     bool allowed{true};
     Metrics metrics;
+    bool duration_overflow{};
 };
 
 struct Quote {
@@ -72,6 +73,17 @@ inline bool can_pay(Resources available, Resources use) {
     return valid_quantity(available.fuel_kg) && valid_quantity(available.energy_j)
         && valid_quantity(use.fuel_kg) && valid_quantity(use.energy_j)
         && available.fuel_kg >= use.fuel_kg && available.energy_j >= use.energy_j;
+}
+
+inline Resources conservative_debit(Resources use) {
+    return {std::ceil(use.fuel_kg), std::ceil(use.energy_j)};
+}
+
+inline bool debit(Resources& remaining, Resources use) {
+    if (!can_pay(remaining, use)) return false;
+    remaining.fuel_kg -= use.fuel_kg;
+    remaining.energy_j -= use.energy_j;
+    return true;
 }
 
 // Оценка работает только по переданному снимку и не меняет его.

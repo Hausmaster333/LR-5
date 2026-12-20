@@ -15,6 +15,9 @@ Simulation::Simulation(std::uint32_t seed) {
 
 // Сбрасывает состояние симуляции
 void Simulation::reset(std::uint32_t seed) {
+    if (session_generation_value == std::numeric_limits<std::uint64_t>::max())
+        throw std::overflow_error("simulation session identity exhausted");
+    ++session_generation_value;
     civilian_acceleration.clear();
     // Сбрасываем счетчики и генератор случайных чисел
     seed_value = seed;
@@ -47,6 +50,7 @@ void Simulation::reset(std::uint32_t seed) {
     event_queue.clear();
     ship_telemetry = {};
     universe_state = {};
+    world_lookup = {};
     faction_diplomacy = {};
     passage_permits = {};
     ship_factions.clear();
@@ -168,12 +172,13 @@ TargetSelectionResult Simulation::select_target(
     const sim::Vec2& world_position,
     double radius
 ) {
+    if (!active_spacecraft().physically_present()) return {TargetSelectionStatus::Empty, {}, 0.0};
     const Asteroid* best = nullptr;
     double best_distance = radius;
 
     // Ищем ближайший астероид под курсором
     for (const Asteroid& asteroid : asteroid_list) {
-        if (asteroid.current_system_id != active_spacecraft().current_system_id) {
+        if (!asteroid.alive || asteroid.current_system_id != active_spacecraft().current_system_id) {
             continue;
         }
 
@@ -198,8 +203,7 @@ TargetSelectionResult Simulation::select_target(std::uint32_t target_id) {
     // Проверяем существование выбранного астероида
     const Asteroid* asteroid = find_asteroid(target_id);
 
-    if (!asteroid
-        || asteroid->current_system_id != active_spacecraft().current_system_id) {
+    if (!asteroid || !asteroid->alive || !active_spacecraft().physically_present_in(asteroid->current_system_id)) {
         return {TargetSelectionStatus::Empty, {}, 0.0};
     }
 

@@ -140,9 +140,9 @@ bool Application::start_civilian_session() {
 }
 
 bool Application::player_owns_active_ship() const {
-    const auto* agent = civilian_agents
-        ? civilian_agents->inspect(simulation_state.active_spacecraft_id_value()) : nullptr;
-    return !agent || agent->control.permit().owner == agents::Controller::Player;
+    const auto agent = civilian_agents
+        ? civilian_agents->inspect(simulation_state.active_spacecraft_id_value()) : std::nullopt;
+    return !agent || agent->permit.owner == agents::Controller::Player;
 }
 
 int Application::run(bool civilian_session, bool smoke) {

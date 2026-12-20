@@ -1,0 +1,28 @@
+namespace sim {
+
+template <class Assign>
+bool LogisticsLedger::reserve_and_assign(std::uint64_t id, Assign&& assign) {
+    auto& order = orders.at(id);
+    const auto source = inventory.find(order.source);
+    const auto target = inventory.find(order.destination);
+    if (order.status != DeliveryStatus::Queued || source == inventory.end() ||
+        target == inventory.end() || source == target || !order.amount ||
+        source->second.kind != target->second.kind ||
+        order.amount > source->second.stock - source->second.reserved_out ||
+        order.amount > target->second.capacity - target->second.stock - target->second.reserved_in ||
+        busy(order.ship)) return false;
+    const auto [commitment, inserted] = committed_ships.emplace(order.ship, id);
+    if (!inserted) return false;
+    try {
+        std::forward<Assign>(assign)();
+    } catch (...) {
+        committed_ships.erase(commitment);
+        throw;
+    }
+    source->second.reserved_out += order.amount;
+    target->second.reserved_in += order.amount;
+    order.status = DeliveryStatus::Reserved;
+    return true;
+}
+
+}

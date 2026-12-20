@@ -56,6 +56,12 @@ struct WarpDrive {
         return static_cast<double>(now - admitted_tick) / travel::ticks_per_second;
     }
 
+    double transit_progress_at(travel::Tick now) const noexcept {
+        if (state != WarpState::Transit || now <= admitted_tick || !transit_ticks) return 0.0;
+        const auto elapsed = now - admitted_tick;
+        return elapsed >= transit_ticks ? 1.0 : static_cast<double>(elapsed) / static_cast<double>(transit_ticks);
+    }
+
     bool active() const { return state != WarpState::Idle; }
 };
 

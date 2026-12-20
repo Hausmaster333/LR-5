@@ -41,7 +41,7 @@ int main() {
     const auto scene = aggregate.find_spacecraft(first)->current_system_id;
     require(indexed.request_control(first, agents::Controller::Player), "handoff command");
     step(aggregate, indexed);
-    require(!aggregate.coasting(first) && indexed.inspect(first)->control.permit().owner == agents::Controller::Player,
+    require(!aggregate.coasting(first) && indexed.inspect(first)->permit.owner == agents::Controller::Player,
             "sleeping actor and motion wake on control boundary");
     require(indexed.request_control(first, agents::Controller::Agent), "return handoff");
     step(aggregate, indexed);

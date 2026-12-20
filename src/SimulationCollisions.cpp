@@ -270,10 +270,7 @@ void Simulation::resolve_spacecraft_asteroid_collisions() {
         }
 
         for (Spacecraft& ship : spacecraft_list) {
-            if (!ship.alive()
-                || ship.current_system_id != asteroid.current_system_id
-                || ship.docked()
-                || ship.warp_drive.state == WarpState::Transit) {
+            if (!ship.physically_present_in(asteroid.current_system_id) || ship.docked()) {
                 continue;
             }
 
@@ -432,8 +429,7 @@ void Simulation::resolve_spacecraft_asteroid_collisions() {
 // Обрабатывает столкновения кораблей со станцией
 void Simulation::resolve_spacecraft_station_collisions() {
     for (Spacecraft& ship : spacecraft_list) {
-        if (!ship.alive() || ship.docked()
-            || ship.warp_drive.state == WarpState::Transit) {
+        if (!ship.physically_present() || ship.docked()) {
             continue;
         }
 
@@ -605,7 +601,7 @@ bool Simulation::asteroid_hits_station_structure(
     }
 
     for (const Spacecraft& ship : spacecraft_list) {
-        if (!ship.docking || ship.docking->station_id != station.id) {
+        if (!ship.physically_present_in(station.current_system_id) || !ship.docking || ship.docking->station_id != station.id) {
             continue;
         }
 
@@ -621,6 +617,54 @@ bool Simulation::asteroid_hits_station_structure(
     }
 
     return false;
+}
+
+// Проверяем именно твёрдый объём в позе выхода: щиты и широкие радиусы станции не препятствия.
+bool Simulation::warp_exit_clear(const Spacecraft& ship, const StarSystem& system, Vec2 exit, double angle) const {
+    if (!std::isfinite(exit.x) || !std::isfinite(exit.y) || !std::isfinite(angle)) return false;
+    const auto overlaps = [](Vec2 lhs, double a, Vec2 rhs, double b, bool contact_blocks) {
+        const auto sum = a + b;
+        const auto delta = (lhs - rhs).length_squared();
+        if (!std::isfinite(delta) || !travel::valid_quantity(a) || !travel::valid_quantity(b) ||
+            !std::isfinite(sum)) return true;
+        return contact_blocks ? delta <= sum * sum : delta < sum * sum;
+    };
+    // Небесные контакты в интеграторе используют широкий радиус и включают касание.
+    for (const auto& body : system.celestial_bodies) {
+        if (body.type != CelestialBodyType::AsteroidBelt &&
+            overlaps(exit, ship.bounding_radius, body.body.position, body.radius, true)) return false;
+    }
+    const auto blocked_hull = [&](Vec2 center, double radius) {
+        for (const auto& rock : asteroid_list) {
+            if (rock.alive && rock.current_system_id == system.id &&
+                overlaps(center, radius, rock.body.position, rock.radius, true)) return true;
+        }
+        // Конструкция станции блокирует только пересечение, как resolve_spacecraft_station_collisions.
+        for (const auto& station : station_list) {
+            if (station.current_system_id != system.id) continue;
+            for (const auto& collider : station.colliders) {
+                if (overlaps(center, radius, station.world_point(collider.local_center),
+                             collider.radius, false)) return true;
+            }
+        }
+        for (const auto& other : spacecraft_list) {
+            if (other.id == ship.id || !other.physically_present_in(system.id)) continue;
+            if (other.colliders.empty()) {
+                if (overlaps(center, radius, other.body.position, other.bounding_radius, false)) return true;
+                continue;
+            }
+            for (const auto& collider : other.colliders) {
+                const auto point = other.body.position + rotated(collider.local_center, other.body.angle);
+                if (overlaps(center, radius, point, collider.radius, false)) return true;
+            }
+        }
+        return false;
+    };
+    if (ship.colliders.empty()) return !blocked_hull(exit, ship.bounding_radius);
+    for (const auto& collider : ship.colliders) {
+        if (blocked_hull(exit + rotated(collider.local_center, angle), collider.radius)) return false;
+    }
+    return true;
 }
 
 // Обрабатывает удары по корпусу станции
@@ -703,9 +747,7 @@ void Simulation::resolve_celestial_collisions() {
 
     // Контакт полностью разрушает свободный корабль
     for (Spacecraft& ship : spacecraft_list) {
-        if (!ship.alive()
-            || ship.docked()
-            || ship.warp_drive.state == WarpState::Transit) {
+        if (!ship.physically_present() || ship.docked()) {
             continue;
         }
 

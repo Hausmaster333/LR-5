@@ -48,92 +48,63 @@ const Route* Simulation::active_route() const {
     return warp.active() && warp.route.success ? &warp.route : nullptr;
 }
 
-const StarSystem* Simulation::find_star_system(std::uint32_t system_id) const {
-    for (const Galaxy& galaxy : universe_state.galaxies) {
-        const auto iterator = std::find_if(
-            galaxy.star_systems.begin(),
-            galaxy.star_systems.end(),
-            [system_id](const StarSystem& system) {
-                return system.id == system_id;
+Simulation::WorldLookup Simulation::build_world_lookup(const Universe& universe) {
+    WorldLookup lookup;
+    for (std::size_t g = 0; g < universe.galaxies.size(); ++g) {
+        const auto& galaxy = universe.galaxies[g];
+        for (std::size_t s = 0; s < galaxy.star_systems.size(); ++s) {
+            const auto& system = galaxy.star_systems[s];
+            const SystemPosition position{g, s};
+            if (!lookup.systems.try_emplace(system.id, position).second) {
+                throw std::invalid_argument("World: duplicate star system ID");
             }
-        );
-
-        if (iterator != galaxy.star_systems.end()) {
-            return &*iterator;
+            for (std::size_t b = 0; b < system.navigation_beacons.size(); ++b) {
+                if (!lookup.beacons.try_emplace(system.navigation_beacons[b].id,
+                    BeaconPosition{position, b}).second) {
+                    throw std::invalid_argument("World: duplicate beacon ID");
+                }
+            }
         }
     }
+    return lookup;
+}
 
-    return nullptr;
+const StarSystem& Simulation::system_at(SystemPosition position) const {
+    return universe_state.galaxies[position.galaxy].star_systems[position.system];
+}
+
+const StarSystem* Simulation::find_star_system(std::uint32_t system_id) const {
+    const auto found = world_lookup.systems.find(system_id);
+    return found == world_lookup.systems.end() ? nullptr : &system_at(found->second);
 }
 
 StarSystem* Simulation::find_star_system_mutable(std::uint32_t system_id) {
-    for (Galaxy& galaxy : universe_state.galaxies) {
-        const auto iterator = std::find_if(
-            galaxy.star_systems.begin(),
-            galaxy.star_systems.end(),
-            [system_id](const StarSystem& system) {
-                return system.id == system_id;
-            }
-        );
-
-        if (iterator != galaxy.star_systems.end()) {
-            return &*iterator;
-        }
-    }
-
-    return nullptr;
+    const auto found = world_lookup.systems.find(system_id);
+    if (found == world_lookup.systems.end()) return nullptr;
+    const auto position = found->second;
+    return &universe_state.galaxies[position.galaxy].star_systems[position.system];
 }
 
-const StarSystem* Simulation::find_star_system_for_beacon(
-    std::uint32_t beacon_id
-) const {
-    for (const Galaxy& galaxy : universe_state.galaxies) {
-        for (const StarSystem& system : galaxy.star_systems) {
-            if (find_navigation_beacon(system, beacon_id)) {
-                return &system;
-            }
-        }
-    }
-
-    return nullptr;
+const StarSystem* Simulation::find_star_system_for_beacon(std::uint32_t beacon_id) const {
+    const auto found = world_lookup.beacons.find(beacon_id);
+    return found == world_lookup.beacons.end() ? nullptr : &system_at(found->second.system);
 }
 
 const Galaxy* Simulation::find_galaxy_for_system(std::uint32_t system_id) const {
-    for (const Galaxy& galaxy : universe_state.galaxies) {
-        const auto iterator = std::find_if(
-            galaxy.star_systems.begin(),
-            galaxy.star_systems.end(),
-            [system_id](const StarSystem& system) {
-                return system.id == system_id;
-            }
-        );
-
-        if (iterator != galaxy.star_systems.end()) {
-            return &galaxy;
-        }
-    }
-
-    return nullptr;
+    const auto found = world_lookup.systems.find(system_id);
+    return found == world_lookup.systems.end() ? nullptr : &universe_state.galaxies[found->second.galaxy];
 }
 
 const Galaxy* Simulation::find_galaxy_for_beacon(std::uint32_t beacon_id) const {
-    if (const StarSystem* system = find_star_system_for_beacon(beacon_id)) {
-        return find_galaxy_for_system(system->id);
-    }
-
-    return nullptr;
+    const auto found = world_lookup.beacons.find(beacon_id);
+    return found == world_lookup.beacons.end() ? nullptr
+        : &universe_state.galaxies[found->second.system.galaxy];
 }
 
 const NavigationBeacon* Simulation::find_beacon(std::uint32_t beacon_id) const {
-    for (const Galaxy& galaxy : universe_state.galaxies) {
-        for (const StarSystem& system : galaxy.star_systems) {
-            if (const NavigationBeacon* beacon = find_navigation_beacon(system, beacon_id)) {
-                return beacon;
-            }
-        }
-    }
-
-    return nullptr;
+    const auto found = world_lookup.beacons.find(beacon_id);
+    return found == world_lookup.beacons.end() ? nullptr
+        : &system_at(found->second.system).navigation_beacons[found->second.beacon];
 }
 
 const NavigationBeacon* Simulation::find_nearest_beacon(
@@ -221,6 +192,7 @@ void Simulation::initialize_universe() {
     universe_state.galaxies.push_back(andromeda);
 
     initialize_navigation_graph(universe_state);
+    world_lookup = build_world_lookup(universe_state);
 
     for (Galaxy& galaxy : universe_state.galaxies) {
         for (StarSystem& system : galaxy.star_systems) {

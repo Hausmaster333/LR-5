@@ -1,12 +1,168 @@
 #include "sim/Simulation.hpp"
+#include "worldgen/world.hpp"
 
 #include "graph_test_support.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace {
+
+struct GateFixture {
+    sim::Simulation world{871};
+    std::vector<sim::Simulation::GeneratedSystemRef> systems;
+
+    GateFixture() {
+        world.asteroids().clear();
+        worldgen::World catalog;
+        catalog.seed = 871;
+        catalog.systems = {{{1, {0, 0}}, 1, "Gate A", false},
+                           {{2, {5, 0}}, 1, "Gate B", false},
+                           {{3, {10, 0}}, 1, "Gate C", false}};
+        catalog.connections = {{1, 2, 25, true}, {1, 3, 100, true}, {2, 3, 25, true}};
+        systems = world.install_generated_region(catalog);
+    }
+
+    std::uint32_t add(std::size_t scope, double phase = 0.0) {
+        return world.add_civilian_coaster(systems.at(scope).system_id, 2.5e9, phase);
+    }
+
+    sim::Route route(std::uint32_t ship, std::size_t from, std::size_t to) {
+        const auto routes = world.preview_known_routes_for_ship(ship, systems.at(from).beacon_id,
+            systems.at(to).beacon_id, world.route_graph(), {24000, 1e9}, sim::RouteCostMode::Fast, {});
+        const auto direct = std::ranges::find_if(routes.routes, [](const auto& candidate) {
+            return candidate.legs.size() == 1;
+        });
+        graph_tests::expect(direct != routes.routes.end(), "direct gate fixture");
+        return *direct;
+    }
+
+    void step() { world.step(sim::constants::fixed_time_step, {}); }
+};
+
+void gate_fifo_two_directions() {
+    using graph_tests::expect;
+    GateFixture fixture;
+    auto& world = fixture.world;
+    const auto owner = fixture.add(0, 0.0);
+    const auto first = fixture.add(0, 0.0001);
+    const auto reverse = fixture.add(1, 0.0);
+    const auto forward = fixture.route(owner, 0, 1);
+    const auto backward = fixture.route(reverse, 1, 0);
+    const auto gate = world.route_graph().find_edge(forward.legs.front().edge)->gate_id;
+    expect(gate && gate == world.route_graph().find_edge(backward.legs.front().edge)->gate_id, "T16 shared gate");
+    expect(world.start_warp_route_for_ship(owner, forward, false).success &&
+           world.start_warp_route_for_ship(first, forward, false).success &&
+           world.start_warp_route_for_ship(reverse, backward, false).success, "T16 submit three ordered requests");
+    auto* a = world.find_spacecraft(owner);
+    auto* b = world.find_spacecraft(first);
+    auto* c = world.find_spacecraft(reverse);
+    for (unsigned i = 0; i != 2000 && a->warp_drive.state != sim::WarpState::Transit; ++i) fixture.step();
+    expect(a->warp_drive.reserved_gate == gate && a->warp_drive.transit_id &&
+           b->warp_drive.issue == sim::WarpIssue::WaitingGate && c->warp_drive.issue == sim::WarpIssue::WaitingGate,
+           "T16 shared FIFO slot occupied by first request in both directions");
+    const auto old_forward_charge = b->warp_energy_j;
+    const auto old_reverse_charge = c->warp_energy_j;
+    const auto* destination = world.find_beacon(fixture.systems[1].beacon_id);
+    sim::Asteroid rock{};
+    rock.id = 800001;
+    rock.motion = sim::AsteroidMotion::Inertial;
+    rock.current_system_id = fixture.systems[1].system_id;
+    rock.body.position = rock.previous_position =
+        destination->body.position + sim::Vec2{destination->safe_exit_radius, 0};
+    rock.body.velocity = destination->body.velocity;
+    rock.radius = 100;
+    rock.body.mass = 4e7;
+    rock.body.inertia = 8e9;
+    world.asteroids().push_back(rock);
+    b->body.velocity.x += 3e8;
+    for (unsigned i = 0; i != 2000 && b->warp_drive.active(); ++i) fixture.step();
+    expect(b->warp_drive.issue == sim::WarpIssue::DepartureChanged && !b->warp_drive.transit_id &&
+           !b->warp_drive.reserved_gate && b->warp_energy_j == old_forward_charge,
+           "T14 T16 queued first ship drifts and releases its place without charge");
+    world.asteroids().clear();
+    for (unsigned i = 0; i != 2000 && c->warp_drive.state != sim::WarpState::Transit; ++i) fixture.step();
+    expect(c->warp_drive.reserved_gate == gate && c->warp_drive.transit_id &&
+           !a->warp_drive.reserved_gate &&
+           c->warp_energy_j == old_reverse_charge - backward.legs.front().quote.metrics.use.energy_j,
+           "T16 reverse waiter acquires exactly one slot and debit");
+    const auto acquired_charge = c->warp_energy_j;
+    expect(world.set_warp_edge_status(backward.legs.front().edge, false, false), "T16 revoke after admission");
+    for (unsigned i = 0; i != 2000 && c->warp_drive.state == sim::WarpState::Transit; ++i) fixture.step();
+    expect(c->warp_drive.current_route_index == 1 && c->warp_energy_j == acquired_charge &&
+           !c->warp_drive.reserved_gate, "T16 revocation cannot cancel committed reverse arrival");
+}
+
+void same_tick_exits() {
+    using graph_tests::expect;
+    GateFixture fixture;
+    auto& world = fixture.world;
+    const auto first_id = fixture.add(0);
+    const auto second_id = fixture.add(1);
+    const auto already_remote = fixture.add(2, 0.0001);
+    const auto first_route = fixture.route(first_id, 0, 2);
+    const auto second_route = fixture.route(second_id, 1, 2);
+    expect(world.start_warp_route_for_ship(first_id, first_route).success &&
+        world.start_warp_route_for_ship(second_id, second_route).success, "T19 submit equal-time arrivals");
+    auto* first = world.find_spacecraft(first_id);
+    auto* second = world.find_spacecraft(second_id);
+    for (unsigned i = 0; i != 2000 && !second->warp_drive.transit_id; ++i) fixture.step();
+    expect(first->warp_drive.transit_id && second->warp_drive.transit_id &&
+        first->warp_drive.admitted_tick + first->warp_drive.transit_ticks ==
+        second->warp_drive.admitted_tick + second->warp_drive.transit_ticks, "T19 common due, independent slots");
+    const auto* target = world.find_beacon(fixture.systems[2].beacon_id);
+    const auto entrance = [&] { return target->body.position + sim::Vec2{target->safe_exit_radius, 0}; };
+    // Искусственные препятствия только для подготовки: одинаковые координаты в чужой сцене
+    // и последнее положение третьего уже находящегося в транзите корабля.
+    auto* ghost = world.find_spacecraft(already_remote);
+    ghost->body.position = ghost->previous_position = entrance();
+    ghost->warp_drive.state = sim::WarpState::Transit;
+    sim::Asteroid distant{};
+    distant.motion = sim::AsteroidMotion::Inertial;
+    distant.id = 900034;
+    distant.current_system_id = fixture.systems[0].system_id;
+    distant.body.position = distant.previous_position = entrance();
+    distant.radius = 1e4;
+    distant.body.mass = 4e7;
+    distant.body.inertia = 8e9;
+    world.asteroids().push_back(distant);
+    auto& star = const_cast<sim::CelestialBody&>(
+        world.find_star_system(fixture.systems[2].system_id)->celestial_bodies.front());
+    const auto star_radius = star.radius;
+    star.radius = 3e9;
+    const auto due = first->warp_drive.admitted_tick + first->warp_drive.transit_ticks;
+    for (unsigned i = 0; i != 2000 && world.tick() < due; ++i) fixture.step();
+    expect(world.tick() == due, "T19 reach scheduled boundary");
+    expect(first->warp_drive.issue == sim::WarpIssue::WaitingExit &&
+        second->warp_drive.issue == sim::WarpIssue::WaitingExit, "T17 celestial body blocks both exits");
+    star.radius = star_radius;
+    ghost->body.position = ghost->previous_position = entrance();
+    world.asteroids().front().body.position = world.asteroids().front().previous_position = entrance();
+    const auto second_token = second->warp_drive.transit_id;
+    const auto second_energy = second->warp_energy_j;
+    for (unsigned i = 0; i != 2000 && first->warp_drive.state == sim::WarpState::Transit; ++i) fixture.step();
+    expect(first->warp_drive.current_route_index == 1 && first->physically_present() &&
+        second->warp_drive.issue == sim::WarpIssue::WaitingExit && second->warp_drive.transit_id == second_token &&
+        !second->physically_present(), "T19 deterministic publication blocks the second physical hull");
+    first->body.position += sim::Vec2{0, 10000};
+    first->previous_position = first->body.position;
+    fixture.step();
+    expect(second->warp_drive.current_route_index == 1 && second->physically_present() &&
+        second->warp_energy_j == second_energy && !second->warp_drive.transit_id, "T19 retry publishes once");
+    const auto original_index = second->warp_drive.current_route_index;
+    fixture.step();
+    expect(second->warp_drive.current_route_index == original_index && second->warp_energy_j == second_energy,
+        "T19 no repeated arrival effect on later boundary");
+}
+
+} // namespace
 
 int main() {
     return graph_tests::run([] {
         using graph_tests::expect;
+        gate_fifo_two_directions();
+        same_tick_exits();
         sim::RouteGraph graph;
         graph.add_node({10, 100});
         graph.add_node({20, 200});
@@ -66,8 +222,23 @@ int main() {
         expect(ship.warp_energy_j == initial - selected.quote.metrics.use.energy_j
             && ship.warp_drive.transit_ticks == selected.quote.metrics.duration, "one debit and quoted duration");
         expect(!simulation.cancel_warp_route(), "no cancellation after acceptance");
+        expect(ship.warp_drive.transit_progress_at(simulation.tick()) == 0.0 &&
+            !ship.physically_present_in(ship.current_system_id) &&
+            !simulation.docking_solution().has_port, "T20–T21 transit has no departure-scene presence");
+
         expect(simulation.set_warp_edge_status(selected.edge, false, false), "closure after acceptance");
-        for (travel::Tick i = 1; i < selected.quote.metrics.duration; ++i) step();
+        for (travel::Tick i = 1; i < selected.quote.metrics.duration; ++i) {
+            step();
+            if (i == selected.quote.metrics.duration / 2) {
+                const auto before = simulation.tick();
+                const auto expected = static_cast<double>(i) / selected.quote.metrics.duration;
+                expect(ship.warp_drive.transit_progress_at(before) == expected &&
+                    ship.warp_drive.state_timer == 0.0, "T20 midpoint uses scheduled time, not sleeping timer");
+                simulation.step(0, {});
+                expect(simulation.tick() == before && ship.warp_drive.transit_progress_at(before) == expected,
+                    "T21 pause and inspection cannot advance the clock");
+            }
+        }
         expect(simulation.tick() == ship.warp_drive.admitted_tick + selected.quote.metrics.duration - 1
             && ship.warp_drive.state == sim::WarpState::Transit, "no early arrival");
         const auto active_transit = ship.warp_drive.transit_id;
@@ -82,25 +253,140 @@ int main() {
         blocker->body.position = saturn->body.position + direction * saturn->safe_exit_radius;
         blocker->previous_position = blocker->body.position;
         blocker->body.velocity = saturn->body.velocity;
-        for (int retry = 0; retry < 3; ++retry) {
-            blocker->body.position = saturn->body.position + direction * saturn->safe_exit_radius;
-            blocker->previous_position = blocker->body.position;
-            blocker->body.velocity = saturn->body.velocity;
-            step();
+        const auto entrance = [&] {
+            return saturn->body.position + (saturn->body.position - earth->body.position).normalized()
+                * saturn->safe_exit_radius;
+        };
+        const auto waiting = [&] {
             expect(ship.warp_drive.state == sim::WarpState::Transit
                 && ship.warp_drive.transit_id == active_transit
                 && ship.warp_drive.issue == sim::WarpIssue::WaitingExit
+                && !ship.physically_present()
+                && ship.warp_drive.transit_progress_at(simulation.tick()) == 1.0
                 && ship.warp_energy_j == initial - selected.quote.metrics.use.energy_j,
-                "unsafe exit retries under original transit and does not charge");
+                "T17 T20–T21 unsafe exit retains token/debit, no presence and visible full progress");
+        };
+        for (int retry = 0; retry < 3; ++retry) {
+            blocker->body.position = blocker->previous_position = entrance();
+            blocker->body.velocity = saturn->body.velocity;
+            step();
+            waiting();
         }
         blocker->body.position += sim::Vec2{10000.0, 0.0};
         blocker->previous_position = blocker->body.position;
+        sim::Asteroid rock{};
+        rock.id = 900001;
+        rock.motion = sim::AsteroidMotion::Inertial;
+        rock.current_system_id = ship.current_system_id;
+        rock.body.position = rock.previous_position = entrance();
+        rock.body.velocity = saturn->body.velocity;
+        rock.radius = 22;
+        rock.body.mass = 4.0e7;
+        rock.body.inertia = 8.0e9;
+        simulation.asteroids().push_back(rock);
+        for (int retry = 0; retry < 3; ++retry) {
+            auto& current_rock = simulation.asteroids().back();
+            current_rock.body.position = current_rock.previous_position = entrance();
+            current_rock.body.velocity = saturn->body.velocity;
+            step();
+            waiting();
+        }
+        simulation.asteroids().clear();
+
+        auto& station = *simulation.find_station(simulation.solar_station().id);
+        const auto original_colliders = station.colliders;
+        const auto local_exit = [&] {
+            return sim::rotated(entrance() - station.structural_origin(), -station.body.angle);
+        };
+        for (int retry = 0; retry < 3; ++retry) {
+            station.colliders = {{local_exit(), 35.0}};
+            step();
+            waiting();
+        }
+        station.colliders = original_colliders;
+
+        // Меняем только радиус тела для подготовки входных данных.
+        // Увеличение, а не перемещение, сохраняет штатную орбиту и маяк.
+        auto& planet = const_cast<sim::CelestialBody&>(simulation.solar_system().celestial_bodies.front());
+        const auto initial_radius = planet.radius;
+        for (int retry = 0; retry < 3; ++retry) {
+            planet.radius = (entrance() - planet.body.position).length() + 1'000.0;
+            step();
+            waiting();
+        }
+        planet.radius = initial_radius;
+        // То же расположение станции и щит, но свободное место между коллайдерами.
+        station.colliders = {{local_exit() + sim::Vec2{160.0, 0.0}, 28.0},
+                             {local_exit() - sim::Vec2{160.0, 0.0}, 28.0}};
+        rock.body.position = rock.previous_position = entrance();
+        rock.alive = false;
+        simulation.asteroids().push_back(rock);
         step();
+        station.colliders = original_colliders;
+        expect(ship.physically_present_in(ship.current_system_id), "T18 T21 empty station gap and dead rock do not block");
         expect(ship.warp_drive.current_route_index == 1 && ship.id == ship_id
             && ship.warp_energy_j == initial - selected.quote.metrics.use.energy_j,
             "admitted segment arrives once with original ship and unchanged debit");
         expect((ship.body.position - saturn->body.position).length() <= saturn->safe_exit_radius + 100.0,
             "actual exit at selected endpoint");
+
+        sim::Simulation departed(871);
+        departed.asteroids().clear();
+        if (departed.active_spacecraft().docked()) departed.try_toggle_docking();
+        auto& drifting = departed.active_spacecraft();
+        const auto* anchor = departed.find_beacon(earth->id);
+        drifting.body.position = drifting.previous_position = anchor->body.position;
+        drifting.body.velocity = anchor->body.velocity;
+        const auto offered = departed.preview_warp_routes_to_beacon(saturn->id, sim::RouteCostMode::Fast);
+        expect(offered.success && departed.start_warp_route(offered.routes.front()).success, "T14 prepare");
+        for (int i = 0; i < 2400 && drifting.warp_drive.state == sim::WarpState::Preparing; ++i)
+            departed.step(sim::constants::fixed_time_step,{});
+        expect(drifting.warp_drive.state == sim::WarpState::Opening, "T14 opening");
+        const auto before_energy = drifting.warp_energy_j;
+        const auto before_fuel = drifting.fuel_mass;
+        // Сам корабль уходит из радиуса в ходе открытия, а не телепортируется в проверке.
+        drifting.body.velocity.x += 3 * anchor->activation_radius / drifting.warp_drive.opening_duration;
+        for (int i = 0; i < 2400 && drifting.warp_drive.state == sim::WarpState::Opening; ++i)
+            departed.step(sim::constants::fixed_time_step,{});
+        expect(drifting.warp_drive.issue == sim::WarpIssue::DepartureChanged && !drifting.warp_drive.active()
+            && !drifting.warp_drive.transit_id && !drifting.warp_drive.reserved_gate
+            && drifting.warp_energy_j == before_energy && drifting.fuel_mass == before_fuel,
+            "T14 physically drifted outside during opening: no admission or debit");
+        drifting.body.position = drifting.previous_position = anchor->body.position;
+        drifting.body.velocity = anchor->body.velocity;
+        expect(departed.start_warp_route(offered.routes.front()).success, "T14 fresh request recovers");
+        expect(departed.cancel_warp_route_for_ship(drifting.id), "T14 explicit ship cancellation");
+        drifting.body.position = anchor->body.position + sim::Vec2{anchor->activation_radius, 0.0};
+        expect(departed.start_warp_route(offered.routes.front()).success, "T15 radius equality allowed");
+        expect(departed.cancel_warp_route(), "T15 clear boundary setup");
+        drifting.body.position.x = std::nextafter(drifting.body.position.x, std::numeric_limits<double>::infinity());
+        const auto outside = departed.start_warp_route(offered.routes.front());
+        expect(!outside.success && outside.issue == sim::WarpIssue::DepartureChanged,
+            "T15 first representable point outside boundary rejected");
+
+        drifting.body.position = drifting.previous_position = anchor->body.position;
+        const auto free_preview = departed.preview_free_warp(saturn->id, {10000000, 1000000, 1});
+        if (!free_preview.success) std::cerr << "free preview: " << free_preview.error << '\n';
+        expect(free_preview.success && free_preview.routes.front().implicit_at(0), "T15 free warp preview");
+        drifting.body.position = anchor->body.position + sim::Vec2{anchor->activation_radius, 0.0};
+        expect(departed.start_warp_route(free_preview.routes.front()).success, "T15 free radius equality");
+        expect(departed.cancel_warp_route(), "T15 clear free boundary setup");
+        drifting.body.position.x = std::nextafter(drifting.body.position.x, std::numeric_limits<double>::infinity());
+        const auto free_outside = departed.start_warp_route(free_preview.routes.front());
+        expect(!free_outside.success && free_outside.issue == sim::WarpIssue::DepartureChanged,
+            "T15 implicit departure beyond shared radius refused");
+        drifting.body.position = drifting.previous_position = anchor->body.position;
+        expect(departed.start_warp_route_for_ship(drifting.id, free_preview.routes.front(), false).success,
+            "T15 begin free warp with live stock");
+        for (int i = 0; i < 2400 && drifting.warp_drive.state == sim::WarpState::Preparing; ++i)
+            departed.step(sim::constants::fixed_time_step,{});
+        expect(drifting.warp_drive.state == sim::WarpState::Opening, "T15 free charge changes while opening");
+        drifting.warp_energy_j = 0;
+        for (int i = 0; i < 2400 && drifting.warp_drive.state == sim::WarpState::Opening; ++i)
+            departed.step(sim::constants::fixed_time_step,{});
+        expect(drifting.warp_drive.issue == sim::WarpIssue::InsufficientResources &&
+            !drifting.warp_drive.transit_id && drifting.warp_energy_j == 0,
+            "T15 insufficient free warp charge has concrete cause");
 
         sim::Simulation reroute(871);
         reroute.asteroids().clear();

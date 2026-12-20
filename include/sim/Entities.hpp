@@ -113,6 +113,10 @@ struct Spacecraft { // Состояния одного корабля
     Vec2 stern_point() const { return body.position - rotated({length * 0.5, 0.0}, body.angle); }
 
     bool alive() const { return hit_points > 0.0; }
+    bool physically_present() const noexcept { return alive() && warp_drive.state != WarpState::Transit; }
+    bool physically_present_in(std::uint32_t system_id) const noexcept {
+        return physically_present() && current_system_id == system_id;
+    }
     bool docked() const { return docking.has_value(); }
     bool supports_weapon(WeaponType type) const { return type != WeaponType::Railgun || !turrets.empty(); }
 };

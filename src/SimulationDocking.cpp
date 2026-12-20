@@ -310,6 +310,7 @@ bool Simulation::docking_port_reserved_by_other(
 DockingSolution Simulation::docking_solution_for(const Spacecraft& ship,
     std::optional<std::uint32_t> station_id) const {
     DockingSolution best;
+    if (!ship.physically_present()) return best;
     double best_distance = std::numeric_limits<double>::max();
     const DockClass required = required_dock_class(ship);
 

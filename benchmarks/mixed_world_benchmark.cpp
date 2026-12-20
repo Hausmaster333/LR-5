@@ -1,0 +1,169 @@
+#include <sim/hierarchical_navigation.hpp>
+#include <sim/scaling_scenario.hpp>
+#include <sim/strategy_scenario.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+struct PhysicalOutcome {
+    std::uint32_t system{};
+    sim::Vec2 position;
+    sim::Vec2 velocity;
+    double fuel{};
+    double energy{};
+    bool complete{};
+};
+
+struct Run {
+    std::vector<PhysicalOutcome> outcomes;
+    std::vector<double> tick_us;
+    double wall_us{};
+    std::uint64_t decisions{};
+    std::uint64_t coast_steps{};
+    std::uint64_t origin_stock{};
+    std::uint64_t destination_stock{};
+    std::uint64_t destination_reserve{};
+    std::uint64_t loss{};
+    std::uint32_t waiting_ship{};
+    unsigned transit_count{};
+};
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+Run execute(unsigned seed, unsigned zones, bool scaled) {
+    sim::Simulation world(seed);
+    world.asteroids().clear();
+    world.enable_isolated_coasting(scaled);
+    sim::AgentSimulation agents(world, scaled ? sim::CivilianSchedule{24, true, true} : sim::CivilianSchedule{});
+    const auto demo = sim::create_strategy_scenario(world, agents);
+    auto observed = sim::populate_scale_world(world, agents, zones);
+
+    // Один клиент действительной станции и второй корабль у общих ворот.
+    auto& client = world.active_spacecraft();
+    const auto station = world.solar_station().id;
+    const auto local = world.active_star_system().navigation_beacons.front().id;
+    const auto client_id = client.id;
+    client.fuel_mass = 10;
+    require(agents.add_service({station, local, 40, 0}), "mixed benchmark station service");
+    require(agents.assign(client_id, {client_id, agents::Role::Cargo, local, {local}}, local),
+        "mixed benchmark station customer");
+    const auto* anchor = world.find_beacon(demo.source);
+    const auto* origin = world.find_star_system_for_beacon(demo.source);
+    const auto peer = world.add_civilian_coaster(origin->id, anchor->orbit.semi_major_axis + 2.5e6,
+        std::atan2(anchor->body.position.y, anchor->body.position.x));
+    const auto engines = world.active_spacecraft().engines;
+    world.find_spacecraft(peer)->engines = engines;
+    world.set_ship_faction(peer, 1);
+    sim::HierarchicalNavigation planner;
+    const auto peer_plan = world.preview_hierarchical_for_ship(peer, demo.source, demo.target, planner);
+    require(peer_plan.success && peer_plan.routes.front().legs.front().edge == demo.shortcut,
+        "mixed benchmark competitor route");
+    const auto order = agents.submit_delivery(demo.ship, demo.source, demo.target, 1);
+
+    Run result;
+    result.tick_us.reserve(4800);
+    sim::WarpState prior_cargo = sim::WarpState::Idle;
+    sim::WarpState prior_peer = sim::WarpState::Idle;
+    const auto wall_start = Clock::now();
+    bool submitted_peer = false;
+    for (unsigned index = 0; index < 4800; ++index) {
+        const auto start = Clock::now();
+        const auto& carrier_warp = world.find_spacecraft(demo.ship)->warp_drive;
+        if (!submitted_peer && carrier_warp.state == sim::WarpState::Preparing) {
+            require(world.start_warp_route_for_ship(peer, peer_plan.routes.front(), false).success,
+                "mixed benchmark competitor command");
+            submitted_peer = true;
+        }
+        agents.tick(world.tick());
+        world.step(sim::constants::fixed_time_step, {});
+        result.tick_us.push_back(std::chrono::duration<double, std::micro>(Clock::now() - start).count());
+        for (auto id : {demo.ship, peer}) {
+            const auto& warp = world.find_spacecraft(id)->warp_drive;
+            if (warp.issue == sim::WarpIssue::WaitingGate) result.waiting_ship = id;
+            auto& prior = id == peer ? prior_peer : prior_cargo;
+            if (warp.state == sim::WarpState::Transit && warp.state != prior) ++result.transit_count;
+            prior = warp.state;
+        }
+    }
+    result.wall_us = std::chrono::duration<double, std::micro>(Clock::now() - wall_start).count();
+    // Проверяем результат, а не только наличие сущностей на входе.
+    require(agents.delivery_order(order)->status == sim::DeliveryStatus::Delivered,
+        "mixed benchmark delivery did not finish");
+    require(world.find_spacecraft(client_id)->fuel_mass == 50, "mixed benchmark fuel service did not finish");
+    const auto* arrival = world.find_star_system_for_beacon(demo.target);
+    require(submitted_peer && result.waiting_ship && result.transit_count >= 2 &&
+        world.find_spacecraft(peer)->current_system_id == arrival->id,
+        "mixed benchmark gate queue did not release and complete");
+    result.origin_stock = agents.depots().at(demo.source).stock;
+    result.destination_stock = agents.depots().at(demo.target).stock;
+    result.destination_reserve = agents.depots().at(demo.target).reserved_in;
+    result.loss = agents.cargo_lost();
+    require(result.origin_stock == 15 && result.destination_stock == 1 &&
+        result.destination_reserve == 0 && result.loss == 0, "mixed benchmark stock conservation");
+    require(world.active_spacecraft_id_value() == client_id &&
+        agents.inspection(demo.ship)->owner == agents::Controller::Agent,
+        "mixed benchmark controller changed");
+    observed.insert(observed.end(), {demo.ship, demo.scout, peer, client_id});
+    for (auto id : observed) {
+        const auto& ship = *world.find_spacecraft(id);
+        result.outcomes.push_back({ship.current_system_id, ship.body.position, ship.body.velocity,
+            ship.fuel_mass, ship.warp_energy_j, agents.complete(id)});
+    }
+    result.decisions = agents.stats().selected;
+    result.coast_steps = world.coast_steps();
+    return result;
+}
+
+void measure(unsigned zones, unsigned repeat) {
+    const auto seed = 871 + repeat;
+    auto first = execute(seed, zones, repeat % 2);
+    auto second = execute(seed, zones, !(repeat % 2));
+    if (repeat % 2) std::swap(first, second);
+    require(first.outcomes.size() == second.outcomes.size() && first.waiting_ship == second.waiting_ship &&
+        first.transit_count == second.transit_count && !first.coast_steps && second.coast_steps,
+        "mixed benchmark mode event mismatch");
+    double position_delta = 0;
+    double speed_delta = 0;
+    for (std::size_t i = 0; i < first.outcomes.size(); ++i) {
+        const auto& left = first.outcomes[i];
+        const auto& right = second.outcomes[i];
+        require(left.system == right.system && left.fuel == right.fuel && left.energy == right.energy &&
+            left.complete == right.complete, "mixed benchmark mode outcome mismatch");
+        position_delta = std::max(position_delta, (left.position - right.position).length());
+        speed_delta = std::max(speed_delta, (left.velocity - right.velocity).length());
+    }
+    require(position_delta <= 0.02 && speed_delta <= 1e-6, "mixed benchmark motion tolerance");
+    const auto print = [&](Run& run, const char* mode) {
+        std::sort(run.tick_us.begin(), run.tick_us.end());
+        const auto q = [&](double fraction) { return run.tick_us[static_cast<std::size_t>(
+            fraction * (run.tick_us.size() - 1))]; };
+        std::cout << zones << ',' << seed << ',' << repeat << ',' << mode << ',' << run.outcomes.size() << ','
+                  << run.tick_us.size() << ',' << run.wall_us << ',' << q(.5) << ',' << q(.95) << ',' << q(.99)
+                  << ',' << run.decisions << ',' << run.coast_steps << ',' << run.waiting_ship << ','
+                  << run.transit_count << ',' << run.origin_stock << ',' << run.destination_stock << ','
+                  << position_delta << ',' << speed_delta << '\n';
+    };
+    print(first, "detailed");
+    print(second, "scaled");
+}
+
+} // namespace
+
+int main() {
+    std::cout << "zones,seed,repeat,mode,ships,ticks,wall_us,p50_tick_us,p95_tick_us,p99_tick_us,decision_entries,"
+                 "coast_steps,waiting_ship,admitted_transits,source_stock,destination_stock,position_delta_m,speed_delta_m_s\n";
+    for (auto zones : {8U, 24U, 64U}) {
+        for (unsigned repeat = 0; repeat <= 5; ++repeat) measure(zones, repeat);
+    }
+}

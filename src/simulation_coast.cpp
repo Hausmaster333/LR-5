@@ -51,11 +51,12 @@ void Simulation::pin_coast_detail(std::uint32_t ship, bool pin) {
 }
 
 void Simulation::update_isolated_coast_owners(double time_step) {
-    auto previous = std::move(coast_owners);
-    coast_owners.clear();
+    std::set<std::uint32_t> previous;
+    previous.swap(coast_owners);
     coast_wakeups.clear();
     if (!isolated_coasting || time_step > constants::fixed_time_step) {
-        coast_wakeups.assign(previous.begin(), previous.end());
+        coast_wakeups.reserve(previous.size());
+        for (auto id : previous) coast_wakeups.push_back(id);
         return;
     }
     std::map<std::uint32_t, std::size_t> occupants;

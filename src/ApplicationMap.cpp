@@ -875,7 +875,7 @@ void Application::draw_solar_system_map() {
     }
 
     for (const sim::Spacecraft& ship : simulation_state.spacecrafts()) {
-        if (ship.current_system_id != system.id
+        if (!ship.physically_present_in(system.id)
             || ship.id != simulation_state.active_spacecraft_id_value()) {
             continue;
         }

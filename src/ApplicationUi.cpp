@@ -100,6 +100,7 @@ void Application::draw_radar_blip(const sim::Vec2& world, float radius, sf::Colo
 
 // Рисует РЛС и ее контакты
 void Application::draw_radar() {
+    if (!simulation_state.active_spacecraft().physically_present()) return;
     const sf::FloatRect bounds = radar_bounds();
     const sf::Vector2f center(bounds.left + bounds.width * 0.5f, bounds.top + bounds.height * 0.5f);
     const float radius = bounds.width * 0.47f;
@@ -153,7 +154,7 @@ void Application::draw_radar() {
         }
     }
     for (const auto& ship : simulation_state.spacecrafts()) {
-        if (ship.current_system_id == simulation_state.active_star_system_id_value()
+        if (ship.physically_present_in(simulation_state.active_star_system_id_value())
             && ship.id != simulation_state.active_spacecraft_id_value()) {
             draw_radar_blip(ship.body.position, 3.4f, sf::Color(105, 225, 255));
         }
@@ -354,9 +355,9 @@ void Application::draw_hud() {
         if (ship.warp_drive.state == sim::WarpState::Cooldown) return ship.warp_drive.cooldown_duration;
         return 1.0;
     };
-    const double warp_progress = ship.warp_drive.active()
-        ? 100.0 * sim::clamp(ship.warp_drive.elapsed_seconds(simulation_state.tick()) / warp_duration(), 0.0, 1.0)
-        : 0.0;
+    const double warp_progress = 100.0 * (ship.warp_drive.state == sim::WarpState::Transit
+        ? ship.warp_drive.transit_progress_at(simulation_state.tick())
+        : sim::clamp(ship.warp_drive.state_timer / std::max(warp_duration(), 1e-6), 0.0, 1.0));
     const std::string warp_text = ship.warp_drive.active()
         ? "Варп-прыжок: " + std::string(warp_state_name(ship.warp_drive.state))
             + " " + fixed(warp_progress, 0) + "%"

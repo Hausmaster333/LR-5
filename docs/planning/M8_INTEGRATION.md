@@ -33,3 +33,5 @@
 3. Перезапустить штатные окна Travel, M4, M5, M6 и M7, полный Release и целевые ASan/UBSan. В отчёте отделить проверенный Linux от Windows.
 
 Запуск: `space_sim --strategy-session` (сессия для игры руками, F7, Tab/стрелки, Enter дважды) или `space_sim --strategy-demo` (воспроизводимый сквозной сценарий с тем же обработчиком подтверждения). Хранилище товара доступно в Strategy. Сборка с `SIMULATION_BUILD_BENCHMARKS=ON` включает `hierarchical_navigation_benchmark`. M1 HashMap и M9 не затронуты.
+
+Актуальные уточнения границ и диагностики: [исправления M2–M8](M2_M8_HARDENING.md).

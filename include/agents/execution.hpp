@@ -59,6 +59,15 @@ class PlanExecution {
             return true;
         }
 
+        void reset() noexcept {
+            // Отчёт старой миссии никогда не совпадает с токеном новой.
+            path.clear();
+            next_index = 0;
+            in_flight.reset();
+            state = PlanProgress::Idle;
+            replan_at_boundary = false;
+        }
+
         void request_replan() noexcept {
             if (in_flight) {
                 replan_at_boundary = true;

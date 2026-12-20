@@ -22,7 +22,8 @@ enum class ActionKind {
     Undock,
     Load,
     Deliver,
-    Survey
+    Survey,
+    Approach
 };
 
 struct NavigationStep {

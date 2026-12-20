@@ -23,6 +23,7 @@ std::string observed_action(const sim::CivilianInspection& record) {
         case sim::WarpIssue::NoFeasibleRoute: return "Условия маршрута изменились";
         default: break;
     }
+    if (record.observation != agents::ObservationStatus::Valid) return "Некорректные данные наблюдения";
     if (record.goal_status == agents::GoalStatus::SafeWait) return "Безопасное ожидание";
     if (!record.action) {
         if (record.last_plan == search::SearchStatus::BudgetExceeded) return "План уточняется";
@@ -37,6 +38,7 @@ std::string observed_action(const sim::CivilianInspection& record) {
         case agents::ActionKind::Load: return "Приём груза";
         case agents::ActionKind::Deliver: return "Выдача груза";
         case agents::ActionKind::Survey: return "Разведка";
+        case agents::ActionKind::Approach: return "Подлёт к маяку";
     }
     return "Нет активного действия";
 }
@@ -131,8 +133,7 @@ bool Application::handle_observer_click(sf::Vector2i mouse) {
     float best = threshold;
     std::optional<std::uint32_t> chosen;
     for (const auto& ship : simulation_state.spacecrafts()) {
-        if (!ship.alive() || ship.current_system_id != camera.viewed_system_id ||
-            ship.warp_drive.state == sim::WarpState::Transit) continue;
+        if (!ship.physically_present_in(camera.viewed_system_id)) continue;
         const auto delta = world_to_screen(ship.body.position) - point;
         const float distance = delta.x * delta.x + delta.y * delta.y;
         if (distance < best || (distance == best && chosen && ship.id < *chosen)) {
@@ -150,7 +151,7 @@ bool Application::handle_observer_click(sf::Vector2i mouse) {
 void Application::update_observer_camera() {
     if (observer_mode != ObserverMode::Sandbox || !observed_ship) return;
     const auto* ship = simulation_state.find_spacecraft(*observed_ship);
-    if (!ship || !ship->alive() || ship->warp_drive.state == sim::WarpState::Transit) return;
+    if (!ship || !ship->physically_present()) return;
     camera.position = ship->body.position;
     camera.viewed_system_id = ship->current_system_id;
 }
@@ -190,7 +191,11 @@ void Application::draw_observer_ui() {
     at("Tab следующий  ·  клик по кораблю", left, 105, 15, subdued);
 
     if (target->warp_drive.state == sim::WarpState::Transit) {
-        at("Борт в транзите · камера ждёт выхода", left, 134, 19, amber);
+        const auto& warp = target->warp_drive;
+        const auto message = warp.issue == sim::WarpIssue::WaitingExit
+            ? "Борт ожидает безопасного выхода"
+            : "Транзит · " + fixed(100.0 * warp.transit_progress_at(simulation_state.tick()), 0) + "%";
+        at(message, left, 134, 19, amber);
     } else if (const auto* system = simulation_state.find_star_system(target->current_system_id)) {
         at(system->name, left, 132, 19, ink);
     }
@@ -240,10 +245,10 @@ sf::FloatRect Application::strategy_panel_bounds() const {
 
 void Application::refresh_strategy_draft() {
     if (!civilian_agents || !civilian_agents->strategy_faction()) return;
-    if (!strategy_ship || !civilian_agents->can_dispatch(*strategy_ship)) {
+    if (!strategy_ship || !civilian_agents->can_view_dispatch(*strategy_ship)) {
         strategy_ship.reset();
         for (const auto& ship : simulation_state.spacecrafts()) {
-            if (civilian_agents->can_dispatch(ship.id) && (!strategy_ship || ship.id < *strategy_ship))
+            if (civilian_agents->can_view_dispatch(ship.id) && (!strategy_ship || ship.id < *strategy_ship))
                 strategy_ship = ship.id;
         }
     }
@@ -273,7 +278,7 @@ void Application::cycle_strategy_field(unsigned field, int direction) {
     std::vector<std::uint32_t> options;
     if (field == 0) {
         for (const auto& ship : simulation_state.spacecrafts())
-            if (civilian_agents->can_dispatch(ship.id)) options.push_back(ship.id);
+            if (civilian_agents->can_view_dispatch(ship.id)) options.push_back(ship.id);
         std::sort(options.begin(), options.end());
     } else {
         for (const auto& [beacon, stock] : civilian_agents->depots())
@@ -290,20 +295,29 @@ void Application::cycle_strategy_field(unsigned field, int direction) {
     refresh_strategy_draft();
 }
 
+const sim::DeliveryOrder* Application::selected_strategy_receipt() const {
+    if (!civilian_agents || !strategy_ship || !civilian_agents->can_view_dispatch(*strategy_ship))
+        return nullptr;
+    const auto found = strategy_orders.find(*strategy_ship);
+    return found == strategy_orders.end() ? nullptr : civilian_agents->delivery_order(found->second);
+}
+
 void Application::confirm_strategy_order() {
     if (!civilian_agents || !civilian_agents->strategy_faction()) return;
-    if (strategy_order) {
-        if (const auto* saved = civilian_agents->delivery_order(*strategy_order);
-            saved && (saved->status == sim::DeliveryStatus::Queued ||
-                      saved->status == sim::DeliveryStatus::Reserved ||
-                      saved->status == sim::DeliveryStatus::InCargo)) {
-            strategy_notice = "Сначала дождитесь текущей доставки";
-            return;
-        }
+    if (const auto* saved = selected_strategy_receipt();
+        saved && (saved->status == sim::DeliveryStatus::Queued ||
+                  saved->status == sim::DeliveryStatus::Reserved ||
+                  saved->status == sim::DeliveryStatus::InCargo)) {
+        strategy_notice = "У выбранного борта уже есть приказ";
+        return;
     }
     if (!strategy_ship || !strategy_source || !strategy_destination) {
         strategy_confirming = false;
         strategy_notice = "Выберите борт и два склада";
+        return;
+    }
+    if (!strategy_confirming && !civilian_agents->can_dispatch(*strategy_ship)) {
+        strategy_notice = "Борт недоступен для нового приказа";
         return;
     }
     if (!strategy_confirming) {
@@ -311,11 +325,32 @@ void Application::confirm_strategy_order() {
         strategy_notice.clear();
         return;
     }
-    // Не пересобираем подтверждённый черновик: если мир изменился, домен вернёт отказ.
-    strategy_order = civilian_agents->submit_delivery(*strategy_ship, *strategy_source,
-                                                      *strategy_destination, 1);
+    // Не пересобираем подтверждённый черновик: при изменении мира домен вернёт отказ.
+    const auto ship = *strategy_ship;
+    strategy_orders[ship] = civilian_agents->submit_delivery(ship, *strategy_source,
+                                                             *strategy_destination, 1);
+    strategy_cancellations.erase(ship);
     strategy_confirming = false;
     strategy_notice.clear();
+}
+
+void Application::cancel_strategy_order() {
+    if (strategy_confirming) {
+        strategy_confirming = false;
+        return;
+    }
+    const auto* receipt = selected_strategy_receipt();
+    if (!receipt || !strategy_ship) return;
+    if (civilian_agents->can_cancel_delivery(receipt->id)) {
+        if (const auto pending = strategy_cancellations.find(*strategy_ship);
+            pending != strategy_cancellations.end() &&
+            civilian_agents->cancellation_receipt(pending->second)->status == sim::CancellationStatus::Queued)
+            return;
+        strategy_cancellations[*strategy_ship] = civilian_agents->cancel_delivery(receipt->id);
+        strategy_notice.clear();
+    } else if (receipt->status == sim::DeliveryStatus::InCargo) {
+        strategy_notice = "Груз уже на борту: отмена недоступна";
+    }
 }
 
 bool Application::handle_strategy_key(sf::Keyboard::Key key) {
@@ -326,6 +361,7 @@ bool Application::handle_strategy_key(sf::Keyboard::Key key) {
         case sf::Keyboard::Right: cycle_strategy_field(2, 1); break;
         case sf::Keyboard::Left: cycle_strategy_field(2, -1); break;
         case sf::Keyboard::Enter: confirm_strategy_order(); break;
+        case sf::Keyboard::Delete: cancel_strategy_order(); break;
         default: break;
     }
     return true;
@@ -341,6 +377,8 @@ bool Application::handle_strategy_click(sf::Vector2f point) {
         if (column < 0.23f) cycle_strategy_field(0, 1);
         else if (column < 0.49f) cycle_strategy_field(1, 1);
         else if (column < 0.76f) cycle_strategy_field(2, 1);
+        else if (const auto* receipt = selected_strategy_receipt(); receipt &&
+                 civilian_agents->can_cancel_delivery(receipt->id)) cancel_strategy_order();
         else confirm_strategy_order();
     }
     return true;
@@ -415,14 +453,16 @@ void Application::draw_strategy_orders() {
     }
     const float action_left = p.left + p.width * stops[3] + margin;
     const float action_width = p.left + p.width - margin - action_left;
-    const auto* receipt = strategy_order ? civilian_agents->delivery_order(*strategy_order) : nullptr;
+    const auto* receipt = selected_strategy_receipt();
+    const bool cancellable = receipt && civilian_agents->can_cancel_delivery(receipt->id);
     const bool waiting = receipt && (receipt->status == sim::DeliveryStatus::Queued ||
         receipt->status == sim::DeliveryStatus::Reserved || receipt->status == sim::DeliveryStatus::InCargo);
-    const bool has_draft = strategy_ship && strategy_source && strategy_destination;
+    const bool has_draft = strategy_ship && strategy_source && strategy_destination &&
+        (strategy_confirming || civilian_agents->can_dispatch(*strategy_ship));
     if (action_width > 0) {
         draw_rect(action_left, p.top + 44.0f * scale, action_width, 42.0f * scale,
-            waiting || !has_draft ? rule_color : strategy_confirming ? amber : ink);
-        label(waiting ? "В работе" : strategy_confirming ? "Подтвердить 1 лот" : "Enter · Отправить 1 лот",
+            cancellable || strategy_confirming ? amber : waiting || !has_draft ? rule_color : ink);
+        label(cancellable ? "Del · Снять приказ" : waiting ? "В работе" : strategy_confirming ? "Подтвердить 1 лот" : "Enter · Отправить 1 лот",
             action_left + margin / 2.0f, 52, action_width - margin, 16, sf::Color(21, 24, 23));
     }
 
@@ -441,10 +481,22 @@ void Application::draw_strategy_orders() {
             case sim::DeliveryStatus::Lost: state = "Груз потерян"; status_color = amber; break;
         }
         if (!strategy_confirming) {
-            status = "№" + std::to_string(*strategy_order) + " · " + state +
+            status = "№" + std::to_string(receipt->id) + " · " + state +
                 " · борт #" + std::to_string(receipt->ship) + " · " +
                 depot_label(receipt->source) + " → " + depot_label(receipt->destination);
             if (!receipt->reason.empty()) status += " · " + receipt->reason;
+        }
+    }
+    if (strategy_ship && !strategy_confirming) {
+        const auto cancellation = strategy_cancellations.find(*strategy_ship);
+        if (cancellation != strategy_cancellations.end()) {
+            const auto* result = civilian_agents->cancellation_receipt(cancellation->second);
+            if (result && result->status == sim::CancellationStatus::Queued)
+                status += " · Отмена ожидает тика";
+            if (result && result->status == sim::CancellationStatus::Denied) {
+                status += " · " + result->reason;
+                status_color = amber;
+            }
         }
     }
     if (!strategy_notice.empty() && !strategy_confirming) {

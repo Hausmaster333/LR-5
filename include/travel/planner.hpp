@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -29,22 +30,41 @@ struct Plan {
     std::vector<Route> routes;
     search::YenStatus outcome{search::YenStatus::InvalidQuery};
     search::YenMetrics metrics{};
+    std::size_t examined{}, resource_rejected{}, resource_edges_filtered{}, cost_rejected{};
 };
 
 inline Plan plan(const Network& net, graph::VertexId from, graph::VertexId to,
     const Profile& profile, Resources available, std::uint64_t revision, std::size_t candidates,
-    search::SearchLimits limits = {}) {
+    search::SearchLimits limits = {}, bool conservative = false) {
+    Plan result;
+    if (!can_pay(available, {})) return result;
+    std::set<std::uint32_t> filtered;
+    bool link_overflow = false;
+    const auto charge = [conservative](Resources use) {
+        return conservative ? conservative_debit(use) : use;
+    };
     auto paths = search::yen(net, from, to, candidates,
         [&](const Link& link) {
-            return TravelModel::estimate(link, profile).value().cost;
+            const auto quote = TravelModel::estimate(link, profile);
+            if (!quote && link.duration_overflow) link_overflow = true;
+            return quote ? quote->cost : std::numeric_limits<double>::quiet_NaN();
         },
         [&](graph::EdgeId id) {
-            return TravelModel::estimate(net.edge(id), profile).has_value();
+            const auto& link = net.edge(id);
+            if (!link.open || !link.allowed) return false;
+            const auto quote = TravelModel::estimate(link, profile);
+            if (quote && !can_pay(available, charge(quote->metrics.use))) {
+                filtered.insert(id.value);
+                return false;
+            }
+            return true;
         }, limits);
-    Plan result;
-    result.outcome = paths.status;
+    result.outcome = paths.status == search::YenStatus::InvalidCost && link_overflow
+        ? search::YenStatus::CostLimitReached : paths.status;
     result.metrics = paths.metrics;
+    result.resource_edges_filtered = filtered.size();
     for (const auto& path : paths.routes) {
+        ++result.examined;
         Route route;
         route.from = from;
         route.to = to;
@@ -55,8 +75,13 @@ inline Plan plan(const Network& net, graph::VertexId from, graph::VertexId to,
         bool feasible = can_pay(available, {});
         for (auto edge : path.path) {
             const auto quote = TravelModel::estimate(net.edge(edge), profile);
-            if (!quote || !can_pay(remaining, quote->metrics.use)
-                || route.duration > std::numeric_limits<Tick>::max() - quote->metrics.duration) {
+            if (!quote || route.duration > std::numeric_limits<Tick>::max() - quote->metrics.duration) {
+                ++result.cost_rejected;
+                feasible = false;
+                break;
+            }
+            if (!debit(remaining, charge(quote->metrics.use))) {
+                ++result.resource_rejected;
                 feasible = false;
                 break;
             }
@@ -77,8 +102,6 @@ inline Plan plan(const Network& net, graph::VertexId from, graph::VertexId to,
             route.duration += quote->metrics.duration;
             route.use.fuel_kg += quote->metrics.use.fuel_kg;
             route.use.energy_j += quote->metrics.use.energy_j;
-            remaining.fuel_kg -= quote->metrics.use.fuel_kg;
-            remaining.energy_j -= quote->metrics.use.energy_j;
         }
         if (feasible && current == to) result.routes.push_back(std::move(route));
     }

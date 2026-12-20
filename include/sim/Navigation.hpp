@@ -11,7 +11,9 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace search { enum class YenStatus; }
@@ -74,12 +76,40 @@ struct Route {
     }
 };
 
+enum class RouteCoverage {
+    NotSearched,
+    Exhausted,
+    SampleLimit,
+    BudgetLimit,
+    Interrupted,
+};
+
+enum class RouteRefusal {
+    None,
+    ResourceLimited,
+    HierarchyInapplicable,
+    HierarchyUnpayable,
+};
+
+struct RouteSearchDiagnostics {
+    std::optional<search::YenStatus> outcome;
+    std::size_t expanded{};
+    std::optional<search::SearchStatus> status;
+    RouteCoverage coverage{RouteCoverage::NotSearched};
+    RouteRefusal refusal{RouteRefusal::None};
+    std::size_t examined{}, resource_rejected{}, resource_edges_filtered{};
+    RouteRefusal hierarchy_refusal{RouteRefusal::None};
+};
+
+const char* route_search_error(const RouteSearchDiagnostics& search);
+
 struct RoutePreviewResult {
     bool success{false};
     std::string error;
     std::vector<Route> routes;
     std::optional<search::SearchStatus> search_status{};
     std::size_t expanded{};
+    RouteSearchDiagnostics search{};
 };
 
 class RouteGraph {
@@ -89,11 +119,14 @@ public:
     void add_edge(const RouteEdge& edge);
 
     std::uint64_t revision() const { return graph_revision; }
+    std::uint64_t topology_revision() const { return topology_generation; }
 
     const std::vector<RouteNode>& nodes() const { return route_nodes; }
     const std::vector<RouteEdge>& edges() const { return route_edges; }
 
     const RouteNode* find_node(std::uint32_t node_id) const;
+    // Диапазон действителен только до изменения топологии.
+    std::span<const graph::EdgeId> outgoing_edges(std::uint32_t node_id) const;
     const RouteEdge* find_edge(graph::EdgeId id) const;
     bool set_edge_snapshot(graph::EdgeId id, bool open, bool allowed, double risk);
     bool set_edge_status(graph::EdgeId id, bool open, bool allowed);
@@ -102,13 +135,12 @@ public:
 private:
     std::vector<RouteNode> route_nodes;
     std::vector<RouteEdge> route_edges;
+    std::vector<std::vector<graph::EdgeId>> outgoing_by_position;
+    std::unordered_map<std::uint32_t, std::size_t> nodes_by_id;
+    std::unordered_map<std::uint32_t, std::size_t> nodes_by_beacon;
     std::uint32_t next_edge_id{};
     std::uint64_t graph_revision{};
-};
-
-struct RouteSearchDiagnostics {
-    std::optional<search::YenStatus> outcome;
-    std::size_t expanded{};
+    std::uint64_t topology_generation{};
 };
 
 class RoutePlanner {
@@ -128,7 +160,8 @@ public:
         travel::Resources available = {std::numeric_limits<double>::max(), std::numeric_limits<double>::max()},
         const std::function<bool(const RouteEdge&)>& allow_edge = {},
         search::SearchLimits limits = {},
-        RouteSearchDiagnostics* diagnostics = nullptr
+        RouteSearchDiagnostics* diagnostics = nullptr,
+        bool conservative = false
     ) const;
 };
 

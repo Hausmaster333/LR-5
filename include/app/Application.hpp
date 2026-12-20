@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <memory>
 #include <random>
@@ -165,6 +166,8 @@ private:
     void refresh_strategy_draft();
     void cycle_strategy_field(unsigned field, int direction);
     void confirm_strategy_order();
+    void cancel_strategy_order();
+    const sim::DeliveryOrder* selected_strategy_receipt() const;
     bool handle_strategy_key(sf::Keyboard::Key key);
     bool handle_strategy_click(sf::Vector2f point);
     bool strategy_confirming{};
@@ -172,7 +175,8 @@ private:
     std::optional<std::uint32_t> strategy_ship;
     std::optional<std::uint32_t> strategy_source;
     std::optional<std::uint32_t> strategy_destination;
-    std::optional<std::uint64_t> strategy_order;
+    std::map<std::uint32_t, std::uint64_t> strategy_orders;
+    std::map<std::uint32_t, std::uint64_t> strategy_cancellations;
     enum class ObserverMode { Off, Sandbox, Strategy };
     ObserverMode observer_mode{ObserverMode::Off};
     std::optional<std::uint32_t> observed_ship;

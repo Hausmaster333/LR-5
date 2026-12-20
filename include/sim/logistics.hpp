@@ -96,6 +96,9 @@ class LogisticsLedger {
         const std::map<std::uint32_t, Depot>& depots() const noexcept { return inventory; }
         std::uint64_t lost() const noexcept { return lost_lots; }
         bool busy(std::uint32_t ship) const noexcept { return committed_ships.contains(ship); }
+        const std::map<std::uint32_t, std::uint64_t>& commitments() const noexcept {
+            return committed_ships;
+        }
 
         const DeliveryOrder* get(std::uint64_t id) const noexcept {
             const auto found = orders.find(id);
@@ -127,21 +130,11 @@ class LogisticsLedger {
                 order.reason = std::move(reason);
         }
 
+        template <class Assign>
+        bool reserve_and_assign(std::uint64_t id, Assign&& assign);
+
         bool reserve(std::uint64_t id) {
-            auto& order = orders.at(id);
-            const auto source = inventory.find(order.source);
-            const auto target = inventory.find(order.destination);
-            if (order.status != DeliveryStatus::Queued || source == inventory.end() ||
-                target == inventory.end() || source == target || !order.amount ||
-                source->second.kind != target->second.kind ||
-                order.amount > source->second.stock - source->second.reserved_out ||
-                order.amount > target->second.capacity - target->second.stock - target->second.reserved_in ||
-                busy(order.ship)) return false;
-            committed_ships.emplace(order.ship, id);
-            source->second.reserved_out += order.amount;
-            target->second.reserved_in += order.amount;
-            order.status = DeliveryStatus::Reserved;
-            return true;
+            return reserve_and_assign(id, [] {});
         }
 
         bool load(std::uint64_t id, std::uint32_t ship, std::uint32_t at) {
@@ -169,6 +162,10 @@ class LogisticsLedger {
 
         bool abort(std::uint64_t id, bool destroyed = false) {
             auto& order = orders.at(id);
+            if (order.status == DeliveryStatus::Queued) {
+                order.status = DeliveryStatus::Cancelled;
+                return true;
+            }
             if (order.status == DeliveryStatus::Reserved) {
                 inventory.at(order.source).reserved_out -= order.amount;
                 order.status = DeliveryStatus::Cancelled;
@@ -185,3 +182,5 @@ class LogisticsLedger {
 };
 
 }
+
+#include "logistics.tpp"

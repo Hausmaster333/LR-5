@@ -84,7 +84,7 @@ int main() {
         !stock.at(demo.source).reserved_out && !stock.at(demo.target).reserved_in && !agents.cargo_lost(),
         "conservation and once-only transfer");
     require(world.active_spacecraft_id_value() == player &&
-        agents.inspect(demo.ship)->control.permit().owner == agents::Controller::Agent,
+        agents.inspect(demo.ship)->permit.owner == agents::Controller::Agent,
         "command never transfers control");
 
     sim::Simulation restricted(871);
@@ -103,7 +103,7 @@ int main() {
     restricted.set_ship_faction(npc,1);
     controller.configure_strategy(1);
     require(controller.add_depot(origin->id,4,8,2,station) &&
-        controller.add_depot(end->id,0,8,4), "station-linked depot fixture");
+        controller.add_depot(end->id,0,8,4,station), "station-linked depot fixture");
     const auto awaiting = controller.submit_delivery(npc,origin->id,end->id,1);
     controller.tick(0);
     require(controller.delivery_order(awaiting)->status == sim::DeliveryStatus::Reserved,
@@ -114,4 +114,31 @@ int main() {
     require(controller.delivery_order(awaiting)->status == sim::DeliveryStatus::Cancelled &&
         controller.depots().at(origin->id).stock == 4 && !controller.depots().at(origin->id).reserved_out &&
         !controller.depots().at(end->id).reserved_in, "pre-pickup access loss releases both reservations");
+
+    restricted.set_station_policy(station, {factions::AccessPolicy::PublicAccess,1});
+    const auto advance = [&] {
+        restricted.step(sim::constants::fixed_time_step,{});
+        controller.tick(restricted.tick());
+    };
+    for (unsigned i = 0; i != 240; ++i) advance();
+    require(controller.can_dispatch(npc) && !controller.complete(npc),
+            "restored permit makes the cancelled ship ready without fictional completion");
+    const auto next = controller.submit_delivery(npc,origin->id,end->id,1);
+    for (unsigned i = 0; i != 120 &&
+         controller.delivery_order(next)->status != sim::DeliveryStatus::InCargo; ++i) advance();
+    require(controller.delivery_order(next)->status == sim::DeliveryStatus::InCargo &&
+        controller.depots().at(origin->id).stock == 3 && controller.depots().at(end->id).reserved_in == 1,
+        "new M8 mission loaded exactly once after pre-pickup cancellation");
+    restricted.set_station_policy(station, {factions::AccessPolicy::Closed,1});
+    for (unsigned i = 0; i != 240; ++i) advance();
+    require(controller.delivery_order(next)->status == sim::DeliveryStatus::InCargo &&
+        controller.depots().at(origin->id).stock == 3 && controller.depots().at(end->id).stock == 0 &&
+        controller.depots().at(end->id).reserved_in == 1, "recipient denial retains onboard cargo and inbound commitment");
+    restricted.set_station_policy(station, {factions::AccessPolicy::PublicAccess,1});
+    for (unsigned i = 0; i != 30'000 &&
+         controller.delivery_order(next)->status != sim::DeliveryStatus::Delivered; ++i) advance();
+    require(controller.delivery_order(next)->status == sim::DeliveryStatus::Delivered &&
+        controller.depots().at(origin->id).stock == 3 && controller.depots().at(end->id).stock == 1 &&
+        !controller.depots().at(origin->id).reserved_out &&
+        !controller.depots().at(end->id).reserved_in, "same ship resumes real delivery after access restoration");
 }

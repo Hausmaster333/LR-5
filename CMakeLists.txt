@@ -159,6 +159,9 @@ add_library(sim_core STATIC
     src/SimulationWeapons.cpp
     src/SimulationWarp.cpp
     src/agent_simulation.cpp
+    src/agent_observation.cpp
+    src/agent_planning.cpp
+    src/agent_execution.cpp
     src/agent_strategy.cpp
     src/SimulationWorld.cpp
     src/simulation_coast.cpp
@@ -184,6 +187,10 @@ if(SIMULATION_BUILD_BENCHMARKS)
     target_link_libraries(populated_world_benchmark PRIVATE sim_core)
     add_executable(hierarchical_navigation_benchmark benchmarks/hierarchical_navigation_benchmark.cpp)
     target_link_libraries(hierarchical_navigation_benchmark PRIVATE sim_core)
+    add_executable(navigation_adapter_benchmark benchmarks/navigation_adapter_benchmark.cpp)
+    target_link_libraries(navigation_adapter_benchmark PRIVATE sim_core)
+    add_executable(mixed_world_benchmark benchmarks/mixed_world_benchmark.cpp)
+    target_link_libraries(mixed_world_benchmark PRIVATE sim_core)
 endif()
 
 if(BUILD_SIMULATOR_UI)
@@ -224,12 +231,16 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME physics_tests COMMAND sim_tests)
     add_library_test(travel_sim_tests sim_core)
+    add_library_test(route_diagnostics_tests sim_core)
     add_library_test(simulation_clock_tests sim_core)
     add_library_test(scaling_sim_tests sim_core)
     add_library_test(scaling_world_tests sim_core)
     add_library_test(hierarchical_navigation_tests sim_core)
+    add_library_test(navigation_index_tests sim_core)
     add_library_test(strategy_logistics_tests sim_core)
+    add_library_test(order_lifecycle_tests sim_core)
     add_library_test(agents_sim_tests sim_core)
+    add_library_test(agent_work_contract_tests sim_core)
     add_library_test(worldgen_sim_tests sim_core)
 
     add_ecs_program(ecs_orbit_tests tests/ecs_orbit_tests.cpp)

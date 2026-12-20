@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 
 namespace sim {
 
@@ -33,33 +34,150 @@ bool AgentSimulation::depot_available(std::uint32_t ship, std::uint32_t beacon) 
 }
 
 bool AgentSimulation::at_depot(const Spacecraft& ship, std::uint32_t beacon) const {
-    const auto* anchor = simulation.find_beacon(beacon);
-    const auto* system = simulation.find_star_system_for_beacon(beacon);
-    return anchor && system && ship.current_system_id == system->id && !ship.warp_drive.active() &&
-        (ship.body.position - anchor->body.position).length() <= anchor->activation_radius;
+    return !ship.warp_drive.active() && in_beacon_zone(ship, beacon);
+}
+
+void AgentSimulation::configure_strategy(factions::FactionId faction) {
+    if (strategy_permission == faction) return;
+    if (strategy_epoch == std::numeric_limits<std::uint64_t>::max())
+        throw std::overflow_error("strategy control epoch exhausted");
+    strategy_permission = faction;
+    ++strategy_epoch;
+}
+
+std::optional<agents::ControlPermit> AgentSimulation::strategy_permit(std::uint32_t ship) const noexcept {
+    if (const auto* agent = runtime.agents().find(ship)) return agent->control.permit();
+    return std::nullopt;
+}
+
+bool AgentSimulation::can_view_dispatch(std::uint32_t id) const {
+    if (!current_session()) return false;
+    const auto* ship = simulation.find_spacecraft(id);
+    return strategy_permission && ship && ship->cargo_capacity_lots &&
+        !ship->engines.empty() && id != simulation.active_spacecraft_id_value() &&
+        simulation.ship_faction(id) == strategy_permission;
 }
 
 bool AgentSimulation::can_dispatch(std::uint32_t id) const {
     const auto* ship = simulation.find_spacecraft(id);
-    if (!strategy_permission || !ship || !ship->alive() || !ship->cargo_capacity_lots || ship->engines.empty() || logistics.busy(id) ||
-        ship->warp_drive.active() || simulation.ship_faction(id) != strategy_permission) return false;
+    if (!can_view_dispatch(id) || !ship->alive() || logistics.busy(id) ||
+        ship->docking_assist || ship->warp_drive.active()) return false;
     const auto* agent = runtime.agents().find(id);
-    if (!agent) return id != simulation.active_spacecraft_id_value();
+    if (!agent) return true;
     const auto& mission = missions.at(id);
     return agent->role == agents::Role::Cargo && agent->control.permit().owner == agents::Controller::Agent &&
-        complete(id) && !mission.pending && !mission.service_ticket;
+        (mission.work_retired || complete(id)) && !mission.pending && !mission.service_ticket;
+}
+
+bool AgentSimulation::delivery_loaded(const Mission& mission) const {
+    if (!mission.delivery) return mission.loaded;
+    const auto* order = logistics.get(*mission.delivery);
+    return order && order->status == DeliveryStatus::InCargo;
+}
+
+void AgentSimulation::finish_delivery_mission(std::uint32_t ship, bool confirm_current_effect) {
+    auto& mission = missions.at(ship);
+    if (!mission.delivery) return;
+    auto* agent = runtime.agents().find(ship);
+    if (!agent) return;
+    auto* object = simulation.find_spacecraft(ship);
+    mission.work_retired = true;
+    mission.delivery.reset();
+    mission.strategy_route.reset();
+    mission.logistics_access.reset();
+    mission.loaded = false;
+    ++mission.revision;
+    agent->goal.reset();
+    agent->retry.needs_plan = true;
+    if (mission.pending && mission.pending->action.kind == agents::ActionKind::Travel) {
+        const auto phase = object ? object->warp_drive.state : WarpState::Idle;
+        if (phase == WarpState::Preparing || phase == WarpState::Opening) {
+            // До допуска заявка принадлежит прежнему заказу. Принятый транзит не трогаем.
+            simulation.cancel_warp_route_for_ship(ship);
+        }
+        if (mission.approach_started || (object && object->warp_drive.active())) {
+            agent->plan.request_replan();
+            return;
+        }
+        report(ship, mission, agents::ActionOutcome::Cancelled);
+    }
+    if (mission.pending) {
+        // Уже принятый независимый сервис подтверждается обычным путём.
+        agent->plan.request_replan();
+    } else if (!confirm_current_effect) {
+        agent->plan.reset();
+    }
 }
 
 std::uint64_t AgentSimulation::submit_delivery(std::uint32_t ship, std::uint32_t source,
                                               std::uint32_t destination, std::uint64_t amount) {
-    const auto id = logistics.submit(ship, source, destination, amount, strategy_permission);
+    require_current_session();
+    strategy_queue.push_back({0, strategy_permit(ship), strategy_epoch});
     try {
-        strategy_queue.push_back(id);
+        const auto id = logistics.submit(ship, source, destination, amount, strategy_permission);
+        strategy_queue.back().id = id;
+        return id;
     } catch (...) {
-        logistics.deny(id, "Не удалось поставить приказ в очередь");
+        strategy_queue.pop_back();
         throw;
     }
-    return id;
+}
+
+const CancellationReceipt* AgentSimulation::cancellation_receipt(std::uint64_t id) const noexcept {
+    const auto found = cancellation_receipts.find(id);
+    return found == cancellation_receipts.end() ? nullptr : &found->second;
+}
+
+bool AgentSimulation::can_cancel_delivery(std::uint64_t id) const {
+    const auto* order = logistics.get(id);
+    if (!order || !can_view_dispatch(order->ship) || order->authority != strategy_permission ||
+        (order->status != DeliveryStatus::Queued && order->status != DeliveryStatus::Reserved)) return false;
+    const auto permit = strategy_permit(order->ship);
+    return !permit || permit->owner == agents::Controller::Agent;
+}
+
+std::uint64_t AgentSimulation::cancel_delivery(std::uint64_t order) {
+    require_current_session();
+    if (next_cancellation == std::numeric_limits<std::uint64_t>::max())
+        throw std::overflow_error("strategy cancellation identity exhausted");
+    const auto id = next_cancellation + 1;
+    const auto* saved = logistics.get(order);
+    cancellation_receipts.emplace(id, CancellationReceipt{order, CancellationStatus::Queued, {}});
+    try {
+        cancellation_queue.push_back({id, strategy_permission,
+            saved ? strategy_permit(saved->ship) : std::nullopt, strategy_epoch});
+    } catch (...) {
+        cancellation_receipts.erase(id);
+        throw;
+    }
+    return next_cancellation = id;
+}
+
+void AgentSimulation::apply_cancellation_commands() {
+    while (!cancellation_queue.empty()) {
+        const auto intent = cancellation_queue.front();
+        cancellation_queue.pop_front();
+        auto& receipt = cancellation_receipts.at(intent.id);
+        const auto* order = logistics.get(receipt.order);
+        if (!order || !intent.authority || intent.authority != strategy_permission ||
+            intent.epoch != strategy_epoch ||
+            order->authority != intent.authority || simulation.ship_faction(order->ship) != intent.authority ||
+            order->ship == simulation.active_spacecraft_id_value() ||
+            intent.permit != strategy_permit(order->ship) ||
+            (intent.permit && intent.permit->owner != agents::Controller::Agent)) {
+            receipt.reason = "Нет полномочий отменить этот приказ";
+            receipt.status = CancellationStatus::Denied;
+        } else if (order->status == DeliveryStatus::Queued || order->status == DeliveryStatus::Reserved) {
+            const bool had_mission = order->status == DeliveryStatus::Reserved;
+            logistics.abort(order->id);
+            if (had_mission) finish_delivery_mission(order->ship);
+            receipt.status = CancellationStatus::Applied;
+        } else {
+            receipt.reason = order->status == DeliveryStatus::InCargo ?
+                "Груз на борту: обычная отмена недоступна" : "Приказ уже завершён";
+            receipt.status = CancellationStatus::Denied;
+        }
+    }
 }
 
 void AgentSimulation::assign_delivery_task(const DeliveryOrder& order, std::uint32_t start, Route witness) {
@@ -71,30 +189,61 @@ void AgentSimulation::assign_delivery_task(const DeliveryOrder& order, std::uint
     if (auto* agent = runtime.agents().find(order.ship)) {
         Mission replacement{};
         replacement.task = std::move(task);
-        replacement.current_beacon = start;
+        replacement.route_anchor = start;
         replacement.delivery = order.id;
         replacement.strategy_route = std::move(witness);
+        awaken(order.ship);
+        static_assert(std::is_nothrow_move_assignable_v<Mission>);
         missions.at(order.ship) = std::move(replacement);
-        agent->plan = {};
+        agent->plan.reset();
         agent->goal.reset();
         agent->retry = {};
         agent->last_plan_status.reset();
-        awaken(order.ship);
     } else {
-        if (!assign(order.ship, std::move(task), start)) throw std::logic_error("strategy agent setup failed");
+        try {
+            if (!assign(order.ship, std::move(task), start))
+                throw std::logic_error("strategy agent setup failed");
+        } catch (...) {
+            // Новый агент ещё не участвует ни в одном обходе этого тика.
+            runtime.agents().erase(order.ship);
+            missions.erase(order.ship);
+            awake.erase(order.ship);
+            throw;
+        }
         auto& mission = missions.at(order.ship);
         mission.delivery = order.id;
         mission.strategy_route = std::move(witness);
     }
 }
 
+void AgentSimulation::reconcile_delivery_commitments() {
+    const auto& commitments = logistics.commitments();
+    for (auto current = commitments.begin(); current != commitments.end();) {
+        const auto [ship, id] = *current++;
+        const auto* body = simulation.find_spacecraft(ship);
+        const auto& order = *logistics.get(id);
+        const bool destroyed = !body || !body->alive();
+        const bool access_lost = order.status == DeliveryStatus::Reserved &&
+            (!depot_available(ship, order.source) || !depot_available(ship, order.destination));
+        if ((destroyed || access_lost) && logistics.abort(id, destroyed))
+            finish_delivery_mission(ship);
+    }
+}
+
 void AgentSimulation::apply_strategy_commands() {
     // Один приказ на границе тика (до двух плеч); очередь сохраняет порядок выдачи.
+    reconcile_delivery_commitments();
+    apply_cancellation_commands();
+    while (!strategy_queue.empty() &&
+           logistics.get(strategy_queue.front().id)->status != DeliveryStatus::Queued)
+        strategy_queue.pop_front();
     if (strategy_queue.empty()) return;
-    const auto id = strategy_queue.front();
+    const auto intent = strategy_queue.front();
+    const auto id = intent.id;
     strategy_queue.pop_front();
     const auto& order = *logistics.get(id);
-    if (!strategy_permission || order.authority != strategy_permission || !can_dispatch(order.ship)) {
+    if (!strategy_permission || order.authority != strategy_permission || intent.epoch != strategy_epoch || intent.permit != strategy_permit(order.ship) ||
+        !can_dispatch(order.ship)) {
         logistics.deny(id, "Нет полномочий или корабль занят");
         return;
     }
@@ -104,6 +253,10 @@ void AgentSimulation::apply_strategy_commands() {
         return;
     }
     const auto* ship = simulation.find_spacecraft(order.ship);
+    if (critical_for_service(*ship)) {
+        logistics.deny(id, "Сначала нужен сервис; груз не забронирован");
+        return;
+    }
     if (order.amount > ship->cargo_capacity_lots) {
         logistics.deny(id, "Груз превышает ёмкость корабля");
         return;
@@ -143,14 +296,10 @@ void AgentSimulation::apply_strategy_commands() {
             return;
         }
         for (const auto& leg : deadhead.routes.front().legs) {
-            const travel::Resources debit{std::ceil(leg.quote.metrics.use.fuel_kg),
-                                         std::ceil(leg.quote.metrics.use.energy_j)};
-            if (!travel::can_pay(remaining,debit)) {
+            if (!travel::debit(remaining, travel::conservative_debit(leg.quote.metrics.use))) {
                 logistics.deny(id, "Не хватает ресурса на подлёт к погрузке");
                 return;
             }
-            remaining.fuel_kg -= debit.fuel_kg;
-            remaining.energy_j -= debit.energy_j;
         }
     }
     const auto route = simulation.preview_hierarchical_for_ship(order.ship, order.source,
@@ -159,14 +308,15 @@ void AgentSimulation::apply_strategy_commands() {
         logistics.deny(id, route.error);
         return;
     }
-    if (!logistics.reserve(id)) {
-        logistics.deny(id, "Недостаточно товара или свободной ёмкости");
-        return;
-    }
+    std::string assignment_failed = "Не удалось назначить работу; груз не забронирован";
     try {
-        assign_delivery_task(order, start, route.routes.front());
+        if (!logistics.reserve_and_assign(id, [&] {
+            assign_delivery_task(order, start, route.routes.front());
+        })) {
+            logistics.deny(id, "Несовместимый груз, недостаточно товара или свободной ёмкости");
+        }
     } catch (...) {
-        logistics.abort(id);
+        logistics.deny(id, std::move(assignment_failed));
         throw;
     }
 }

@@ -85,6 +85,7 @@ void Application::draw_civilian_inspector() {
         if (!record->action) return "нет активного действия";
         switch (*record->action) {
             case agents::ActionKind::Travel: return "перелёт / подлёт";
+            case agents::ActionKind::Approach: return "Подлёт";
             case agents::ActionKind::Dock: return "очередь / стыковка";
             case agents::ActionKind::Refuel: return "заправка";
             case agents::ActionKind::Repair: return "ремонт";
@@ -192,8 +193,20 @@ sf::Color Application::body_color(const sim::RgbColor& color, sf::Uint8 alpha) c
 
 // Рисует направленный эффект текущего варп-прыжка
 void Application::draw_warp_effects() {
+    // Полёт пилота показывается в координатах окна, а не в последней сцене.
+    const auto& pilot = simulation_state.active_spacecraft();
+    if (pilot.warp_drive.state == sim::WarpState::Transit && observer_mode == ObserverMode::Off &&
+        camera.mode == CameraMode::FollowShip) {
+        const auto center = screen_center();
+        const auto fraction = static_cast<float>(pilot.warp_drive.transit_progress_at(simulation_state.tick()));
+        const sf::Vertex streaks[]{
+            sf::Vertex({center.x - 78.0f, center.y + 13.0f}, sf::Color(220, 217, 204, 100)),
+            sf::Vertex({center.x - 78.0f + 156.0f * fraction, center.y + 13.0f}, sf::Color(238, 233, 218))
+        };
+        window.draw(streaks, 2, sf::Lines);
+    }
     for (const sim::Spacecraft& ship : simulation_state.spacecrafts()) {
-        if (ship.current_system_id != camera.viewed_system_id) {
+        if (!ship.physically_present_in(camera.viewed_system_id)) {
             continue;
         }
 
@@ -546,7 +559,7 @@ void Application::draw_debug_entity_colliders() {
     const std::uint32_t system_id = camera.viewed_system_id;
 
     for (const sim::Spacecraft& ship : simulation_state.spacecrafts()) {
-        if (ship.current_system_id != system_id) {
+        if (!ship.physically_present_in(system_id)) {
             continue;
         }
 
@@ -661,7 +674,8 @@ void Application::draw_debug_velocity_vectors() {
     std::optional<sim::Vec2> position;
     std::optional<sim::Vec2> velocity;
 
-    if (camera.mode == CameraMode::FollowShip) {
+    if (camera.mode == CameraMode::FollowShip &&
+        simulation_state.active_spacecraft().physically_present_in(camera.viewed_system_id)) {
         position = simulation_state.active_spacecraft().body.position;
         velocity = simulation_state.active_spacecraft().body.velocity;
     } else if (camera.mode == CameraMode::FollowMissile
@@ -972,7 +986,7 @@ void Application::draw_engine_effects(const sim::Spacecraft& ship) {
 // Рисует корабли и башни
 void Application::draw_spacecrafts() {
     for (const auto& ship : simulation_state.spacecrafts()) {
-        if (ship.current_system_id != camera.viewed_system_id) {
+        if (!ship.physically_present_in(camera.viewed_system_id)) {
             continue;
         }
 

@@ -31,7 +31,7 @@ void cargo() {
             "assignment refused");
     bool took_control = false;
     bool returned = false;
-    const auto original = agents.inspect(ship_id)->control.permit();
+    const auto original = agents.inspect(ship_id)->permit;
     for (travel::Tick tick = 0; tick < 36000 && !agents.complete(ship_id); ++tick) {
         if (ship.warp_drive.state == sim::WarpState::Transit && !took_control) {
             require(agents.request_control(ship_id, agents::Controller::Player), "request player control");
@@ -44,13 +44,13 @@ void cargo() {
         }
         agents.tick(tick);
         if (took_control && !returned) {
-            require(agents.inspect(ship_id)->control.permit().owner == agents::Controller::Player,
+            require(agents.inspect(ship_id)->permit.owner == agents::Controller::Player,
                 "player did not get ownership at tick boundary");
         }
         world.step(sim::constants::fixed_time_step, {});
     }
     require(agents.complete(ship_id) && took_control && returned, "cargo did not arrive via the simulator");
-    require(!agents.inspect(ship_id)->control.allows(original), "stale controller epoch should be invalid");
+    require(agents.inspect(ship_id)->permit != original, "stale controller epoch should be invalid");
     require(world.find_spacecraft(ship_id)->warp_energy_j < 1.0e9, "no real travel debit");
 }
 
@@ -246,7 +246,7 @@ void station_repair_and_queue() {
         && world.find_spacecraft(first_id)->docked(), "revocation closes new dock, not existing mooring");
     require(agents.request_control(first_id, agents::Controller::Player), "take control for explicit undock");
     agents.tick(++tick);
-    const auto permit = agents.inspect(first_id)->control.permit();
+    const auto permit = agents.inspect(first_id)->permit;
     require(agents.manual_docking(first_id, permit), "queue manual release of the physical port");
     agents.tick(++tick);
     world.step(sim::constants::fixed_time_step, {});

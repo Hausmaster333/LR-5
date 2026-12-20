@@ -157,7 +157,7 @@ void Application::confirm_pending_route() {
     }
 
     const auto ship = simulation_state.active_spacecraft_id_value();
-    const auto* agent = civilian_agents ? civilian_agents->inspect(ship) : nullptr;
+    const auto agent = civilian_agents ? civilian_agents->inspect(ship) : std::nullopt;
     const auto& route = pending_routes[selected_pending_route];
     for (std::size_t index = 0; index < route.legs.size(); ++index) {
         if (route.implicit_at(index)) continue;
@@ -171,7 +171,7 @@ void Application::confirm_pending_route() {
         show_status(navigation_refusal);
         return;
     }
-    const auto result = agent ? civilian_agents->manual_travel(ship, agent->control.permit(), route)
+    const auto result = agent ? civilian_agents->manual_travel(ship, agent->permit, route)
         : simulation_state.start_warp_route(route);
 
     if (!result.success) {
@@ -236,8 +236,8 @@ void Application::handle_key(sf::Keyboard::Key key) {
     if (handle_observer_key(key) || handle_navigation_key(key)) return;
     if (civilian_agents && key == sf::Keyboard::F8) {
         const auto ship = simulation_state.active_spacecraft_id_value();
-        if (const auto* agent = civilian_agents->inspect(ship)) {
-            const auto next = agent->control.permit().owner == agents::Controller::Player
+        if (const auto agent = civilian_agents->inspect(ship)) {
+            const auto next = agent->permit.owner == agents::Controller::Player
                 ? agents::Controller::Agent : agents::Controller::Player;
             if (civilian_agents->request_control(ship, next)) {
                 clear_route_preview();
@@ -252,8 +252,8 @@ void Application::handle_key(sf::Keyboard::Key key) {
     }
     if (civilian_agents && key == sf::Keyboard::F) {
         const auto ship = simulation_state.active_spacecraft_id_value();
-        if (const auto* agent = civilian_agents->inspect(ship)) {
-            const auto queued = civilian_agents->manual_docking(ship, agent->control.permit());
+        if (const auto agent = civilian_agents->inspect(ship)) {
+            const auto queued = civilian_agents->manual_docking(ship, agent->permit);
             show_status(queued ? "Команда стыковки поставлена в очередь" :
                 "Управление кораблём у агента: F8 для передачи");
             return;

@@ -8,6 +8,8 @@ bool Application::start_strategy_session() {
     auto controller = std::make_unique<sim::AgentSimulation>(simulation_state,
         sim::CivilianSchedule{24, true, true});
     const auto demo = sim::create_strategy_scenario(simulation_state, *controller);
+    strategy_orders.clear();
+    strategy_cancellations.clear();
     strategy_ship = demo.ship;
     strategy_source = demo.source;
     strategy_destination = demo.target;
@@ -37,12 +39,42 @@ int Application::run_strategy_demo() {
         }
     }
     if (!shortcut) return 1;
+    const auto extra = std::ranges::find_if(simulation_state.spacecrafts(), [&](const auto& vessel) {
+        return vessel.id != pilot && vessel.id != cargo && !vessel.engines.empty();
+    });
+    if (extra == simulation_state.spacecrafts().end()) return 1;
+    const auto second_ship = extra->id;
+    simulation_state.find_spacecraft(second_ship)->cargo_capacity_lots = 1;
+    simulation_state.set_ship_faction(second_ship, 1);
     handle_observer_key(sf::Keyboard::F7);
+    handle_observer_key(sf::Keyboard::Enter);
+    if (!strategy_confirming) return 1;
+    handle_observer_key(sf::Keyboard::Escape);
+    if (strategy_confirming || selected_strategy_receipt() ||
+        civilian_agents->depots().at(source).reserved_out != 0) return 1;
+    handle_observer_key(sf::Keyboard::Tab);
+    if (strategy_ship != second_ship || selected_strategy_receipt()) return 1;
+    handle_observer_key(sf::Keyboard::Tab);
+    if (strategy_ship != cargo) return 1;
     handle_observer_key(sf::Keyboard::Enter);
     render();
     handle_observer_key(sf::Keyboard::Enter);
-    if (!strategy_order) return 1;
-    const auto order = *strategy_order;
+    const auto* draft_order = selected_strategy_receipt();
+    if (!draft_order || draft_order->status != sim::DeliveryStatus::Queued) return 1;
+    const auto cancelled = draft_order->id;
+    handle_observer_key(sf::Keyboard::Delete);
+    if (civilian_agents->delivery_order(cancelled)->status != sim::DeliveryStatus::Queued ||
+        civilian_agents->depots().at(source).reserved_out != 0) return 1;
+    civilian_agents->tick(simulation_state.tick());
+    simulation_state.step(sim::constants::fixed_time_step,{});
+    if (civilian_agents->delivery_order(cancelled)->status != sim::DeliveryStatus::Cancelled)
+        return 1;
+    handle_observer_key(sf::Keyboard::Enter);
+    handle_observer_key(sf::Keyboard::Enter);
+    const auto* receipt = selected_strategy_receipt();
+    if (!receipt || receipt->id == cancelled || receipt->status != sim::DeliveryStatus::Queued)
+        return 1;
+    const auto order = receipt->id;
     bool closed = false, sandbox_seen = false, ship_seen = false, remote_seen = false;
     bool detour = false;
     while (simulation_state.tick() < 18'000 &&
@@ -86,9 +118,9 @@ int Application::run_strategy_demo() {
     const bool delivered = civilian_agents->delivery_order(order)->status == sim::DeliveryStatus::Delivered;
     const bool conserved = depots.at(source).stock == 15 && depots.at(target).stock == 1;
     const bool controller_preserved = pilot == simulation_state.active_spacecraft_id_value() &&
-        civilian_agents->inspect(cargo)->control.permit().owner == agents::Controller::Agent;
+        civilian_agents->inspect(cargo)->permit.owner == agents::Controller::Agent;
     const bool other_mission = std::ranges::any_of(simulation_state.spacecrafts(), [&](const auto& ship) {
-        const auto* actor = civilian_agents->inspect(ship.id);
+        const auto actor = civilian_agents->inspect(ship.id);
         return actor && actor->role == agents::Role::Scout && civilian_agents->complete(ship.id);
     });
     std::cout << "Strategy demo: delivered=" << delivered << ", detour=" << detour

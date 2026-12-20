@@ -1,7 +1,6 @@
 #pragma once
 
 #include "factions/influence.hpp"
-#include <map>
 
 #include "sim/Entities.hpp"
 #include "sim/event_scheduler.hpp"
@@ -11,9 +10,11 @@
 #include <map>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <random>
 #include <set>
+#include <unordered_map>
 #include <vector>
 
 namespace worldgen { struct World; }
@@ -29,6 +30,7 @@ public:
     Simulation(std::uint32_t seed = 42);
 
     void reset(std::uint32_t seed); // Сброс симуляции
+    std::uint64_t session_generation() const noexcept { return session_generation_value; }
     bool queue_civilian_acceleration(std::uint32_t ship_id, Vec2 acceleration, double reserve);
     void step(double time_step, const ControlState& controls); // Шаг симуляции
     FireResult try_fire(WeaponType type); // Применяет выбранный класс оружия активного корабля.
@@ -135,6 +137,7 @@ public:
     RoutePreviewResult preview_hybrid_warp(std::uint32_t target, worldgen::HybridProfile profile) const;
     bool set_warp_edge_status(graph::EdgeId id, bool open, bool allowed);
     bool cancel_warp_route();
+    bool cancel_warp_route_for_ship(std::uint32_t ship_id);
     const Route* active_route() const;
     const NavigationBeacon* find_beacon(std::uint32_t beacon_id) const;
     const StarSystem* find_star_system(std::uint32_t system_id) const;
@@ -152,7 +155,8 @@ public:
     RoutePreviewResult preview_known_routes_for_ship(
         std::uint32_t ship_id, std::uint32_t source_beacon_id, std::uint32_t target_beacon_id,
         const RouteGraph& known, travel::Resources resources,
-        RouteCostMode mode = RouteCostMode::Balanced, search::SearchLimits limits = {}
+        RouteCostMode mode = RouteCostMode::Balanced, search::SearchLimits limits = {},
+        std::size_t maximum_routes = 3, bool conservative = false
     ) const;
 
     RoutePreviewResult preview_known_hybrid_for_ship(
@@ -381,9 +385,18 @@ private:
         const RouteGraph* knowledge = nullptr, std::optional<travel::Resources> available = {},
         search::SearchLimits limits = {.max_expansions = 20000}) const;
     std::optional<worldgen::FreeWarpLeg> free_warp_quote(
-        const Spacecraft& ship, std::uint32_t from, std::uint32_t to, worldgen::FreeWarpProfile profile) const;
+        const Spacecraft& ship, std::uint32_t from, std::uint32_t to, worldgen::FreeWarpProfile profile,
+        std::optional<travel::Resources> available = {}) const;
     bool route_edge_available(const RouteEdge& edge) const;
     void validate_world() const;
+    struct WarpAdmission {
+        WarpIssue issue{WarpIssue::None};
+        std::optional<travel::Quote> quote;
+        std::uint32_t gate{};
+    };
+    WarpAdmission check_warp_admission(const Spacecraft& ship, const Route& route, std::size_t leg,
+        bool departure_only = false) const;
+    bool warp_exit_clear(const Spacecraft& ship, const StarSystem& system, Vec2 exit, double angle) const;
     bool execute_warp_segment(Spacecraft& ship);
 
     void push_event(
@@ -396,6 +409,7 @@ private:
 
     std::uint32_t next_id();
 
+    std::uint64_t session_generation_value{};
     std::uint32_t seed_value{42}; // Seed текущей симуляции
     bool replenish_station_fields{};
     std::map<std::uint32_t, std::mt19937> asteroid_streams;
@@ -424,7 +438,26 @@ private:
     double simulation_time{0.0}; // с
     double last_time_step{constants::fixed_time_step}; // Последний физический шаг, с
     int score_value{0};
+    struct SystemPosition {
+        std::size_t galaxy;
+        std::size_t system;
+    };
+
+    struct BeaconPosition {
+        SystemPosition system;
+        std::size_t beacon;
+    };
+
+    struct WorldLookup {
+        std::unordered_map<std::uint32_t, SystemPosition> systems;
+        std::unordered_map<std::uint32_t, BeaconPosition> beacons;
+    };
+
+    // Храним позиции, а не указатели во вложенные векторы мира.
+    static WorldLookup build_world_lookup(const Universe& universe);
+    const StarSystem& system_at(SystemPosition position) const;
     Universe universe_state;
+    WorldLookup world_lookup;
     OrbitalMotionSystem orbital_motion;
     RoutePlanner route_planner;
     std::vector<Spacecraft> spacecraft_list;

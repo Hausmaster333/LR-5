@@ -46,7 +46,11 @@ void Application::draw_pilot_ui() {
             default: break;
         }
         warp_status = std::string("Варп: ") + warp_state_name(warp.state);
-        if (duration > 0.0) warp_status += "  " + fixed(percent(warp.state_timer, duration) * 100.0, 0) + "%";
+        if (duration > 0.0) {
+            const auto progress = warp.state == sim::WarpState::Transit
+                ? warp.transit_progress_at(simulation_state.tick()) : percent(warp.state_timer, duration);
+            warp_status += "  " + fixed(progress * 100.0, 0) + "%";
+        }
         warp_color = accent;
     }
     switch (warp.issue) {
@@ -65,7 +69,9 @@ void Application::draw_pilot_ui() {
     std::string dock_status = "Нет совместимого свободного порта";
     std::string dock_guidance;
     sf::Color dock_color = muted;
-    if (ship.docked()) {
+    if (!ship.physically_present()) {
+        dock_status.clear();
+    } else if (ship.docked()) {
         dock_status = "Стыковка завершена  ·  F отстыковаться";
         dock_color = ready;
     } else if (docking.has_port) {

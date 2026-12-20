@@ -1,6 +1,7 @@
 #pragma once
 
 #include <agents/runtime.hpp>
+#include <agents/approach.hpp>
 #include <agents/station_service.hpp>
 #include <sim/Simulation.hpp>
 #include <sim/hierarchical_navigation.hpp>
@@ -31,6 +32,24 @@ struct CivilianService {
     std::uint64_t repairs;
 };
 
+struct CivilianAgentView {
+    agents::Role role;
+    agents::ControlPermit permit;
+    std::optional<std::uint32_t> goal;
+};
+
+enum class CancellationStatus {
+    Queued,
+    Applied,
+    Denied
+};
+
+struct CancellationReceipt {
+    std::uint64_t order;
+    CancellationStatus status{CancellationStatus::Queued};
+    std::string reason;
+};
+
 struct CivilianInspection {
     std::uint32_t ship;
     agents::Role role;
@@ -44,6 +63,7 @@ struct CivilianInspection {
     std::size_t contacts;
     std::size_t surveyed;
     WarpIssue refusal;
+    agents::ObservationStatus observation = agents::ObservationStatus::Valid;
 
     bool operator==(const CivilianInspection&) const = default;
 };
@@ -83,15 +103,30 @@ class AgentSimulation final : private agents::AgentDomain {
             std::uint64_t observed_at;
         };
 
+        struct WorkReadiness {
+            std::vector<std::uint32_t> reachable_points;
+            std::vector<std::uint32_t> present_points;
+            std::uint64_t fuel;
+            std::uint64_t energy;
+            std::uint64_t integrity;
+            bool engines;
+
+            bool operator==(const WorkReadiness&) const = default;
+        };
+
         struct Mission {
             CivilianTask task;
+            std::optional<WorkReadiness> readiness;
+            std::optional<std::uint64_t> published_topology;
             std::optional<std::uint64_t> delivery;
             std::optional<Route> strategy_route;
             std::optional<bool> logistics_access;
-            std::uint32_t current_beacon;
+            std::uint32_t route_anchor{};
             bool loaded{};
+            bool work_retired{};
             std::vector<std::uint32_t> visited;
             std::vector<agents::Contact> contacts;
+            agents::ObservationStatus observation = agents::ObservationStatus::Valid;
             std::vector<std::uint32_t> blocked_objectives;
             std::map<std::uint32_t, ServiceNotice> known_services;
             std::map<std::uint32_t, std::pair<bool, double>> known_edge_policy;
@@ -120,12 +155,37 @@ class AgentSimulation final : private agents::AgentDomain {
         };
 
         Simulation& simulation;
+        const std::uint64_t bound_session;
+        bool current_session() const noexcept { return simulation.session_generation() == bound_session; }
+        void require_current_session() const;
         LogisticsLedger logistics;
         HierarchicalNavigation strategic_navigation;
         std::optional<factions::FactionId> strategy_permission;
-        std::deque<std::uint64_t> strategy_queue;
+        std::uint64_t strategy_epoch{};
+        struct StrategyIntent {
+            std::uint64_t id;
+            std::optional<agents::ControlPermit> permit;
+            std::uint64_t epoch;
+        };
+
+        struct CancellationIntent {
+            std::uint64_t id;
+            std::optional<factions::FactionId> authority;
+            std::optional<agents::ControlPermit> permit;
+            std::uint64_t epoch;
+        };
+
+        std::deque<StrategyIntent> strategy_queue;
+        std::deque<CancellationIntent> cancellation_queue;
+        std::map<std::uint64_t, CancellationReceipt> cancellation_receipts;
+        std::uint64_t next_cancellation{};
         std::map<std::uint32_t, std::uint32_t> depot_stations;
         void apply_strategy_commands();
+        void apply_cancellation_commands();
+        void reconcile_delivery_commitments();
+        std::optional<agents::ControlPermit> strategy_permit(std::uint32_t ship) const noexcept;
+        bool delivery_loaded(const Mission& mission) const;
+        void finish_delivery_mission(std::uint32_t ship, bool confirm_current_effect = false);
         bool depot_available(std::uint32_t ship, std::uint32_t beacon) const;
         bool at_depot(const Spacecraft& ship, std::uint32_t beacon) const;
         void assign_delivery_task(const DeliveryOrder& order, std::uint32_t start, Route witness);
@@ -164,6 +224,10 @@ class AgentSimulation final : private agents::AgentDomain {
         RouteGraph knowledge_graph(const agents::AgentRecord& agent, bool reserve) const;
         void learn_refusal(std::uint32_t ship, Mission& mission, WarpIssue issue);
         bool start_segment(std::uint32_t ship, Mission& mission, std::size_t& budget);
+        bool in_beacon_zone(const Spacecraft& ship, std::uint32_t beacon) const;
+        bool at_work_point(const Spacecraft& ship, const Mission& mission, std::uint32_t beacon) const;
+        agents::ApproachStatus approach_to_beacon(std::uint32_t ship, Mission& mission, std::uint32_t beacon);
+        static bool critical_for_service(const Spacecraft& ship) noexcept;
         bool request_service(const Spacecraft& ship, Mission& mission, std::uint32_t station,
             agents::ServiceKind kind);
         void apply_pending(std::uint32_t ship, Mission& mission);
@@ -171,17 +235,21 @@ class AgentSimulation final : private agents::AgentDomain {
 
     public:
         explicit AgentSimulation(Simulation& world, CivilianSchedule settings = {})
-            : simulation(world), schedule(settings) {}
+            : simulation(world), bound_session(world.session_generation()), schedule(settings) {}
         CivilianDetail detail(std::uint32_t ship) const;
         CivilianScheduleStats stats() const noexcept { return schedule_stats; }
         bool assign(std::uint32_t ship, CivilianTask task, std::uint32_t current_beacon);
-        void configure_strategy(factions::FactionId faction) { strategy_permission = faction; }
+        void configure_strategy(factions::FactionId faction);
         std::optional<factions::FactionId> strategy_faction() const noexcept { return strategy_permission; }
         bool add_depot(std::uint32_t beacon, std::uint64_t stock, std::uint64_t capacity,
                        std::uint64_t desired, std::uint32_t station = 0,
                        CargoKind kind = CargoKind::Materials);
         const std::map<std::uint32_t, Depot>& depots() const noexcept { return logistics.depots(); }
+        bool can_view_dispatch(std::uint32_t ship) const;
         bool can_dispatch(std::uint32_t ship) const;
+        bool can_cancel_delivery(std::uint64_t order) const;
+        std::uint64_t cancel_delivery(std::uint64_t order);
+        const CancellationReceipt* cancellation_receipt(std::uint64_t id) const noexcept;
         std::uint64_t submit_delivery(std::uint32_t ship, std::uint32_t source,
                                       std::uint32_t destination, std::uint64_t amount);
         const DeliveryOrder* delivery_order(std::uint64_t id) const noexcept { return logistics.get(id); }
@@ -195,9 +263,9 @@ class AgentSimulation final : private agents::AgentDomain {
         WarpCommandResult manual_travel(std::uint32_t ship, agents::ControlPermit permit, const Route& route);
         bool manual_docking(std::uint32_t ship, agents::ControlPermit permit);
         bool cancel_service(std::uint32_t ship);
-        std::optional<CivilianInspection> inspection(std::uint32_t ship);
+        std::optional<CivilianInspection> inspection(std::uint32_t ship) const;
         const std::deque<CivilianLogEntry>& trace() const noexcept { return journal; }
-        agents::AgentRecord* inspect(std::uint32_t ship) noexcept { return runtime.agents().find(ship); }
+        std::optional<CivilianAgentView> inspect(std::uint32_t ship) const noexcept;
 };
 
 }

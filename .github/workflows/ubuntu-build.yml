@@ -35,3 +35,13 @@ jobs:
 
       - name: Smoke test executable
         run: timeout 3s xvfb-run -a ./dist-ubuntu/space_sim || test $? -eq 124
+
+      - name: Installed integrated scenarios
+        working-directory: dist-ubuntu
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 180s xvfb-run -a ./space_sim --strategy-demo | tee strategy-smoke.log
+          grep -Eq 'Strategy demo: delivered=1, detour=1, remote=1, sandbox=1, ship=1, one_debit=1, same_controller=1, scout=1' strategy-smoke.log
+          timeout 180s xvfb-run -a ./space_sim --agents-session-smoke | tee agents-smoke.log
+          grep -Eq 'Agents session: cargo=1, scout=1, handoff=1' agents-smoke.log
