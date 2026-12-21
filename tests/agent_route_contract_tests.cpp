@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "gate_fixture.hpp"
 #include <sim/agents/agent_simulation.hpp>
 #include <iostream>
@@ -18,9 +19,6 @@ struct AgentRouteTestAccess {
                 return id;
         throw std::runtime_error("no arc");
     }
-    static sim::RouteEdge &edit(GateFixture &f, unsigned a, unsigned b) {
-        return const_cast<sim::RouteEdge &>(*f.world.route_graph().find_edge(arc(f, a, b)));
-    }
     static void knowledge_and_budget() {
         using graph_tests::expect;
         GateFixture f;
@@ -30,9 +28,9 @@ struct AgentRouteTestAccess {
         center(f, 0, ship);
         const auto start = f.systems[0].beacon_id, target = f.systems[2].beacon_id;
         const auto edge = arc(f, 0, 2), remote = arc(f, 1, 2);
-        edit(f, 0, 2).estimated_time = 1;
-        edit(f, 0, 1).estimated_time = 50;
-        edit(f, 1, 2).estimated_time = 50;
+        sim::WorldGeometryFixture::set_edge_cost(w, arc(f, 0, 2), 1);
+        sim::WorldGeometryFixture::set_edge_cost(w, arc(f, 0, 1), 50);
+        sim::WorldGeometryFixture::set_edge_cost(w, arc(f, 1, 2), 50);
         w.set_ship_faction(a, 1);
         w.set_ship_faction(b, 2);
         w.set_edge_policy(edge, {factions::AccessPolicy::OwnerOnly, 1});
@@ -143,9 +141,7 @@ struct AgentRouteTestAccess {
         const auto a = f.systems[0].beacon_id, b = f.systems[1].beacon_id, c = f.systems[2].beacon_id;
         for (const auto& [from, to, energy, time] :
              {std::tuple{0U, 2U, 9.25, 1.0}, std::tuple{0U, 1U, 2.25, 3.0}, std::tuple{1U, 2U, 2.25, 3.0}}) {
-            auto &e = edit(f, from, to);
-            e.travel_use.energy_j = energy;
-            e.estimated_time = time;
+            sim::WorldGeometryFixture::set_edge_cost(w, arc(f, from, to), time, energy);
         }
         ship.warp_energy_j = 6;
         sim::HierarchicalNavigation hierarchy;

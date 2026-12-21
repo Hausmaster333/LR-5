@@ -164,10 +164,15 @@ endif()
 add_library(sim_core STATIC)
 target_sources(sim_core PRIVATE
     src/sim/navigation/route_graph.cpp
+    src/sim/navigation/route_planner.cpp
     src/sim/simulation.cpp
     src/sim/physics/collisions.cpp
+    src/sim/physics/collision_geometry.cpp
     src/sim/flight/docking.cpp
     src/sim/physics/gravity.cpp
+    src/sim/world/asteroid_motion.cpp
+    src/sim/flight/spacecraft_mass.cpp
+    src/sim/physics/rigid_body.cpp
     src/sim/world/initial_scene.cpp
     src/sim/flight/spacecraft.cpp
     src/sim/flight/station.cpp
@@ -184,6 +189,7 @@ target_sources(sim_core PRIVATE
     src/sim/navigation/hierarchical_navigation.cpp
     src/sim/navigation/hierarchical_preview.cpp
     src/sim/world/region_install.cpp
+    src/sim/navigation/hybrid_routes.cpp
     src/sim/factions.cpp
     src/sim/world/orbital_motion.cpp
 )
@@ -238,6 +244,7 @@ if(BUILD_SIMULATOR_UI)
     add_library(space_sim_frontend STATIC)
     target_sources(space_sim_frontend PRIVATE
         src/app/application.cpp
+        src/app/presentation_profile.cpp
         src/app/camera.cpp
         src/app/demos/travel.cpp
         src/app/demos/factions.cpp

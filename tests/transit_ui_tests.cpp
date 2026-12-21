@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include <app/application.hpp>
 #include <worldgen/world.hpp>
 #include <cstring>
@@ -61,12 +62,46 @@ struct ApplicationTransitTest {
             "A30 new seed retains the same profile boundary");
     }
 
+    static void presentation_reset(const char* installed) {
+        ::app::PresentationProfile profile;
+        unsigned build = 0;
+        profile.build_world = [&build] {
+            auto world = second_profile();
+            sim::NavigationBeacon beacon;
+            beacon.id = 204;
+            beacon.parent_body_id = 201;
+            beacon.orbit.semi_major_axis = 3.0e7;
+            beacon.name = build++ == 0 ? "Initial: displayed" : "Reloaded: displayed";
+            world.universe.galaxies.front().star_systems.front().navigation_beacons.push_back(beacon);
+            beacon.id = 205;
+            beacon.name = "No generated style";
+            world.universe.galaxies.front().star_systems.front().navigation_beacons.push_back(beacon);
+            return world;
+        };
+        profile.initial_beacon_label = [](const auto& beacon) { return '[' + beacon.name + ']'; };
+        profile.beacon_labels.emplace(205, "Explicit: preserved");
+        Application sample(installed, std::move(profile));
+        check(sample.beacon_short_name(204) == "[Initial: displayed]" &&
+            sample.beacon_short_name(205) == "Explicit: preserved", "W09 initial and explicit labels");
+        sample.handle_key(sf::Keyboard::R);
+        check(sample.beacon_short_name(204) == "[Reloaded: displayed]" &&
+            sample.beacon_short_name(205) == "Explicit: preserved", "W09 restart regenerates derived labels only");
+        worldgen::World catalog;
+        catalog.systems = {{{1, {0, 0}}, 1, "Foreign: full", false}};
+        const auto added = sample.simulation_state.install_generated_region(catalog);
+        const auto* beacon = sample.simulation_state.find_beacon(added.front().beacon_id);
+        check(beacon && sample.beacon_short_name(beacon->id) == beacon->name &&
+            beacon->name.find(':') != std::string::npos, "W09 foreign colon is not rewritten");
+        std::cout << "W09 PASS rebuild captions at reset and keep new region labels verbatim\n";
+    }
+
     static int run(int argc, char **argv) {
         check(argc == 2, "pass installed executable path");
         neutral(argv[1]);
+        presentation_reset(argv[1]);
         Application app(argv[1], ::app::lr5_presentation());
         auto &w = app.simulation_state;
-        w.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(w).clear();
         worldgen::World cat;
         cat.systems = {{{1, {0, 0}}, 1, "UI A", false}, {{2, {5, 0}}, 1, "UI B", false}};
         cat.connections = {{1, 2, 25, true}};
@@ -120,10 +155,10 @@ struct ApplicationTransitTest {
                   same(blank, draw([&] { app.draw_debug_entity_colliders(); })),
               "T21 actual hull/collider frames empty");
         app.open_system_map(refs[0].system_id);
-        const auto absent = draw([&] { app.draw_solar_system_map(); });
+        const auto absent = draw([&] { app.draw_system_map(); });
         // Позитивный контроль чувствительности пикселей: между кадрами физика не запускается.
         s.warp_drive.state = sim::WarpState::Idle;
-        const auto present = draw([&] { app.draw_solar_system_map(); });
+        const auto present = draw([&] { app.draw_system_map(); });
         s.warp_drive.state = sim::WarpState::Transit;
         check(!same(absent, present), "T21 live map excludes transit marker but draws physical marker");
         app.handle_observer_key(sf::Keyboard::Home);
@@ -154,9 +189,10 @@ struct ApplicationTransitTest {
         // Блокировка настоящей точки выхода через существующий небесный коллайдер,
         // как в проверяемой сцене T19; OrbitModel и координаты маяка не меняются.
         const auto *destination = w.find_beacon(refs[1].beacon_id);
-        auto &star = const_cast<sim::CelestialBody &>(w.find_star_system(refs[1].system_id)->celestial_bodies.front());
+        const auto &star = w.find_star_system(refs[1].system_id)->celestial_bodies.front();
         const auto prior_radius = star.radius;
-        star.radius = (destination->body.position - star.body.position).length() + destination->safe_exit_radius + 1000;
+        sim::WorldGeometryFixture::set_body_radius(w, refs[1].system_id, star.id,
+            (destination->body.position - star.body.position).length() + destination->safe_exit_radius + 1000);
         for (unsigned i = 0; i < 2000 && s.warp_drive.issue != sim::WarpIssue::WaitingExit; ++i)
             w.step(sim::constants::fixed_time_step, {});
         const auto observer_wait = draw([&] { app.draw_observer_ui(); });
@@ -167,7 +203,7 @@ struct ApplicationTransitTest {
         check(same(blank, draw([&] { app.draw_spacecrafts(); })) &&
                   same(blank, draw([&] { app.draw_debug_entity_colliders(); })),
               "T21 blocked exit remains empty of hull and collider");
-        star.radius = prior_radius;
+        sim::WorldGeometryFixture::set_body_radius(w, refs[1].system_id, star.id, prior_radius);
         app.handle_observer_key(sf::Keyboard::Home);
         for (unsigned i = 0; i < 2000 && !s.physically_present(); ++i)
             w.step(sim::constants::fixed_time_step, {});

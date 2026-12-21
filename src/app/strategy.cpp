@@ -1,6 +1,7 @@
 #include "sim/agents/agent_simulation.hpp"
 #include <app/application.hpp>
 #include <scenarios/strategy.hpp>
+#include <scenarios/lr5.hpp>
 
 #include <algorithm>
 #include <iostream>
@@ -26,6 +27,9 @@ int Application::run_strategy_session() {
 }
 
 int Application::run_strategy_demo() {
+    if (!presentation.lr5_demonstrations) return 1;
+    scenarios::reset_lr5_strategy_demo(simulation_state, simulation_state.seed());
+    refresh_session_beacon_labels();
     if (!start_strategy_session()) return 1;
     const auto pilot = simulation_state.active_spacecraft_id_value();
     const auto initial_revision = simulation_state.route_graph().revision();
@@ -44,7 +48,6 @@ int Application::run_strategy_demo() {
     const auto second_ship = scenarios::lr5_scout_ship;
     auto* demo_ship = simulation_state.find_spacecraft(second_ship);
     if (!demo_ship || demo_ship->engines.empty() || second_ship == pilot || second_ship == cargo) return 1;
-    demo_ship->cargo_capacity_lots = 1;
     simulation_state.set_ship_faction(second_ship, 1);
     handle_observer_key(sf::Keyboard::F7);
     handle_observer_key(sf::Keyboard::Enter);

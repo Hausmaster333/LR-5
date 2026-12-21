@@ -47,7 +47,7 @@ double Application::visible_world_radius() const {
         + static_cast<double>(size.y) * size.y) / zoom;
 }
 
-// Показывает, что масштаб уже достаточно дальний для слоя Солнечной системы
+// Показывает, что масштаб уже достаточно дальний для слоя звёздной системы
 bool Application::strategic_map_visible() const {
     return camera.mode == CameraMode::StrategicMap;
 }
@@ -76,7 +76,7 @@ const sim::Galaxy* Application::strategic_galaxy() const {
     return nullptr;
 }
 
-bool Application::active_system_is_solar() const {
+bool Application::view_has_decoration() const {
     return presentation.decorated_system == camera.viewed_system_id;
 }
 
@@ -131,9 +131,7 @@ void Application::return_to_ship() {
 }
 
 sim::Vec2 Application::system_map_center(const sim::StarSystem& system) const {
-    return system.celestial_bodies.empty()
-        ? sim::Vec2{}
-        : system.celestial_bodies.front().body.position;
+    return app::system_map_origin(system.celestial_bodies);
 }
 
 double Application::system_map_zoom(const sim::StarSystem& system) const {
@@ -311,7 +309,7 @@ void Application::open_universe_map(std::optional<sim::Vec2> forced_center) {
 }
 
 // Переключает карту текущей системы
-void Application::toggle_solar_map() {
+void Application::toggle_local_system_map() {
     if (strategic_map_visible() && strategic_map_level == StrategicMapLevel::StarSystem) {
         clear_route_preview();
         zoom = 1.0;
@@ -461,7 +459,7 @@ void Application::update_strategic_map_lod(sf::Vector2i focus_screen_point) {
         for (const sim::StarSystem& system : galaxy->star_systems) {
             const double distance = (system.interstellar_position_ly - focus_position).length();
 
-            if (distance <= best_distance) {
+            if (app::better_map_focus(distance, best_distance, system.id, best_system ? best_system->id : 0)) {
                 best_system = &system;
                 best_distance = distance;
             }
@@ -492,7 +490,7 @@ void Application::update_strategic_map_lod(sf::Vector2i focus_screen_point) {
             point.y - static_cast<float>(focus_screen_point.y)
         );
 
-        if (distance <= best_distance) {
+        if (app::better_map_focus(distance, best_distance, galaxy.id, best_galaxy ? best_galaxy->id : 0)) {
             best_galaxy = &galaxy;
             best_distance = distance;
         }

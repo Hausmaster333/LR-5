@@ -362,7 +362,7 @@ void Application::handle_key(sf::Keyboard::Key key) {
     if (key == sf::Keyboard::Home) return_to_ship();
     if (key == sf::Keyboard::V) {
         navigation_search_open = false;
-        toggle_solar_map();
+        toggle_local_system_map();
     }
     if (key == sf::Keyboard::B) {
         navigation_search_open = false;
@@ -403,6 +403,7 @@ void Application::handle_key(sf::Keyboard::Key key) {
             ? simulation_state.seed() : std::random_device{}();
         clear_route_preview();
         simulation_state.reset(presentation.build_world(), seed);
+        refresh_session_beacon_labels();
         observed_active_system_id = simulation_state.active_star_system_id_value();
         particles.clear();
         // При открытой стратегической карте сбрасываем картографический zoom
@@ -414,10 +415,10 @@ void Application::handle_key(sf::Keyboard::Key key) {
     }
 }
 
-// Обрабатывает выбор маяка на карте Солнечной системы
+// Обрабатывает выбор маяка на карте звёздной системы
 bool Application::handle_strategic_map_click(sf::Vector2i mouse) {
     if (strategic_map_level == StrategicMapLevel::StarSystem) {
-        return handle_solar_map_click(mouse);
+        return handle_system_map_click(mouse);
     }
 
     if (strategic_map_level == StrategicMapLevel::Galaxy) {
@@ -448,7 +449,7 @@ bool Application::handle_strategic_map_click(sf::Vector2i mouse) {
     return true;
 }
 
-bool Application::handle_solar_map_click(sf::Vector2i mouse) {
+bool Application::handle_system_map_click(sf::Vector2i mouse) {
     const sim::StarSystem* map_system = strategic_system();
 
     if (!map_system) {

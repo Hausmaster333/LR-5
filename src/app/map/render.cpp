@@ -279,7 +279,7 @@ void Application::draw_celestial_bodies() {
     for (const sim::CelestialBody& body : system.celestial_bodies) {
         if (body.type == sim::CelestialBodyType::AsteroidBelt) {
             draw_asteroid_belt(system, body);
-        } else if (!active_system_is_solar() || presentation.gravity_control != body.id) {
+        } else if (!view_has_decoration() || presentation.gravity_control != body.id) {
             draw_body_orbit(system, body);
         }
     }
@@ -411,24 +411,11 @@ std::string Application::beacon_short_name(std::uint32_t beacon_id) const {
         return "?";
     }
 
-    const std::size_t colon = beacon->name.find(':');
-    const std::string base = colon == std::string::npos
-        ? beacon->name
-        : beacon->name.substr(0, colon);
-
-    if (!is_interstellar_beacon(*beacon)) {
-        return base;
+    if (const auto label = presentation.beacon_labels.find(beacon_id); label != presentation.beacon_labels.end()) {
+        return label->second;
     }
-
-    if (base == "Solar System") {
-        return "Solar gateway";
-    }
-
-    if (base == "Andromeda Gateway") {
-        return "Andromeda gateway";
-    }
-
-    return base + " gateway";
+    const auto label = session_beacon_labels.find(beacon_id);
+    return label == session_beacon_labels.end() ? beacon->name : label->second;
 }
 
 std::string Application::route_path_text(const sim::Route& route) const {
@@ -496,7 +483,7 @@ void Application::draw_strategic_map() {
         return;
     }
 
-    draw_solar_system_map();
+    draw_system_map();
 }
 
 void Application::draw_universe_map() {
@@ -686,8 +673,8 @@ void Application::draw_interstellar_map() {
     draw_label_candidates(labels);
 }
 
-// Рисует карту Солнечной системы, маяки и граф маршрутов
-void Application::draw_solar_system_map() {
+// Рисует карту звёздной системы, маяки и граф маршрутов
+void Application::draw_system_map() {
     const sim::StarSystem* map_system = strategic_system();
 
     if (!map_system) {

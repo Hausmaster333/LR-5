@@ -43,6 +43,7 @@ class Simulation : private WorldState {
     friend struct ::ApplicationTransitTest;
     friend struct ::SimulationTravelTestAccess;
     friend struct AgentRouteTestAccess;
+    friend struct WorldGeometryFixture;
 public:
     explicit Simulation(WorldDefinition definition, std::uint32_t seed = 42);
     void reset(WorldDefinition definition, std::uint32_t seed);
@@ -70,7 +71,12 @@ public:
     bool coasting(std::uint32_t ship) const noexcept { return coast_owners.contains(ship); }
     std::uint64_t coast_steps() const noexcept { return coast_work; }
     // Возвращает стабильный ID; добавление может инвалидировать ссылки на вектор тел.
+    struct CivilianLoadout {
+        std::vector<Engine> engines;
+        std::uint64_t cargo_capacity_lots{};
+    };
     std::uint32_t add_civilian_coaster(std::uint32_t system, double radius, double phase);
+    std::uint32_t add_civilian_coaster(std::uint32_t system, double radius, double phase, CivilianLoadout loadout);
 
     void enable_station_asteroid_fields(bool enabled) noexcept {
         replenish_station_fields = enabled;
@@ -105,7 +111,6 @@ public:
     std::uint32_t active_spacecraft_id_value() const { return active_spacecraft_id; }
 
     const std::vector<OrbitalStation>& stations() const { return station_list; }
-    std::vector<OrbitalStation>& stations() { return station_list; }
     const OrbitalStation* find_station(std::uint32_t id) const;
     OrbitalStation* find_station(std::uint32_t id);
     const OrbitalStation* find_nearest_station(
@@ -116,9 +121,8 @@ public:
     const std::vector<Missile>& missiles() const { return missile_list; }
     const std::vector<Projectile>& projectiles() const { return projectile_list; }
     const std::vector<Asteroid>& asteroids() const { return asteroid_list; }
-    std::vector<Asteroid>& asteroids() { return asteroid_list; }
     std::optional<GravitySource> gravity_source(std::uint32_t system, std::uint32_t body) const;
-    const Telemetry& telemetry() const { return ship_telemetry; }
+    const Telemetry& telemetry() const;
 
     // Забирает накопленные события и очищает очередь
     std::vector<SimulationEvent> consume_events();
@@ -259,12 +263,14 @@ private:
 
     void update_universe();
     void update_warp_drives(SimTick target_tick);
+    void collect_warp_phase_work(std::vector<Spacecraft*>& pending);
+    void process_warp_boundary(std::vector<Spacecraft*>& pending);
     void activate_warp_work(std::uint32_t ship_id);
     void update_warp_drive(Spacecraft& ship);
 
     void maintain_station_asteroid_fields();
-    void replenish_asteroids(const OrbitalStation& station, StarSystem& system, std::mt19937& rng);
-    void generate_asteroids_for_system(std::uint32_t system_id, const Vec2& anchor);
+    void replenish_asteroids(const OrbitalStation& station, const StarSystem& system, std::mt19937& rng, bool initial);
+    void validate_field_profile(const OrbitalStation& station, const StarSystem& system) const;
     void spawn_asteroid(
         std::uint32_t system_id,
         AsteroidMotion motion,
@@ -296,6 +302,7 @@ private:
 
     void update_projectiles(double time_step);
     void update_asteroids(double time_step);
+    bool sample_static_asteroid(Asteroid& asteroid, double time) const;
     void update_docked_ships();
 
     void apply_stationkeeping(OrbitalStation& station, double time_step);
@@ -397,6 +404,8 @@ private:
         std::uint32_t entity_id
     );
 
+    static bool has_entity_ids(std::uint32_t next, std::uint32_t count = 1) noexcept;
+    static std::uint32_t claim_entity_id(std::uint32_t& next);
     std::uint32_t next_id();
 
     struct EmptySession {};

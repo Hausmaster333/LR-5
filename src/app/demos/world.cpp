@@ -19,6 +19,7 @@ int Application::run_world_demo(const std::filesystem::path& catalog_path) {
     const auto connectivity = worldgen::analyze(region);
     if (!presentation.lr5_demonstrations) return fail("profile has no World roles");
     scenarios::reset_lr5_at_beacon(simulation_state, simulation_state.seed(), scenarios::lr5_interstellar_entry);
+    refresh_session_beacon_labels();
     const auto* entry = simulation_state.find_beacon(scenarios::lr5_interstellar_entry);
     if (!entry || entry->type != sim::NavigationBeaconType::Interstellar)
         return fail("LR-5 entry beacon unavailable");

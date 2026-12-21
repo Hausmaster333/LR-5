@@ -10,12 +10,19 @@
 namespace sim {
 
 std::uint32_t Simulation::add_civilian_coaster(std::uint32_t system_id, double radius, double phase) {
+    return add_civilian_coaster(system_id, radius, phase, {});
+}
+
+std::uint32_t Simulation::add_civilian_coaster(std::uint32_t system_id, double radius, double phase,
+    CivilianLoadout loadout) {
     const auto* system = find_star_system(system_id);
     if (!system || system->celestial_bodies.size() != 1 || !std::isfinite(radius)
         || !std::isfinite(phase) || radius <= system->celestial_bodies.front().radius + 100
-        || radius > 1e13 || next_entity_id == std::numeric_limits<std::uint32_t>::max()) {
+        || radius > 1e13) {
         throw std::invalid_argument("invalid circular civilian spawn");
     }
+    auto reserved = next_entity_id;
+    const auto identity = claim_entity_id(reserved);
     const auto& star = system->celestial_bodies.front();
     if (star.type != CelestialBodyType::Star || star.parent_body_id || star.mass <= 0 ||
         !std::isfinite(star.mass) || !std::isfinite(star.radius) || star.radius <= 0 ||
@@ -23,9 +30,11 @@ std::uint32_t Simulation::add_civilian_coaster(std::uint32_t system_id, double r
         throw std::invalid_argument("civilian spawn requires a fixed central star");
     }
     Spacecraft ship;
-    ship.id = next_entity_id;
+    ship.id = identity;
     ship.current_system_id = system_id;
     ship.name = "Civilian coast";
+    ship.engines = std::move(loadout.engines);
+    ship.cargo_capacity_lots = loadout.cargo_capacity_lots;
     ship.standard_ammo = ship.homing_ammo = 0;
     ship.colliders.push_back({{}, ship.bounding_radius});
     const Vec2 radial{std::cos(phase), std::sin(phase)};
@@ -39,10 +48,11 @@ std::uint32_t Simulation::add_civilian_coaster(std::uint32_t system_id, double r
     try {
         spacecraft_list.push_back(std::move(ship));
     } catch (...) {
-        spacecraft_indices.erase(next_entity_id);
+        spacecraft_indices.erase(identity);
         throw;
     }
-    return next_entity_id++;
+    next_entity_id = reserved;
+    return identity;
 }
 
 void Simulation::pin_coast_detail(std::uint32_t ship, bool pin) {

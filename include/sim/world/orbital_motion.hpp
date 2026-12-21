@@ -21,6 +21,7 @@ class OrbitalMotionSystem {
 public:
     void update(StarSystem& system, double time, std::span<const BodyOrbitSample> overrides = {});
 
+    static bool valid_orbit(const Orbit& orbit, double parent_mass);
     static std::vector<BodyOrbitStep> build_order(const StarSystem& system);
     void update(StarSystem& system, double time, std::span<const BodyOrbitSample> overrides,
         std::span<const BodyOrbitStep> order);

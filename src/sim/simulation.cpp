@@ -18,6 +18,27 @@ bool Simulation::queue_civilian_acceleration(std::uint32_t ship_id, Vec2 acceler
     return true;
 }
 
+// Только цикл сессии продвигает часы; варп обрабатывает готовую границу.
+void Simulation::update_warp_drives(SimTick target_tick) {
+    warp_work.reserve(spacecraft_list.size());
+    std::vector<Spacecraft*> pending;
+    while (clock.tick() < target_tick) {
+        collect_warp_phase_work(pending);
+        if (pending.empty()) {
+            const auto deadline = scheduler.next_due();
+            if (!deadline || *deadline > target_tick) {
+                clock.advance_to(target_tick);
+                break;
+            }
+            clock.advance_to(std::max(clock.tick() + 1, *deadline));
+        } else {
+            clock.advance_to(clock.tick() + 1);
+        }
+        // Сначала выходы, затем ранее активные фазы в порядке заявок.
+        process_warp_boundary(pending);
+    }
+}
+
 void Simulation::step(double time_step, const ControlState& controls) {
     if (!std::isfinite(time_step) || time_step <= 0.0) {
         return;
@@ -160,6 +181,16 @@ void Simulation::set_selected_weapon(WeaponType type) {
 }
 
 // Переключает активный корабль
+const Telemetry& Simulation::telemetry() const {
+    static const Telemetry unavailable;
+    const auto* ship = find_spacecraft(active_spacecraft_id);
+    if (!ship || !ship->physically_present() || ship->docked() ||
+        ship_telemetry.ship_id != ship->id || ship_telemetry.system_id != ship->current_system_id) {
+        return unavailable;
+    }
+    return ship_telemetry;
+}
+
 void Simulation::cycle_active_spacecraft() {
     if (spacecraft_list.empty()) {
         return;
@@ -179,6 +210,7 @@ void Simulation::cycle_active_spacecraft() {
         ? spacecraft_list.begin()
         : std::next(iterator);
 
+    ship_telemetry = {};
     active_spacecraft_id = next->id;
     active_star_system_id = next->current_system_id;
 }
@@ -413,6 +445,13 @@ void Simulation::validate_world() const {
         }
     }
 
+    std::unordered_set<std::uint32_t> gates;
+    for (const auto& edge : route_graph().edges()) {
+        if (edge.gate_id != 0 && gates.insert(edge.gate_id).second) {
+            require_unique_id(edge.gate_id, "gate");
+        }
+    }
+
     if (!find_star_system(active_star_system_id)
         || !find_spacecraft(active_spacecraft_id)) {
         throw std::logic_error("Активная система или корабль не существуют");
@@ -442,8 +481,19 @@ std::vector<SimulationEvent> Simulation::consume_events() {
 }
 
 // Возвращает новый ID объекта
+bool Simulation::has_entity_ids(std::uint32_t next, std::uint32_t count) noexcept {
+    return next != 0 && count <= std::numeric_limits<std::uint32_t>::max() - next;
+}
+
+std::uint32_t Simulation::claim_entity_id(std::uint32_t& next) {
+    if (!has_entity_ids(next)) {
+        throw std::overflow_error("world: entity ID range exhausted");
+    }
+    return next++;
+}
+
 std::uint32_t Simulation::next_id() {
-    return next_entity_id++;
+    return claim_entity_id(next_entity_id);
 }
 
 } // namespace sim

@@ -10,6 +10,8 @@
 namespace scenarios {
 
 sim::WorldDefinition make_lr5();
+std::vector<sim::Engine> lr5_interceptor_engines();
+void reset_lr5_strategy_demo(sim::Simulation& world, std::uint32_t seed);
 void reset_lr5_at_beacon(sim::Simulation& world, std::uint32_t seed, std::uint32_t beacon, bool clear_asteroids = true);
 void reset_lr5_civilian_session(sim::Simulation& world, std::uint32_t seed);
 

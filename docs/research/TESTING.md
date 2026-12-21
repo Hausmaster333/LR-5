@@ -295,3 +295,7 @@ PhysicsTests отдельно отражать тайм-аут CTest и прям
 `agent_session_reset_tests`, `strategy_assignment_failure_tests` и
 `order_lifecycle_tests`. Компиляция и тесты не заменяют реальный
 оконный сценарий `transit_ui_tests`.
+
+Регрессии старта и сетки: `world_definition_tests`, `region_contract_tests`,
+`simulation_clock_tests`, `travel_sim_tests`. Проверки исходного профиля
+не заменяют истинный запуск установленного Runtime.

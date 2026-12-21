@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include <sim/agents/agent_simulation.hpp>
 #include <sim/fixed_step_driver.hpp>
@@ -14,7 +15,7 @@ void require(bool condition, const char* message) {
 
 auto run(sim::CivilianSchedule schedule, double fps, double time_scale) {
     auto world = scenarios::make_lr5_simulation(871);
-    world.asteroids().clear();
+    sim::WorldGeometryFixture::rocks(world).clear();
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     const auto& beacons = world.active_star_system().navigation_beacons;
     const auto origin = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);

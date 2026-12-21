@@ -15,21 +15,35 @@
 #include <utility>
 #include <vector>
 
-app::PresentationProfile app::lr5_presentation() {
-    return {scenarios::make_lr5, scenarios::lr5_solar_system, scenarios::lr5_saturn,
-        scenarios::lr5_pan, true};
-}
-
 Application::Application(const std::filesystem::path& executable_path, app::PresentationProfile profile)
     : window(sf::VideoMode(1280, 720), utf8("Орбитальный комплекс — симулятор"), sf::Style::Default),
       presentation(std::move(profile)), simulation_state(presentation.build_world(), 42),
       executable_directory(std::filesystem::absolute(executable_path).parent_path()) {
+    refresh_session_beacon_labels();
     window.setVerticalSyncEnabled(true);
     window.setKeyRepeatEnabled(false);
     load_assets();
     create_stars();
     follow_ship();
     observed_active_system_id = simulation_state.active_star_system_id_value();
+}
+
+void Application::refresh_session_beacon_labels() {
+    // Вычисляем только для исходного каталога принятой сессии.
+    // Маяки, добавленные позже, сохраняют полное имя.
+    std::unordered_map<std::uint32_t, std::string> labels;
+    if (presentation.initial_beacon_label) {
+        for (const auto& galaxy : simulation_state.universe().galaxies) {
+            for (const auto& system : galaxy.star_systems) {
+                for (const auto& beacon : system.navigation_beacons) {
+                    if (!presentation.beacon_labels.contains(beacon.id)) {
+                        labels.emplace(beacon.id, presentation.initial_beacon_label(beacon));
+                    }
+                }
+            }
+        }
+    }
+    session_beacon_labels.swap(labels);
 }
 
 Application::~Application() = default;
@@ -41,6 +55,7 @@ bool Application::start_civilian_session() {
         return false;
     }
     scenarios::reset_lr5_civilian_session(simulation_state, simulation_state.seed());
+    refresh_session_beacon_labels();
     const auto* pickup = simulation_state.find_beacon(scenarios::lr5_earth_beacon);
     const auto* survey = simulation_state.find_beacon(scenarios::lr5_mars_beacon);
     const auto* delivery = simulation_state.find_beacon(scenarios::lr5_saturn_beacon);
@@ -90,6 +105,24 @@ int Application::run(bool civilian_session, bool smoke) {
     bool smoke_return_requested = false;
     bool smoke_player_observed = false;
     bool smoke_agent_observed = false;
+    const auto drive_smoke_handoff = [&] {
+        // Проверяем реальные переходы владения на тиках, а не на кадрах рендера.
+        const auto tick = simulation_state.tick();
+        if (tick >= 60 && !smoke_take_requested) {
+            handle_key(sf::Keyboard::F8);
+            smoke_take_requested = true;
+        }
+        if (smoke_take_requested && tick >= 100 && player_owns_active_ship()) {
+            smoke_player_observed = true;
+        }
+        if (smoke_player_observed && tick >= 120 && !smoke_return_requested) {
+            handle_key(sf::Keyboard::F8);
+            smoke_return_requested = true;
+        }
+        if (smoke_return_requested && tick >= 160 && !player_owns_active_ship()) {
+            smoke_agent_observed = true;
+        }
+    };
 
     // Физика получает одинаковые шаги 1/120 с
     while (window.isOpen()) {
@@ -101,20 +134,6 @@ int Application::run(bool civilian_session, bool smoke) {
             : frames_per_second * 0.92 + (1.0 / std::max(frame_time, 1e-6)) * 0.08;
         // Сначала обрабатываем ввод, затем накопленные шаги физики
         process_events();
-        if (smoke && simulation_state.tick() >= 60 && !smoke_take_requested) {
-            handle_key(sf::Keyboard::F8);
-            smoke_take_requested = true;
-        }
-        if (smoke && smoke_take_requested && simulation_state.tick() >= 100 && player_owns_active_ship()) {
-            smoke_player_observed = true;
-        }
-        if (smoke && smoke_player_observed && simulation_state.tick() >= 120 && !smoke_return_requested) {
-            handle_key(sf::Keyboard::F8);
-            smoke_return_requested = true;
-        }
-        if (smoke && smoke_return_requested && simulation_state.tick() >= 160 && !player_owns_active_ship()) {
-            smoke_agent_observed = true;
-        }
         if (smoke && simulation_state.tick() >= 360) {
             const auto cargo = std::ranges::any_of(civilian_agents->trace(),
                 [](const auto& entry) { return entry.state.role == agents::Role::Cargo && entry.state.goal.has_value(); });
@@ -129,6 +148,10 @@ int Application::run(bool civilian_session, bool smoke) {
             const sim::ControlState controls = read_controls();
             driver.frame(real_frame, time_warp_values[time_warp_index], false,
                          maximum_steps_per_frame, [&] {
+                if (smoke) {
+                    if (simulation_state.tick() >= 360) return;
+                    drive_smoke_handoff();
+                }
                 if (civilian_agents) {
                     civilian_agents->tick(simulation_state.tick());
                     simulation_state.step(sim::constants::fixed_time_step,

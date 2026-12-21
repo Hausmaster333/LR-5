@@ -639,3 +639,5 @@ LR‑5 предоставляет отдельная библиотека `nexus
 headless-сборки установите `BUILD_SIMULATOR_UI=OFF` и
 `NEXUS_BUILD_SCENARIOS=OFF`. Графический запуск по умолчанию использует
 профиль LR‑5. См. [границы и контракты](docs/architecture/LR5_BOUNDARIES.md).
+
+- [Валидация старта и границы записи](docs/architecture/STARTUP_VALIDATION.md)

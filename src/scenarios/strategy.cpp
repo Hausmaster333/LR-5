@@ -28,19 +28,13 @@ StrategyScenario create_strategy_scenario(Simulation& world, AgentSimulation& ag
     const auto relay = region(2).beacon_id;
     const auto destination = region(3).beacon_id;
     const auto phase = std::atan2(beacon->body.position.y, beacon->body.position.x);
-    auto profile = scenarios::make_lr5();
-    const auto civilian = std::ranges::find(profile.spacecraft, scenarios::lr5_cargo_ship, &Spacecraft::id);
-    if (civilian == profile.spacecraft.end()) throw std::logic_error("LR-5 civilian engine layout missing");
-    const auto& civilian_engines = civilian->engines;
-    const auto ship = world.add_civilian_coaster(region(1).system_id, beacon->orbit.semi_major_axis, phase);
-    world.find_spacecraft(ship)->engines = civilian_engines;
-    world.find_spacecraft(ship)->cargo_capacity_lots = 8;
+    const auto ship = world.add_civilian_coaster(region(1).system_id, beacon->orbit.semi_major_axis, phase,
+        {scenarios::lr5_interceptor_engines(), 8});
     world.set_ship_faction(ship, 1);
     const auto* survey_beacon = world.find_beacon(region(4).beacon_id);
     const auto survey_phase = std::atan2(survey_beacon->body.position.y, survey_beacon->body.position.x);
     const auto scout = world.add_civilian_coaster(region(4).system_id,
-        survey_beacon->orbit.semi_major_axis, survey_phase);
-    world.find_spacecraft(scout)->engines = civilian_engines;
+        survey_beacon->orbit.semi_major_axis, survey_phase, {scenarios::lr5_interceptor_engines(), 0});
     world.set_ship_faction(scout, 2);
     world.set_ship_faction(world.active_spacecraft_id_value(), 3);
     CivilianTask survey{};

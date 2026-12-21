@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include "gate_fixture.hpp"
 #include <iostream>
@@ -57,8 +58,8 @@ void finish_service_and_dispatch(bool delivered) {
                 courier.fuel_mass == 10,
             "F2 no speculative cargo lease while service unavailable");
     auto &station = scenarios::require_lr5_solar_station(world);
-    auto &beacon = const_cast<sim::NavigationBeacon &>(*world.find_beacon(service_beacon));
-    beacon.safe_exit_radius = 350;
+    const auto &beacon = *world.find_beacon(service_beacon);
+    sim::WorldGeometryFixture::set_beacon_exit_radius(world, service_beacon, 350);
     const double sign = delivered ? -1.0 : 1.0;
     station.current_system_id = f.systems[1].system_id;
     station.orbit_parent_body_id = beacon.parent_body_id;

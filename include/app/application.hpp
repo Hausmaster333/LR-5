@@ -14,6 +14,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace sim { class AgentSimulation; struct DeliveryOrder; }
@@ -96,7 +97,7 @@ private:
     bool strategic_map_visible() const;
     const sim::StarSystem* strategic_system() const;
     const sim::Galaxy* strategic_galaxy() const;
-    bool active_system_is_solar() const;
+    bool view_has_decoration() const;
     std::size_t active_system_missile_count() const;
     const sim::Missile* active_system_missile_at(std::size_t requested_index) const;
     bool is_interstellar_beacon(const sim::NavigationBeacon& beacon) const;
@@ -118,7 +119,7 @@ private:
         std::optional<sim::Vec2> forced_center = std::nullopt
     );
     void open_universe_map(std::optional<sim::Vec2> forced_center = std::nullopt);
-    void toggle_solar_map();
+    void toggle_local_system_map();
     void toggle_interstellar_map();
     void sync_strategic_map_to_active_ship(StrategicMapLevel preferred_level);
     void sync_strategic_map_after_active_system_change();
@@ -141,7 +142,7 @@ private:
     bool handle_route_preview_key(sf::Keyboard::Key key);
     void handle_key(sf::Keyboard::Key key);
     bool handle_strategic_map_click(sf::Vector2i mouse);
-    bool handle_solar_map_click(sf::Vector2i mouse);
+    bool handle_system_map_click(sf::Vector2i mouse);
     bool handle_interstellar_map_click(sf::Vector2i mouse);
     bool handle_radar_click(sf::Vector2i mouse);
     bool handle_missile_panel_click(sf::Vector2i mouse);
@@ -201,7 +202,7 @@ private:
 
     void render();
     void draw_stars();
-    void draw_saturn_local_details();
+    void draw_profile_local_details();
     sf::Color body_color(const sim::RgbColor& color, sf::Uint8 alpha = 255) const;
 
     // Стратегическая карта
@@ -234,6 +235,7 @@ private:
         std::uint32_t from_beacon_id,
         std::uint32_t to_beacon_id
     ) const;
+    void refresh_session_beacon_labels();
     std::string beacon_short_name(std::uint32_t beacon_id) const;
     std::string route_path_text(const sim::Route& route) const;
     std::string route_kind_text(const sim::Route& route) const;
@@ -246,7 +248,7 @@ private:
     void draw_strategic_map();
     void draw_universe_map();
     void draw_interstellar_map();
-    void draw_solar_system_map();
+    void draw_system_map();
     void draw_navigation_beacons();
     void draw_warp_effects();
 
@@ -313,6 +315,7 @@ private:
 
     sf::RenderWindow window;
     app::PresentationProfile presentation;
+    std::unordered_map<std::uint32_t, std::string> session_beacon_labels;
     sim::Simulation simulation_state;
     std::unique_ptr<sim::AgentSimulation> civilian_agents;
     CameraController camera;

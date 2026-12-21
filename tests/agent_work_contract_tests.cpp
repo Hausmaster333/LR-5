@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include <iostream>
 #include <sim/agents/agent_simulation.hpp>
@@ -66,7 +67,7 @@ void observation_range() {
 void observation_and_survey() {
     for (const auto name : {"Earth: beacon 1", "Saturn: beacon 1", "Uranus: beacon 1", "Neptune: beacon 1"}) {
         auto world = scenarios::make_lr5_simulation(871);
-        world.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(world).clear();
         const auto& point = named(world, name);
         const auto scout_id = world.spacecrafts().at(1).id;
         const auto other_id = world.active_spacecraft_id_value();
@@ -83,18 +84,18 @@ void observation_and_survey() {
         obstacle.current_system_id = scout.current_system_id;
         obstacle.body.position = obstacle.previous_position = point.body.position + sim::Vec2{90, 0};
         obstacle.body.velocity = point.body.velocity;
-        world.asteroids().push_back(obstacle);
+        sim::WorldGeometryFixture::rocks(world).push_back(obstacle);
         sim::AgentSimulation controller(world);
         require(controller.assign(scout_id, {1, agents::Role::Scout, 0, {point.id}}, point.id), "survey assigned");
         controller.tick(0);
         require(controller.inspection(scout_id)->contacts == 2 && !controller.complete(scout_id),
             "T01 radar stays in physical scene and an asteroid blocks survey");
-        world.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(world).clear();
         world.step(sim::constants::fixed_time_step,{});
         put_at(scout, point);
         other.warp_drive.state = sim::WarpState::Transit; // Фикстура отсутствующего объекта; не запускаем физику.
         obstacle.body.position = obstacle.previous_position = point.body.position + sim::Vec2{110, 0};
-        world.asteroids().push_back(obstacle);
+        sim::WorldGeometryFixture::rocks(world).push_back(obstacle);
         controller.tick(world.tick());
         require(controller.inspection(scout_id)->contacts == 1 && controller.complete(scout_id),
             "T03 same object identity changes facts; admitted ship is not a contact");
@@ -104,7 +105,7 @@ void observation_and_survey() {
 void exact_work_boundary_and_cargo_phases() {
     {
         auto world = scenarios::make_lr5_simulation(871);
-        world.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(world).clear();
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *world.find_spacecraft(id);
         if (ship.docked()) world.try_toggle_docking_for_ship(id);
@@ -117,7 +118,7 @@ void exact_work_boundary_and_cargo_phases() {
         rock.current_system_id = ship.current_system_id;
         rock.body.position = rock.previous_position = point.body.position + sim::Vec2{100, 0};
         require((rock.body.position - point.body.position).length() == 100, "T02 exact fixture distance");
-        world.asteroids().push_back(rock);
+        sim::WorldGeometryFixture::rocks(world).push_back(rock);
         sim::AgentSimulation controller(world);
         require(controller.assign(id, {11, agents::Role::Scout, 0, {point.id}}, point.id), "T02 assign");
         controller.tick(0);
@@ -126,7 +127,7 @@ void exact_work_boundary_and_cargo_phases() {
     }
     {
         auto world = scenarios::make_lr5_simulation(871);
-        world.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(world).clear();
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *world.find_spacecraft(id);
         if (ship.docked()) world.try_toggle_docking_for_ship(id);
@@ -157,7 +158,7 @@ void real_presence_and_service_targets() {
     constexpr unsigned ticks_per_round = 120;
     for (const auto role : {agents::Role::Scout, agents::Role::Cargo}) {
         auto world = scenarios::make_lr5_simulation(871);
-        world.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(world).clear();
         const auto id = world.spacecrafts().at(1).id;
         if (world.find_spacecraft(id)->docked()) world.try_toggle_docking_for_ship(id);
         const auto& point = named(world, "Earth: beacon 1");
@@ -181,7 +182,7 @@ void real_presence_and_service_targets() {
     }
     for (bool service : {false,true}) {
         auto world = scenarios::make_lr5_simulation(871);
-        world.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(world).clear();
         const auto id = world.spacecrafts().at(1).id;
         if (world.find_spacecraft(id)->docked()) world.try_toggle_docking_for_ship(id);
         const auto& origin = named(world, "Saturn: beacon 1");
@@ -211,14 +212,14 @@ void real_presence_and_service_targets() {
 void overlap_and_approach() {
     {
         auto world = scenarios::make_lr5_simulation(871);
-        world.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(world).clear();
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *world.find_spacecraft(id);
         if (ship.docked()) world.try_toggle_docking_for_ship(id);
         const auto& local = named(world, "Earth: beacon 1");
         // Только подготовка теста: два реально разных адреса в одной области действия.
-        auto& target = const_cast<sim::NavigationBeacon&>(named(world, "Mars: beacon 1"));
-        target.body.position = local.body.position + sim::Vec2{100, 0};
+        const auto& target = named(world, "Mars: beacon 1");
+        sim::WorldGeometryFixture::set_beacon_position(world, target.id, local.body.position + sim::Vec2{100, 0});
         put_at(ship, local);
         sim::AgentSimulation controller(world);
         require(controller.assign(id, {1, agents::Role::Scout, 0, {target.id}}, local.id), "overlap fixture");
@@ -242,7 +243,7 @@ void overlap_and_approach() {
     }
     for (bool powered : {false,true}) {
         auto world = scenarios::make_lr5_simulation(871);
-        world.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(world).clear();
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *world.find_spacecraft(id);
         if (ship.docked()) world.try_toggle_docking_for_ship(id);
@@ -268,7 +269,7 @@ void overlap_and_approach() {
 void navigation_budget_can_recover() {
     const auto run = [](bool use_a_star) {
         auto world = scenarios::make_lr5_simulation(871);
-        world.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(world).clear();
         worldgen::World catalog;
         for (unsigned id = 1; id <= 42; ++id) {
             catalog.systems.push_back({{id, {double(id), 0}}, 1, "Budget", false});
@@ -303,7 +304,7 @@ void navigation_budget_can_recover() {
 
 void approach_handoff() {
     auto world = scenarios::make_lr5_simulation(871);
-    world.asteroids().clear();
+    sim::WorldGeometryFixture::rocks(world).clear();
     auto& ship = world.active_spacecraft();
     if (ship.docked()) world.try_toggle_docking();
     const auto& beacon = world.active_star_system().navigation_beacons.front();
@@ -331,7 +332,7 @@ void approach_handoff() {
 
 void service_handoff() {
     auto world = scenarios::make_lr5_simulation(871);
-    world.asteroids().clear();
+    sim::WorldGeometryFixture::rocks(world).clear();
     auto& ship = world.active_spacecraft();
     require(ship.docking.has_value(), "initial physical dock");
     const auto station = ship.docking->station_id;
@@ -365,7 +366,7 @@ void service_handoff() {
 
 void optional_midpoint_service_does_not_consume_the_cargo_plan() {
     auto world = scenarios::make_lr5_simulation(871);
-    world.asteroids().clear();
+    sim::WorldGeometryFixture::rocks(world).clear();
     const auto id = world.spacecrafts().at(1).id;
     auto& ship = *world.find_spacecraft(id);
     if (ship.docked()) world.try_toggle_docking_for_ship(id);
@@ -437,7 +438,7 @@ static agents::IssuedAction issue(agents::AgentRecord& a, agents::PlannerOutcome
     return a.plan.issue().value();
 }
 static void displacement(){
-    auto w = scenarios::make_lr5_simulation(871); w.asteroids().clear();
+    auto w = scenarios::make_lr5_simulation(871); sim::WorldGeometryFixture::rocks(w).clear();
     const auto id=w.spacecrafts().at(1).id;
     auto& ship=*w.find_spacecraft(id);
     if(ship.docked()) w.try_toggle_docking_for_ship(id);

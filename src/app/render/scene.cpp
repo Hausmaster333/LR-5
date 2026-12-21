@@ -20,7 +20,7 @@ void Application::render() {
     draw_stars();
 
     const bool show_strategic_map = strategic_map_visible();
-    const bool solar_local = active_system_is_solar();
+    const bool solar_local = view_has_decoration();
 
     if (show_strategic_map) {
         draw_strategic_map();
@@ -28,7 +28,7 @@ void Application::render() {
     } else {
         draw_celestial_bodies();
         if (solar_local) {
-            draw_saturn_local_details();
+            draw_profile_local_details();
         }
         if (tactical_beacons_visible()) {
             draw_navigation_beacons();
@@ -136,7 +136,7 @@ void Application::draw_stars() {
 }
 
 // Рисует только локальные детали Сатурна: кольцо A и орбиту Пана
-void Application::draw_saturn_local_details() {
+void Application::draw_profile_local_details() {
     const sim::StarSystem* viewed_system = simulation_state.find_star_system(
         camera.viewed_system_id
     );
@@ -159,10 +159,10 @@ void Application::draw_saturn_local_details() {
     }
 
     const sf::Vector2f center = world_to_screen(saturn->body.position);
-    const float radius = static_cast<float>((sim::constants::a_ring_inner_radius
-        + sim::constants::a_ring_outer_radius) * 0.5 * zoom);
-    const float thickness = static_cast<float>((sim::constants::a_ring_outer_radius
-        - sim::constants::a_ring_inner_radius) * 0.5 * zoom);
+    const float radius = static_cast<float>((presentation.ring_inner_radius
+        + presentation.ring_outer_radius) * 0.5 * zoom);
+    const float thickness = static_cast<float>((presentation.ring_outer_radius
+        - presentation.ring_inner_radius) * 0.5 * zoom);
     if (radius > 8.0f && radius < 12'000.0f) {
         sf::CircleShape ring(radius, 256);
         ring.setOrigin(radius, radius);
@@ -174,7 +174,7 @@ void Application::draw_saturn_local_details() {
     }
 
     const float pan_orbit_radius = static_cast<float>(
-        sim::constants::pan_orbital_radius * zoom
+        presentation.companion_orbit_radius * zoom
     );
 
     if (pan_orbit_radius > 8.0f && pan_orbit_radius < 12'000.0f) {
@@ -731,8 +731,8 @@ void Application::draw_debug_velocity_vectors() {
 
 // Рисует диагностический слой F1
 void Application::draw_debug_world_overlay() {
-    if (active_system_is_solar()) {
-        for (auto id : {scenarios::lr5_saturn, scenarios::lr5_pan}) {
+    if (view_has_decoration()) {
+        for (auto id : presentation.highlighted_gravity_sources) {
             if (const auto source = simulation_state.gravity_source(camera.viewed_system_id, id))
                 draw_debug_circle(source->position, source->radius, sf::Color(255, 75, 75, 210));
         }

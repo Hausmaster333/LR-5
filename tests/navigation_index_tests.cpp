@@ -90,9 +90,13 @@ void check_world(const sim::Simulation& simulation) {
 worldgen::World make_region(std::uint32_t count) {
     worldgen::World region;
     for (std::uint32_t id = 1; id <= count; ++id) {
-        region.systems.push_back({{id, {double(id), 0}}, id < count / 2 ? 1U : 2U,
+        const std::uint32_t second_galaxy_start = count / 2 + 1;
+        region.systems.push_back({{id, {double(id), 0}}, id < second_galaxy_start ? 1U : 2U,
             "Index scene " + std::to_string(id), false});
-        if (id > 1) region.connections.push_back({id - 1, id, 1, true});
+        // Каталог содержит две галактики, но не объявляет межгалактический портал
+        if (id > 1 && id != second_galaxy_start) {
+            region.connections.push_back({id - 1, id, 1, true});
+        }
     }
     return region;
 }

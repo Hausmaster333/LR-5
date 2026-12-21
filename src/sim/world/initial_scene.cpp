@@ -13,44 +13,33 @@ static double random_range(std::mt19937& random, double minimum, double maximum)
     return std::uniform_real_distribution<double>(minimum, maximum)(random);
 }
 
-void Simulation::generate_asteroids_for_system(
-    std::uint32_t system_id,
-    const Vec2& anchor
-) {
-    const StarSystem* system = find_star_system(system_id);
-
-    if (!system) {
-        return;
+void Simulation::validate_field_profile(const OrbitalStation& station, const StarSystem& system) const {
+    const auto& field = system.asteroid_field;
+    const auto range = [](double minimum, double maximum, bool strictly_positive) {
+        return std::isfinite(minimum) && std::isfinite(maximum) && maximum >= minimum &&
+            (strictly_positive ? minimum > 0.0 : minimum >= 0.0);
+    };
+    const auto fraction = [](double value) { return std::isfinite(value) && value >= 0.0 && value <= 1.0; };
+    const auto existing = std::ranges::count_if(asteroid_list, [&](const Asteroid& asteroid) {
+        return asteroid.alive && asteroid.current_system_id == system.id;
+    });
+    if (field.target_population > field.maximum_population ||
+        static_cast<std::size_t>(existing) > field.maximum_population ||
+        !range(field.minimum_radius, field.maximum_radius, true) ||
+        !range(field.minimum_density, field.maximum_density, true) ||
+        !range(field.minimum_added_speed, field.maximum_added_speed, false) ||
+        !range(field.minimum_spawn_distance, field.maximum_spawn_distance, true) ||
+        !fraction(field.static_share) || !fraction(field.inertial_share) || !fraction(field.gravitating_share) ||
+        std::abs(field.static_share + field.inertial_share + field.gravitating_share - 1.0) > 1e-12 ||
+        !std::isfinite(field.maintenance_interval) || field.maintenance_interval <= 0.0 ||
+        !std::isfinite(field.cleanup_distance) || field.cleanup_distance < field.maximum_spawn_distance ||
+        !std::isfinite(field.maximum_visible_radius) || field.maximum_visible_radius < 0.0) {
+        throw std::invalid_argument("world: system " + std::to_string(system.id) + " invalid asteroid field profile");
     }
-
-    const AsteroidFieldProfile& profile = system->asteroid_field;
-    const OrbitalStation* station = find_station(asteroid_field_anchors.at(system_id));
-    if (!station) throw std::logic_error("configured field anchor is missing");
-    const double shield_clearance = station->shield_radius + 400.0;
-    const double minimum_spawn_distance = std::max(
-        profile.minimum_spawn_distance,
-        shield_clearance
-    );
-
-    for (std::size_t index = 0; index < profile.target_population; index++) {
-        const double share = (static_cast<double>(index) + 0.5)
-            / static_cast<double>(profile.target_population);
-        AsteroidMotion motion = AsteroidMotion::Gravitating;
-
-        if (share < profile.static_share) {
-            motion = AsteroidMotion::Static;
-        } else if (share < profile.static_share + profile.inertial_share) {
-            motion = AsteroidMotion::Inertial;
-        }
-
-        spawn_asteroid(
-            system_id,
-            motion,
-            anchor,
-            minimum_spawn_distance,
-            profile.maximum_spawn_distance,
-            random_generator
-        );
+    if (field.target_population != 0 &&
+        (field.maximum_spawn_distance < station.shield_radius + 400.0 ||
+         field.maximum_spawn_distance <= station.shield_radius + field.minimum_radius + 50.0)) {
+        throw std::invalid_argument("world: system " + std::to_string(system.id) + " asteroid field entirely inside shield clearance");
     }
 }
 
@@ -70,10 +59,11 @@ void Simulation::spawn_asteroid(
     }
 
     const AsteroidFieldProfile& profile = system->asteroid_field;
+    if (!has_entity_ids(next_entity_id)) return;
     Asteroid asteroid;
 
     // Случайно выбираем размер, плотность и внешний вид
-    asteroid.id = next_id();
+    asteroid.id = next_entity_id;
     asteroid.current_system_id = system_id;
     asteroid.motion = motion;
     asteroid.radius = random_range(
@@ -89,6 +79,7 @@ void Simulation::spawn_asteroid(
     asteroid.geometry_seed = rng();
 
     // Ищем свободную точку вне щита станции
+    bool accepted_position = false;
     for (int attempt = 0; attempt < 32; attempt++) {
         const double angle = random_range(rng, 0.0, 2.0 * constants::pi);
         const double distance = random_range(
@@ -111,9 +102,12 @@ void Simulation::spawn_asteroid(
         );
 
         if (!inside_station_shield) {
+            accepted_position = true;
             break;
         }
     }
+
+    if (!accepted_position) return;
 
     // Массу и инерцию получаем из объема каменной глыбы
     const double volume = 4.0 / 3.0 * constants::pi
@@ -170,7 +164,14 @@ void Simulation::spawn_asteroid(
 
     asteroid.previous_position = asteroid.body.position;
     asteroid.anchor_time = clock.time();
+    if (motion == AsteroidMotion::Static) {
+        auto validation_sample = asteroid;
+        if (!sample_static_asteroid(validation_sample, clock.time())) return;
+    }
+    if (!std::isfinite(asteroid.body.mass) || !std::isfinite(asteroid.body.inertia) ||
+        !std::isfinite(asteroid.body.velocity.x) || !std::isfinite(asteroid.body.velocity.y)) return;
     asteroid_list.push_back(asteroid);
+    static_cast<void>(claim_entity_id(next_entity_id));
 }
 
 // Поле принадлежит системе, а не кадру. Существующие физические ID сохраняются.
@@ -190,28 +191,29 @@ void Simulation::maintain_station_asteroid_fields() {
         if (position == asteroid_streams.end()) {
             position = asteroid_streams.try_emplace(system->id, seed).first;
         }
-        replenish_asteroids(*station, *system, position->second);
+        replenish_asteroids(*station, *system, position->second, false);
     }
 }
 
-void Simulation::replenish_asteroids(const OrbitalStation& station, StarSystem& system,
-                                    std::mt19937& rng) {
+void Simulation::replenish_asteroids(const OrbitalStation& station, const StarSystem& system,
+                                    std::mt19937& rng, bool initial) {
     const auto& profile = system.asteroid_field;
     const auto anchor = station.structural_origin();
     std::size_t local_count = 0;
     std::size_t system_count = 0;
     for (const auto& asteroid : asteroid_list) {
-        if (asteroid.current_system_id != system.id) continue;
+        if (!asteroid.alive || asteroid.current_system_id != system.id) continue;
         ++system_count;
         if ((asteroid.body.position - anchor).length() <= profile.maximum_spawn_distance) ++local_count;
     }
     const auto required = profile.target_population > local_count ? profile.target_population - local_count : 0;
     const auto available = profile.maximum_population > system_count ? profile.maximum_population - system_count : 0;
-    const auto count = std::min({profile.maximum_spawn_per_update, required, available});
+    const auto count = std::min({initial ? required : profile.maximum_spawn_per_update, required, available});
     const auto minimum = std::max(profile.minimum_spawn_distance, station.shield_radius + 400.0);
     if (minimum > profile.maximum_spawn_distance) return;
-    for (std::size_t i = 0; i < count; ++i) {
-        const double selector = random_range(rng, 0.0, 1.0);
+    for (std::size_t i = 0; i < count && has_entity_ids(next_entity_id); ++i) {
+        const double selector = initial ? (static_cast<double>(i) + 0.5) / static_cast<double>(count)
+                                        : random_range(rng, 0.0, 1.0);
         const auto motion = selector < profile.static_share ? AsteroidMotion::Static
             : selector < profile.static_share + profile.inertial_share ? AsteroidMotion::Inertial
             : AsteroidMotion::Gravitating;

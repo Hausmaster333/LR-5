@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include <sim/simulation.hpp>
 #include <sim/fixed_step_driver.hpp>
@@ -49,7 +50,7 @@ int main() {
     auto other = scenarios::make_lr5_simulation(831);
     const auto test_replenishment = [&](sim::Simulation& state) {
         state.enable_station_asteroid_fields(true);
-        state.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(state).clear();
         for (int i = 0; i < 80; ++i) state.step(dt, {});
     };
     test_replenishment(world);

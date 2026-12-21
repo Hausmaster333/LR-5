@@ -1,5 +1,7 @@
 #pragma once
 
+#include "world_geometry_fixture.hpp"
+
 #include "scenarios/lr5.hpp"
 #include "sim/simulation.hpp"
 #include "worldgen/world.hpp"
@@ -11,7 +13,7 @@ struct GateFixture {
     std::vector<sim::Simulation::GeneratedSystemRef> systems;
 
     GateFixture() {
-        world.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(world).clear();
         worldgen::World catalog;
         catalog.seed = 871;
         catalog.systems = {

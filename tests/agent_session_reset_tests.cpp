@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include <iostream>
 #include <scenarios/strategy.hpp>
@@ -16,7 +17,7 @@ enum class ResetCase { None, NewApproach, NewTicket };
 
 void cancellation(ResetCase mode) {
     auto world = scenarios::make_lr5_simulation(871);
-    world.asteroids().clear();
+    sim::WorldGeometryFixture::rocks(world).clear();
     auto &ship = world.active_spacecraft();
     require(ship.docking.has_value(), "initial physical dock");
     const auto station = ship.docking->station_id;

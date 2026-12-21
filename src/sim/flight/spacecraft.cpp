@@ -215,6 +215,9 @@ void Simulation::update_active_telemetry(
     const sim::Vec2& gravity_before
 ) {
     // Складываем тягу двигателей и гравитацию
+    ship_telemetry.ship_id = ship.id;
+    ship_telemetry.system_id = ship.current_system_id;
+    ship_telemetry.sample_time = clock.time();
     ship_telemetry.gravity_acceleration = gravity_before;
     ship_telemetry.net_force = ship.body.accumulated_force
         + gravity_before * ship.body.mass;

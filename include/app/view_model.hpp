@@ -2,6 +2,7 @@
 
 #include "sim/physics/vec2.hpp"
 #include "sim/navigation/warp_drive.hpp"
+#include "sim/world/star_system.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -35,6 +36,18 @@ struct MapTransform {
         return result;
     }
 };
+
+inline sim::Vec2 system_map_origin(std::span<const sim::CelestialBody> bodies) {
+    const auto root = std::ranges::find_if(bodies, [](const sim::CelestialBody& body) {
+        return !body.parent_body_id;
+    });
+    return root == bodies.end() ? sim::Vec2{} : root->body.position;
+}
+
+inline bool better_map_focus(double distance, double limit, std::uint32_t id, std::uint32_t chosen) {
+    return distance >= 0.0 && distance <= limit &&
+        (chosen == 0 || distance < limit || id < chosen);
+}
 
 struct LabelBox {
     double left;

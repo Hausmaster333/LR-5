@@ -443,15 +443,18 @@ void Application::draw_diagnostics() {
             return projectile.current_system_id == system_id;
         }
     ));
+    const auto sampled = [&](std::string value) {
+        return t.available() ? value : std::string("—");
+    };
     const std::array<std::string, 12> lines{{
-        "F1 — ДИАГНОСТИКА",
-        "Сила: " + engineering(t.net_force.length(), "N"),
-        "Ускорение: " + fixed(t.acceleration.length(), 5) + " м/с²",
-        "Момент: " + engineering(t.net_torque, "N·m"),
-        "Тяга W/Q/E/S: " + fixed(t.central_thrust / 1000.0, 0) + "/"
+        t.available() ? "F1 — ДИАГНОСТИКА" : "F1 — ДИАГНОСТИКА · НЕТ ЗАМЕРА",
+        "Сила: " + sampled(engineering(t.net_force.length(), "N")),
+        "Ускорение: " + sampled(fixed(t.acceleration.length(), 5) + " м/с²"),
+        "Момент: " + sampled(engineering(t.net_torque, "N·m")),
+        "Тяга W/Q/E/S: " + sampled(fixed(t.central_thrust / 1000.0, 0) + "/"
             + fixed(t.left_thrust / 1000.0, 0) + "/" + fixed(t.right_thrust / 1000.0, 0)
-            + "/" + fixed(t.retro_thrust / 1000.0, 0) + " кН",
-        "Гравитация: " + fixed(t.gravity_acceleration.length(), 7) + " м/с²",
+            + "/" + fixed(t.retro_thrust / 1000.0, 0) + " кН"),
+        "Гравитация: " + sampled(fixed(t.gravity_acceleration.length(), 7) + " м/с²"),
         "Stationkeeping: " + std::string(stationkeeping_name(st.stationkeeping_state))
             + "  a=" + fixed(stationkeeping_acceleration, 6) + " м/с²",
         "Тяга/расход: " + engineering(st.stationkeeping_force.length(), "N")

@@ -41,6 +41,39 @@ Simulation::WorldLookup Simulation::build_world_lookup(const Universe& universe)
             }
         }
     }
+    const auto& graph = universe.navigation_network.route_graph;
+    for (const auto& node : graph.nodes()) {
+        if (!lookup.beacons.contains(node.beacon_id)) {
+            throw std::invalid_argument("world: route node refers to an unknown beacon");
+        }
+    }
+    std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> gate_ends;
+    for (const auto& edge : graph.edges()) {
+        const auto* from = graph.find_node(edge.from_node_id);
+        const auto* to = graph.find_node(edge.to_node_id);
+        if (!from || !to || !travel::valid_quantity(edge.estimated_time) ||
+            !travel::valid_quantity(edge.distance) || !travel::valid_quantity(edge.distance_light_years) ||
+            !travel::valid_quantity(edge.risk) || !travel::valid_quantity(edge.travel_use.fuel_kg) ||
+            !travel::valid_quantity(edge.travel_use.energy_j)) {
+            throw std::invalid_argument("world: invalid route edge endpoints or quantities");
+        }
+        const auto& origin = lookup.beacons.at(from->beacon_id).system;
+        const auto& destination = lookup.beacons.at(to->beacon_id).system;
+        const bool same_galaxy = origin.galaxy == destination.galaxy;
+        const bool same_system = same_galaxy && origin.system == destination.system;
+        if ((edge.type == RouteEdgeType::Intergalactic && same_galaxy) ||
+            (edge.type == RouteEdgeType::Interstellar && (!same_galaxy || same_system)) ||
+            (edge.type != RouteEdgeType::Intergalactic && edge.type != RouteEdgeType::Interstellar && !same_system)) {
+            throw std::invalid_argument("world: route edge scale disagrees with beacon systems");
+        }
+        if (edge.gate_id != 0) {
+            const auto ends = std::pair{std::min(from->id, to->id), std::max(from->id, to->id)};
+            const auto [gate, new_gate] = gate_ends.try_emplace(edge.gate_id, ends);
+            if (!new_gate && gate->second != ends) {
+                throw std::invalid_argument("world: conflicting endpoints for a shared gate ID");
+            }
+        }
+    }
     return lookup;
 }
 

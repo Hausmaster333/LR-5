@@ -14,6 +14,17 @@ int main() {
         expect(zoomed.zoom == 50 && (zoomed.to_world(cursor) - world).length() < 1e-8, "zoom bound and cursor anchor");
         const app::LabelBox boxes[]{{0,0,20,20,1},{5,5,20,20,10},{100,100,20,20,1},{101,101,20,20,1}};
         expect(app::visible_labels(boxes, 4) == std::vector<std::size_t>{1,2}, "rank and stable ties");
+        sim::CelestialBody orbiting;
+        orbiting.parent_body_id = 12;
+        orbiting.body.position = {30, 80};
+        sim::CelestialBody root;
+        root.id = 12;
+        root.body.position = {2,5};
+        const sim::CelestialBody unordered[]{orbiting, root};
+        expect((app::system_map_origin(unordered) - root.body.position).length() == 0.0 &&
+            app::system_map_origin({}).length() == 0.0, "system camera uses the root or finite empty origin");
+        expect(app::better_map_focus(4,4,12,16) && !app::better_map_focus(4,4,16,12),
+            "equal screen distance is independent of traversal order");
         sim::WarpDrive warp;
         warp.state = sim::WarpState::Transit;
         warp.admitted_tick = 40;

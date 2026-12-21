@@ -1,7 +1,12 @@
+#include "world_geometry_fixture.hpp"
 #include "graph_test_support.hpp"
 #include <sim/simulation.hpp>
+#include <worldgen/world.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
+#include <string_view>
 
 namespace {
 sim::WorldDefinition example(std::uint32_t active, double mass) {
@@ -203,6 +208,163 @@ int main() {
             expect(refused && world.tick() == 1 && world.session_generation() == generation &&
                 world.active_spacecraft_id_value() == 9, "failed load cannot change the active world");
         };
+        for (auto phase : {sim::WarpState::Preparing, sim::WarpState::Opening, sim::WarpState::Transit,
+                           sim::WarpState::Exiting, sim::WarpState::Cooldown}) {
+            auto interrupted = example(11, 1e25);
+            interrupted.spacecraft.front().warp_drive.state = phase;
+            interrupted.spacecraft.front().warp_drive.transit_id = 7;
+            bool refused = false;
+            try {
+                sim::Simulation fresh(interrupted);
+            } catch (const std::invalid_argument& error) {
+                refused = std::string_view(error.what()).find("invalid starting warp state") != std::string_view::npos;
+            }
+            expect(refused, "fresh constructor refuses a saved flight phase without its scheduled event");
+            invalid(std::move(interrupted));
+        }
+        auto canonical = example(11, 1e25);
+        sim::OrbitalStation berth;
+        berth.id = 13;
+        berth.current_system_id = 2;
+        berth.orbit_parent_body_id = 3;
+        berth.body.position = {1e8,0};
+        berth.ports.push_back({});
+        canonical.stations.push_back(berth);
+        canonical.initial_docking.push_back({11,13,0});
+        sim::Simulation berthed(canonical);
+        expect(berthed.active_spacecraft().docking == sim::DockingReference{13,0} &&
+            berthed.stations().front().ports.front().occupied_ship == 11, "port zero derives both live links");
+        canonical.initial_docking.push_back({11,13,0});
+        invalid(std::move(canonical));
+        auto ghost_reservation = example(11, 1e25);
+        ghost_reservation.spacecraft.front().warp_drive.reserved_gate = 17;
+        invalid(std::move(ghost_reservation));
+        auto tuned_drive = example(11, 1e25);
+        tuned_drive.spacecraft.front().warp_drive.preparation_duration = 0.25;
+        sim::Simulation configured(tuned_drive);
+        expect(configured.active_spacecraft().warp_drive.preparation_duration == 0.25,
+            "a legitimate idle drive still retains its timing configuration");
+        auto anchored = example(11, 1e25);
+        sim::Asteroid rock;
+        rock.id = 31;
+        rock.current_system_id = 2;
+        rock.orbit_parent_body_id = 3;
+        rock.body.position = {2e7,0};
+        anchored.asteroids.push_back(rock);
+        invalid(anchored);
+        anchored.asteroids.front().orbital_anchor = {2e7,0};
+        sim::Simulation orbital_rock(anchored);
+        expect(orbital_rock.asteroids().front().body.position.x == 2e7 &&
+            orbital_rock.asteroids().front().body.velocity.y > 0.0, "static rock starts at its declared anchor");
+        orbital_rock.step(sim::constants::fixed_time_step / 2.0, {});
+        expect(std::isfinite(orbital_rock.asteroids().front().body.position.x) &&
+            orbital_rock.asteroids().front().body.position.y > 0.0, "static rock advances on a fractional step");
+        auto near_limit = example(std::numeric_limits<std::uint32_t>::max() - 2, 1e25);
+        sim::Simulation limited(near_limit);
+        const auto last_id = limited.add_civilian_coaster(2, 1e7, 0.1);
+        expect(last_id == std::numeric_limits<std::uint32_t>::max() - 1, "last valid game entity ID");
+        bool exhausted = false;
+        try {
+            limited.add_civilian_coaster(2, 1e7, 0.2);
+        } catch (const std::overflow_error&) {
+            exhausted = true;
+        }
+        expect(exhausted && limited.spacecrafts().size() == 2, "exhaustion cannot wrap or publish a partial ship");
+        auto two_free = example(std::numeric_limits<std::uint32_t>::max() - 3, 1e25);
+        sim::Simulation limited_import(two_free);
+        worldgen::World too_many_ids;
+        too_many_ids.systems = {{{10, {0,0}}, 7, "one system", false}};
+        bool import_exhausted = false;
+        try {
+            limited_import.install_generated_region(too_many_ids);
+        } catch (const std::overflow_error&) {
+            import_exhausted = true;
+        }
+        expect(import_exhausted && limited_import.universe().galaxies.size() == 1 &&
+            limited_import.route_graph().nodes().empty() &&
+            limited_import.add_civilian_coaster(2, 1e7, 0.1) == std::numeric_limits<std::uint32_t>::max() - 2,
+            "rejected import does not publish an index or consume staged IDs");
+
+
+        auto telemetry_case = example(11, 1e25);
+        auto other_pilot = telemetry_case.spacecraft.front();
+        other_pilot.id = 12;
+        other_pilot.body.position = other_pilot.previous_position = {1e6,0};
+        telemetry_case.spacecraft.push_back(other_pilot);
+        sim::Simulation telemetry_world(telemetry_case);
+        expect(!telemetry_world.telemetry().available(), "new session has no previous-step sample");
+        telemetry_world.step(sim::constants::fixed_time_step,{});
+        expect(telemetry_world.telemetry().available() && telemetry_world.telemetry().ship_id == 11 &&
+            telemetry_world.telemetry().system_id == 2 && telemetry_world.telemetry().sample_time == 0.0,
+            "sample owns its pilot, system and left boundary");
+        telemetry_world.cycle_active_spacecraft();
+        expect(!telemetry_world.telemetry().available(), "switch does not display previous pilot's sample");
+        telemetry_world.step(sim::constants::fixed_time_step,{});
+        expect(telemetry_world.telemetry().available() && telemetry_world.telemetry().ship_id == 12 &&
+            telemetry_world.telemetry().gravity_acceleration.length() > 0.0,
+            "the next measured step belongs to the new pilot");
+
+        worldgen::World cross_galaxy;
+        cross_galaxy.systems = {{{10, {0, 0}}, 7, "A", false}, {{20, {1, 0}}, 8, "B", false}};
+        cross_galaxy.connections = {{10,20,1,true}};
+        const auto prior_system_count = world.universe().galaxies.size();
+        bool rejected_bridge = false;
+        try {
+            world.install_generated_region(cross_galaxy);
+        } catch (const std::invalid_argument&) {
+            rejected_bridge = true;
+        }
+        expect(rejected_bridge && world.universe().galaxies.size() == prior_system_count &&
+            world.route_graph().edges().empty(), "an invalid cross-galaxy import does not publish geometry or edges");
+
+        auto placement = example(11, 1e25);
+        sim::OrbitalStation orbiting;
+        orbiting.id = 13;
+        orbiting.current_system_id = 2;
+        orbiting.orbit_parent_body_id = 3;
+        placement.stations.push_back(orbiting);
+        placement.initial_orbit_stations.push_back(13);
+        invalid(placement);
+        placement.stations.front().target_orbit.semi_major_axis = 1e8;
+        auto unphysical_placement = placement;
+        unphysical_placement.stations.front().target_orbit.eccentricity = std::numeric_limits<double>::quiet_NaN();
+        invalid(unphysical_placement);
+        unphysical_placement.stations.front().target_orbit.eccentricity = 0.9999;
+        invalid(unphysical_placement);
+        auto repeated_placement = placement;
+        repeated_placement.initial_orbit_stations.push_back(13);
+        invalid(std::move(repeated_placement));
+        sim::Simulation proper_station(placement);
+        expect(proper_station.stations().front().structural_origin().length() == 1e8,
+            "valid orbital placement is measured at the structure origin");
+        placement.initial_orbit_stations.clear();
+        placement.stations.front().body.position = {1e8,0};
+        placement.initial_field_stations.push_back(13);
+        auto& field_configuration = placement.universe.galaxies.front().star_systems.front().asteroid_field;
+        field_configuration.target_population = field_configuration.maximum_population = 2;
+        rock.motion = sim::AsteroidMotion::Inertial;
+        rock.body.position = {2e8,0};
+        placement.asteroids.push_back(rock);
+        sim::Simulation limited_field(placement);
+        expect(limited_field.asteroids().size() == 2, "one distant live asteroid still consumes the system cap");
+        auto occluded = placement;
+        auto covering = occluded.stations.front();
+        covering.id = 14;
+        covering.shield_radius = 1e6;
+        occluded.stations.push_back(covering);
+        sim::Simulation covered_field(occluded);
+        expect(covered_field.asteroids().size() == 1, "failed sampled positions never publish inside a neighbouring shield");
+        covered_field.enable_station_asteroid_fields(true);
+        covered_field.step(sim::constants::fixed_time_step,{});
+        expect(covered_field.asteroids().size() == 1 &&
+            covered_field.add_civilian_coaster(2, 1e7, 0.2) == 32,
+            "bounded failed maintenance does not consume an asteroid ID");
+        auto invalid_field = placement;
+        ++invalid_field.universe.galaxies.front().star_systems.front().asteroid_field.target_population;
+        invalid(std::move(invalid_field));
+        field_configuration.minimum_spawn_distance = field_configuration.maximum_spawn_distance = 2300.0;
+        field_configuration.minimum_radius = field_configuration.maximum_radius = 1000.0;
+        invalid(std::move(placement));
         auto broken = example(11, 1e25);
         broken.active_ship = 99;
         invalid(std::move(broken));
@@ -271,8 +433,8 @@ int main() {
         expect(field_one.find_nearest_station(2, field_one.find_station(12)->structural_origin())->id == 12 &&
             field_two.find_nearest_station(2, field_two.find_station(12)->structural_origin())->id == 12,
             "A28 nearest equidistant station resolves by ID");
-        field_one.asteroids().clear();
-        field_two.asteroids().clear();
+        sim::WorldGeometryFixture::rocks(field_one).clear();
+        sim::WorldGeometryFixture::rocks(field_two).clear();
         field_one.enable_station_asteroid_fields(true);
         field_two.enable_station_asteroid_fields(true);
         field_one.step(sim::constants::fixed_time_step,{});

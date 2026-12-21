@@ -9,6 +9,7 @@
 int Application::run_agents_demo(bool scale, bool pan) {
     if (!presentation.lr5_demonstrations) return 1;
     scenarios::reset_lr5_at_beacon(simulation_state, simulation_state.seed(), scenarios::lr5_earth_beacon, !scale);
+    refresh_session_beacon_labels();
     simulation_state.enable_station_asteroid_fields(scale);
     const auto* source = simulation_state.find_beacon(scenarios::lr5_earth_beacon);
     const auto* target = simulation_state.find_beacon(scenarios::lr5_saturn_beacon);

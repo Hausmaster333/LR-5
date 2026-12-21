@@ -323,6 +323,9 @@ void Simulation::update_projectiles(double time_step) {
 
 // Выполняет выстрел выбранного оружия
 FireResult Simulation::try_fire(WeaponType type) {
+    if (!has_entity_ids(next_entity_id)) {
+        return {false, {}, {}, "Диапазон идентификаторов объектов исчерпан"};
+    }
     Spacecraft& ship = active_spacecraft();
 
     if (!ship.supports_weapon(type)) {

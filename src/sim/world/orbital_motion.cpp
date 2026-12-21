@@ -74,21 +74,27 @@ Vec2 OrbitalMotionSystem::orbit_velocity(const Orbit& orbit, double parent_mass,
     return sample_orbit(orbit, parent_mass, time).velocity;
 }
 
+bool OrbitalMotionSystem::valid_orbit(const Orbit& orbit, double parent_mass) {
+    if (!std::isfinite(orbit.semi_major_axis) || orbit.semi_major_axis <= 0.0 ||
+        !std::isfinite(orbit.eccentricity) || orbit.eccentricity < 0.0 || orbit.eccentricity >= 1.0 ||
+        !std::isfinite(orbit.argument_of_periapsis) || !std::isfinite(orbit.initial_true_anomaly) ||
+        !std::isfinite(orbit.epoch) || !std::isfinite(parent_mass) || parent_mass <= 0.0) {
+        return false;
+    }
+    const double cube = std::pow(orbit.semi_major_axis, 3.0);
+    const double mean_motion_squared = constants::gravitational_constant * parent_mass / cube;
+    return std::isfinite(cube) && cube > 0.0 &&
+        std::isfinite(mean_motion_squared) && mean_motion_squared > 0.0;
+}
+
 std::vector<BodyOrbitStep> OrbitalMotionSystem::build_order(const StarSystem& system) {
     const auto& bodies = system.celestial_bodies;
-    const auto valid_orbit = [](const Orbit& orbit) {
-        return std::isfinite(orbit.semi_major_axis) && orbit.semi_major_axis > 0.0 &&
-            std::isfinite(orbit.eccentricity) && orbit.eccentricity >= 0.0 && orbit.eccentricity < 1.0 &&
-            std::isfinite(orbit.argument_of_periapsis) && std::isfinite(orbit.initial_true_anomaly) &&
-            std::isfinite(orbit.epoch);
-    };
     std::unordered_map<std::uint32_t, std::size_t> by_id;
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         const auto& body = bodies[i];
         if (!std::isfinite(body.mass) || body.mass < 0 ||
             (body.type != CelestialBodyType::AsteroidBelt && body.mass == 0) ||
-            !std::isfinite(body.radius) || body.radius < 0 ||
-            (body.parent_body_id && !valid_orbit(body.orbit)))
+            !std::isfinite(body.radius) || body.radius < 0)
             throw std::invalid_argument("world: invalid body mass, radius or orbit");
         if (!by_id.emplace(body.id, i).second)
             throw std::invalid_argument("world: duplicate orbital body");
@@ -101,13 +107,16 @@ std::vector<BodyOrbitStep> OrbitalMotionSystem::build_order(const StarSystem& sy
         } else {
             const auto parent = by_id.find(*bodies[i].parent_body_id);
             if (parent == by_id.end()) throw std::invalid_argument("world: unknown orbital parent");
+            if (!valid_orbit(bodies[i].orbit, bodies[parent->second].mass)) {
+                throw std::invalid_argument("world: invalid body orbit or parent mass");
+            }
             parents[i] = parent->second;
         }
     }
     for (const auto& beacon : system.navigation_beacons) {
         const auto parent = by_id.find(beacon.parent_body_id);
         if (parent == by_id.end() || bodies[parent->second].mass <= 0 ||
-            !valid_orbit(beacon.orbit) || !std::isfinite(beacon.activation_radius) ||
+            !valid_orbit(beacon.orbit, bodies[parent->second].mass) || !std::isfinite(beacon.activation_radius) ||
             !std::isfinite(beacon.safe_exit_radius) || beacon.safe_exit_radius < 0 ||
             beacon.activation_radius < beacon.safe_exit_radius)
             throw std::invalid_argument("world: invalid beacon orbit or activation radius");

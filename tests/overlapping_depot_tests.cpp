@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include "gate_fixture.hpp"
 #include <iostream>
@@ -109,7 +110,7 @@ int main() {
         carrier->body.position = carrier->previous_position = origin->body.position + sim::Vec2{100, 0};
         require((carrier->body.position - origin->body.position).length() < origin->activation_radius, "in range");
         if (overlap)
-            const_cast<sim::NavigationBeacon &>(*other).body.position = carrier->body.position;
+            sim::WorldGeometryFixture::set_beacon_position(restricted, other->id, carrier->body.position);
         auto node = restricted.route_graph().find_node_by_beacon(other->id)->id;
         const auto blocked = restricted.route_graph().outgoing_edges(node);
         for (auto edge : blocked)

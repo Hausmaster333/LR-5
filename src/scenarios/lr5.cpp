@@ -1,3 +1,4 @@
+#include "scenarios/lr5_parameters.hpp"
 #include "scenarios/lr5.hpp"
 
 #include "sim/physics/constants.hpp"
@@ -32,6 +33,16 @@ enum class StationModel {
     TrappistResearch,
     AndromedaBastion
 };
+
+std::uint32_t station_identity(StationModel model) {
+    switch (model) {
+        case StationModel::SaturnComplex: return lr5_solar_station;
+        case StationModel::TrappistResearch: return lr5_trappist_station;
+        case StationModel::AndromedaBastion: return lr5_andromeda_station;
+    }
+    throw std::logic_error("LR-5 unknown station role");
+}
+
 
 struct Lr5Builder {
     Universe universe_state;
@@ -68,7 +79,7 @@ struct Lr5Builder {
         return station == station_list.end() ? nullptr : &*station;
     }
     OrbitalStation& solar_station() {
-        auto* station = station_for(84);
+        auto* station = station_for(lr5_solar_station);
         if (!station) throw std::logic_error("LR-5 solar station role not linked");
         return *station;
     }
@@ -151,8 +162,8 @@ void Lr5Builder::initialize_solar_system(Galaxy& galaxy) {
         "Sun",
         CelestialBodyType::Star,
         {},
-        constants::solar_mass,
-        constants::solar_radius,
+        scenarios::lr5_parameters::solar_mass,
+        scenarios::lr5_parameters::solar_radius,
         {},
         {255, 216, 120}
     );
@@ -181,11 +192,11 @@ void Lr5Builder::initialize_solar_system(Galaxy& galaxy) {
     add_body("Callisto", CelestialBodyType::Satellite, jupiter,
         1.0759e23, 2.410e6, make_orbit(1.8827e9, 0.0074, 3.1), {135, 125, 115});
     saturn_body_id = add_body("Saturn", CelestialBodyType::Planet, sun_body_id,
-        constants::saturn_mass, constants::saturn_mean_radius,
+        scenarios::lr5_parameters::saturn_mass, scenarios::lr5_parameters::saturn_mean_radius,
         make_orbit(1.4335e12, 0.0565, 4.2), {220, 190, 130});
     pan_body_id = add_body("Pan", CelestialBodyType::Satellite, saturn_body_id,
-        constants::pan_mass, constants::pan_mean_radius,
-        make_orbit(constants::pan_orbital_radius, 0.0, 0.0), {180, 165, 130});
+        scenarios::lr5_parameters::pan_mass, scenarios::lr5_parameters::pan_mean_radius,
+        make_orbit(scenarios::lr5_parameters::pan_orbital_radius, 0.0, 0.0), {180, 165, 130});
     add_body("Titan", CelestialBodyType::Satellite, saturn_body_id,
         1.3452e23, 2.5747e6, make_orbit(1.22187e9, 0.0288, 2.2), {205, 155, 90});
     add_body("Enceladus", CelestialBodyType::Satellite, saturn_body_id,
@@ -230,8 +241,8 @@ void Lr5Builder::initialize_solar_system(Galaxy& galaxy) {
     add_beacon(
         "Saturn: beacon 1",
         saturn_body_id,
-        constants::pan_orbital_radius + 40'000.0,
-        206'000.0 / constants::pan_orbital_radius,
+        scenarios::lr5_parameters::pan_orbital_radius + 40'000.0,
+        206'000.0 / scenarios::lr5_parameters::pan_orbital_radius,
         120'000.0,
         10'000.0
     );
@@ -283,10 +294,10 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
     };
 
     const auto earth_masses = [](double value) {
-        return value * constants::earth_mass;
+        return value * scenarios::lr5_parameters::earth_mass;
     };
     const auto earth_radii = [](double value) {
-        return value * constants::earth_radius;
+        return value * scenarios::lr5_parameters::earth_radius;
     };
     const auto astronomical_units = [](double value) {
         return value * constants::astronomical_unit;
@@ -296,8 +307,8 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         "TRAPPIST-1",
         CelestialBodyType::Star,
         {},
-        0.0898 * constants::solar_mass,
-        0.1192 * constants::solar_radius,
+        0.0898 * scenarios::lr5_parameters::solar_mass,
+        0.1192 * scenarios::lr5_parameters::solar_radius,
         {},
         {255, 95, 65}
     );
@@ -453,8 +464,8 @@ void Lr5Builder::initialize_andromeda_system(Galaxy& galaxy) {
         "Andromeda Gateway",
         CelestialBodyType::Star,
         {},
-        1.12 * constants::solar_mass,
-        1.25 * constants::solar_radius,
+        1.12 * scenarios::lr5_parameters::solar_mass,
+        1.25 * scenarios::lr5_parameters::solar_radius,
         {},
         {180, 210, 255}
     );
@@ -462,8 +473,8 @@ void Lr5Builder::initialize_andromeda_system(Galaxy& galaxy) {
         "Andromeda Gateway b",
         CelestialBodyType::Planet,
         star,
-        0.8 * constants::earth_mass,
-        0.9 * constants::earth_radius,
+        0.8 * scenarios::lr5_parameters::earth_mass,
+        0.9 * scenarios::lr5_parameters::earth_radius,
         make_orbit(astronomical_units(0.62), 0.04, 0.5),
         {150, 145, 135}
     );
@@ -471,8 +482,8 @@ void Lr5Builder::initialize_andromeda_system(Galaxy& galaxy) {
         "Andromeda Gateway c",
         CelestialBodyType::Planet,
         star,
-        2.1 * constants::earth_mass,
-        1.35 * constants::earth_radius,
+        2.1 * scenarios::lr5_parameters::earth_mass,
+        1.35 * scenarios::lr5_parameters::earth_radius,
         make_orbit(astronomical_units(1.35), 0.08, 2.1),
         {110, 160, 205}
     );
@@ -480,8 +491,8 @@ void Lr5Builder::initialize_andromeda_system(Galaxy& galaxy) {
         "Andromeda Gateway d",
         CelestialBodyType::Planet,
         star,
-        8.0 * constants::earth_mass,
-        3.0 * constants::earth_radius,
+        8.0 * scenarios::lr5_parameters::earth_mass,
+        3.0 * scenarios::lr5_parameters::earth_radius,
         make_orbit(astronomical_units(3.7), 0.12, 4.3),
         {115, 120, 190}
     );
@@ -659,7 +670,7 @@ OrbitalStation Lr5Builder::create_station(
     const Orbit& orbit
 ) {
     OrbitalStation station;
-    station.id = next_id();
+    station.id = station_identity(station_class);
     station.current_system_id = system_id;
     station.orbit_parent_body_id = parent_body_id;
     station.target_orbit = orbit;
@@ -747,10 +758,17 @@ OrbitalStation Lr5Builder::create_station(
 // Создает станции всех локальных систем
 void Lr5Builder::initialize_stations() {
     station_list.clear();
+    // Роли сохраняют номера независимо от порядка деклараций станций.
+    for (auto expected : {lr5_solar_station, lr5_trappist_station, lr5_andromeda_station}) {
+        if (next_id() != expected) {
+            throw std::logic_error("LR-5 fixed station identities conflict with the catalog");
+        }
+    }
+
 
     Orbit saturn_orbit;
-    saturn_orbit.semi_major_axis = constants::pan_orbital_radius;
-    saturn_orbit.initial_true_anomaly = 206'000.0 / constants::pan_orbital_radius;
+    saturn_orbit.semi_major_axis = scenarios::lr5_parameters::pan_orbital_radius;
+    saturn_orbit.initial_true_anomaly = 206'000.0 / scenarios::lr5_parameters::pan_orbital_radius;
     station_list.push_back(create_station(
         StationModel::SaturnComplex,
         solar_system_id,
@@ -807,11 +825,7 @@ void Lr5Builder::initialize_interceptor() {
         400.0, 210.0, 30'000.0, 300.0, 2.0, 10'000.0,
         constants::pi, 30.0, false
     };
-    ship.engines = {
-        {"Central", EngineRole::Main, {-11.4, 0.0}, 700'000.0, 450.0, 0.0, 15.0 * constants::pi / 180.0},
-        {"Left", EngineRole::Left, {-11.2, 4.5}, 160'000.0, 450.0},
-        {"Right", EngineRole::Right, {-11.2, -4.5}, 160'000.0, 450.0}
-    };
+    ship.engines = lr5_interceptor_engines();
     ship.body.mass = ship.total_mass();
     ship.body.inertia = ship.moment_of_inertia();
 
@@ -947,7 +961,7 @@ void Lr5Builder::initialize_heavy_battleship() {
 
 // Добавляет исследовательский крейсер TRAPPIST-1
 void Lr5Builder::initialize_trappist_cruiser() {
-    auto* station = station_for(85);
+    auto* station = station_for(lr5_trappist_station);
     if (!station) throw std::logic_error("LR-5 station role not linked");
     Spacecraft ship = medium_design;
     ship.id = next_id();
@@ -966,7 +980,7 @@ void Lr5Builder::initialize_trappist_cruiser() {
 
 // Добавляет линкор охраны Andromeda Gateway
 void Lr5Builder::initialize_andromeda_battleship() {
-    auto* station = station_for(86);
+    auto* station = station_for(lr5_andromeda_station);
     if (!station) throw std::logic_error("LR-5 station role not linked");
     Spacecraft ship = heavy_design;
     ship.id = next_id();
@@ -986,6 +1000,26 @@ void Lr5Builder::initialize_andromeda_battleship() {
 
 } // namespace
 
+std::vector<sim::Engine> lr5_interceptor_engines() {
+    using sim::EngineRole;
+    namespace constants = sim::constants;
+    return {
+        {"Central", EngineRole::Main, {-11.4, 0.0}, 700'000.0, 450.0, 0.0, 15.0 * constants::pi / 180.0},
+        {"Left", EngineRole::Left, {-11.2, 4.5}, 160'000.0, 450.0},
+        {"Right", EngineRole::Right, {-11.2, -4.5}, 160'000.0, 450.0}
+    };
+}
+
+void reset_lr5_strategy_demo(sim::Simulation& world, std::uint32_t seed) {
+    auto profile = make_lr5();
+    auto scout = std::ranges::find(profile.spacecraft, lr5_scout_ship, &sim::Spacecraft::id);
+    if (scout == profile.spacecraft.end()) {
+        throw std::logic_error("LR-5 strategy scout role is missing");
+    }
+    scout->cargo_capacity_lots = 1;
+    world.reset(std::move(profile), seed);
+}
+
 sim::WorldDefinition make_lr5() {
     Lr5Builder builder;
     builder.initialize_universe();
@@ -996,9 +1030,17 @@ sim::WorldDefinition make_lr5() {
     world.stations = std::move(builder.station_list);
     world.spacecraft = std::move(builder.spacecraft_list);
     world.active_ship = builder.active_spacecraft_id;
+    for (auto& ship : world.spacecraft) {
+        if (!ship.docking) continue;
+        world.initial_docking.push_back({ship.id, ship.docking->station_id, ship.docking->port_id});
+        ship.docking.reset();
+    }
+    for (auto& station : world.stations) {
+        for (auto& port : station.ports) port.occupied_ship.reset();
+    }
     world.circular_pair = sim::CircularPairDefinition{builder.solar_system_id, builder.saturn_body_id,
-        builder.pan_body_id, sim::constants::pan_orbital_radius, 0.0, "Сатурн", "Пан"};
-    world.initial_orbit_stations = {84, 85, 86};
+        builder.pan_body_id, scenarios::lr5_parameters::pan_orbital_radius, 0.0, "Сатурн", "Пан"};
+    world.initial_orbit_stations = {lr5_solar_station, lr5_trappist_station, lr5_andromeda_station};
     world.initial_field_stations = world.initial_orbit_stations;
     return world;
 }
@@ -1008,12 +1050,9 @@ namespace {
 void assign_beacon_start(sim::WorldDefinition& profile, std::uint32_t ship_id, std::uint32_t beacon) {
     auto ship = std::ranges::find(profile.spacecraft, ship_id, &sim::Spacecraft::id);
     if (ship == profile.spacecraft.end()) throw std::logic_error("LR-5 required ship missing");
-    if (ship->docking) {
-        auto station = std::ranges::find(profile.stations, ship->docking->station_id, &sim::OrbitalStation::id);
-        if (station == profile.stations.end()) throw std::logic_error("LR-5 berth station missing");
-        require_port(*station, ship->docking->port_id).occupied_ship.reset();
-        ship->docking.reset();
-    }
+    std::erase_if(profile.initial_docking, [ship_id](const sim::InitialDockingPlacement& placement) {
+        return placement.ship == ship_id;
+    });
     profile.beacon_placements.push_back({ship_id, beacon});
 }
 
@@ -1024,8 +1063,8 @@ void reset_lr5_at_beacon(sim::Simulation& simulation, std::uint32_t seed, std::u
     auto profile = make_lr5();
     assign_beacon_start(profile, profile.active_ship, beacon);
     // Порядок выдачи ID/RNG сохраняется и при демонстрационном выключении помех.
+    profile.keep_starting_asteroids = !clear_asteroids;
     simulation.reset(std::move(profile), seed);
-    if (clear_asteroids) simulation.asteroids().clear();
 }
 
 void reset_lr5_civilian_session(sim::Simulation& simulation, std::uint32_t seed) {

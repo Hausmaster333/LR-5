@@ -49,8 +49,9 @@ void require(bool condition, const char* message) {
 }
 
 Run execute(unsigned seed, unsigned zones, bool scaled) {
-    auto world = scenarios::make_lr5_simulation(seed);
-    world.asteroids().clear();
+    auto profile = scenarios::make_lr5();
+    profile.keep_starting_asteroids = false;
+    sim::Simulation world(std::move(profile), seed);
     world.enable_isolated_coasting(scaled);
     sim::AgentSimulation agents(world, scaled ? sim::CivilianSchedule{24, true, true} : sim::CivilianSchedule{});
     const auto demo = sim::create_strategy_scenario(world, agents);

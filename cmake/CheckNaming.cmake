@@ -1,12 +1,12 @@
-file(GLOB_RECURSE project_files
-    "${PROJECT_ROOT}/include/*.hpp"
-    "${PROJECT_ROOT}/include/*.tpp"
-    "${PROJECT_ROOT}/src/*.hpp"
-    "${PROJECT_ROOT}/src/*.cpp"
-    "${PROJECT_ROOT}/tests/*.hpp"
-    "${PROJECT_ROOT}/tests/*.cpp"
-    "${PROJECT_ROOT}/benchmarks/*.cpp"
+cmake_minimum_required(VERSION 3.20)
+
+file(GLOB_RECURSE project_files LIST_DIRECTORIES false
+    "${PROJECT_ROOT}/include/*"
+    "${PROJECT_ROOT}/src/*"
+    "${PROJECT_ROOT}/tests/*"
+    "${PROJECT_ROOT}/benchmarks/*"
 )
+set(casefold_paths)
 
 # SFML 2.6 использует camelCase API, изменить эти внешние имена проект не может.
 set(allowed_external_identifiers
@@ -56,7 +56,15 @@ set(allowed_external_identifiers
 
 foreach(project_file IN LISTS project_files)
     file(RELATIVE_PATH project_path "${PROJECT_ROOT}" "${project_file}")
-    if(NOT project_path MATCHES "^[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)*/[a-z][a-z0-9]*(_[a-z0-9]+)*[.](hpp|tpp|cpp)$")
+    string(TOLOWER "${project_path}" casefold_path)
+    if(NOT casefold_path MATCHES "[.](hpp|tpp|cpp)$")
+        continue()
+    endif()
+    if(casefold_path IN_LIST casefold_paths)
+        message(FATAL_ERROR "Case-folded source path collision: ${project_path}")
+    endif()
+    list(APPEND casefold_paths "${casefold_path}")
+    if(NOT project_path MATCHES "^[a-z][a-z0-9]*(_[a-z0-9]+)*(/[a-z][a-z0-9]*(_[a-z0-9]+)*)*/[a-z][a-z0-9]*(_[a-z0-9]+)*[.](hpp|tpp|cpp)$")
         message(FATAL_ERROR "Project source path must use snake_case: ${project_path}")
     endif()
     if(project_path MATCHES "^src/[^/]+$" AND NOT project_path STREQUAL "src/main.cpp")

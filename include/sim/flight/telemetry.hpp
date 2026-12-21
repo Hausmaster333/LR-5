@@ -11,6 +11,11 @@
 namespace sim {
 
 struct Telemetry {
+    std::uint32_t ship_id{};
+    std::uint32_t system_id{};
+    double sample_time{}; // Момент измерения до интеграции.
+    bool available() const noexcept { return ship_id != 0; }
+
     Vec2 net_force{}; // Суммарная сила с гравитацией, Н
     Vec2 acceleration{}; // Полное ускорение, м/с^2
     Vec2 gravity_acceleration{}; // Суммарное гравитационное ускорение, м/с^2

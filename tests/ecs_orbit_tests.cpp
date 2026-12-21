@@ -1,3 +1,4 @@
+#include "scenarios/lr5_parameters.hpp"
 #include "sim/physics/constants.hpp"
 #include <ecs/ecs.hpp>
 #include "sim/physics/rigid_body.hpp"
@@ -10,8 +11,8 @@ namespace {
 struct LocalMotion {};
 struct InTransit { int destination; };
 
-constexpr double mu = sim::constants::gravitational_constant * sim::constants::saturn_mass;
-constexpr double radius = sim::constants::pan_orbital_radius;
+constexpr double mu = sim::constants::gravitational_constant * scenarios::lr5_parameters::saturn_mass;
+constexpr double radius = scenarios::lr5_parameters::pan_orbital_radius;
 constexpr double dt = 10.0; // Шаг контрольной орбиты из test_velocity_verlet_orbits.
 
 sim::Vec2 gravity(sim::Vec2 position) {

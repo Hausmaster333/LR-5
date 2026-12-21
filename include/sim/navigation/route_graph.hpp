@@ -43,6 +43,7 @@ struct RouteEdge {
 };
 
 class RouteGraph {
+    friend struct WorldGeometryFixture;
 public:
     void clear();
     void add_node(const RouteNode& node);
