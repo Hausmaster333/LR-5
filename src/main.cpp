@@ -1,4 +1,4 @@
-#include "app/Application.hpp"
+#include "app/application.hpp"
 
 #include <iostream>
 
@@ -8,7 +8,7 @@ int main(int argument_count, char* arguments[]) {
         const std::filesystem::path executable_path = argument_count > 0
             ? arguments[0]
             : "space_sim";
-        Application application(executable_path);
+        Application application(executable_path, app::lr5_presentation());
         if (argument_count == 2 && std::string(arguments[1]) == "--strategy-session")
             return application.run_strategy_session();
         if (argument_count == 2 && std::string(arguments[1]) == "--strategy-demo")

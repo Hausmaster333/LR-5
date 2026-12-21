@@ -1,4 +1,4 @@
-#include <app/Application.hpp>
+#include <app/application.hpp>
 #include <worldgen/world.hpp>
 #include <cstring>
 #include <iostream>
@@ -8,9 +8,63 @@ static void check(bool result, const char *message) {
         throw std::runtime_error(message);
 }
 struct ApplicationTransitTest {
+    static sim::WorldDefinition second_profile() {
+        sim::WorldDefinition world;
+        sim::StarSystem system;
+        system.id = 200;
+        system.name = "neutral";
+        sim::CelestialBody star;
+        star.id = 201;
+        star.mass = 1e24;
+        star.radius = 1e5;
+        star.type = sim::CelestialBodyType::Star;
+        sim::CelestialBody moon;
+        moon.id = 202;
+        moon.name = "Pan";
+        moon.mass = 1e19;
+        moon.radius = 1e4;
+        moon.parent_body_id = star.id;
+        moon.orbit.semi_major_axis = 2e7;
+        system.celestial_bodies = {moon, star};
+        world.universe.galaxies.push_back({100, "neutral", {}, {system}});
+        sim::Spacecraft ship;
+        ship.id = 203;
+        ship.current_system_id = 200;
+        ship.body.position = ship.previous_position = {1e7,0};
+        world.spacecraft = {ship};
+        world.active_ship = ship.id;
+        return world;
+    }
+
+    static void neutral(const char* installed) {
+        Application sample(installed, ::app::PresentationProfile{second_profile, {}, {}, {}, false});
+        auto& world = sample.simulation_state;
+        const auto initial = world.session_generation();
+        world.step(sim::constants::fixed_time_step,{});
+        const auto g = world.gravity_contribution_at(200, 202, {1e7,0});
+        sample.handle_key(sf::Keyboard::G);
+        check(g && world.gravity_contribution_at(200, 202, {1e7,0})->x == g->x,
+            "A30 no implicit G target outside LR-5");
+        sample.render();
+        sample.open_system_map(200);
+        sample.render();
+        check(world.tick() == 1, "A30 HUD and map are not a simulation step");
+        sample.handle_key(sf::Keyboard::R);
+        check(world.session_generation() == initial, "A30 the map still guards restart");
+        sample.handle_key(sf::Keyboard::Home);
+        sample.handle_key(sf::Keyboard::R);
+        check(world.session_generation() == initial + 1 && world.tick() == 0 &&
+            world.active_star_system_id_value() == 200 && world.active_spacecraft_id_value() == 203 &&
+            world.stations().empty(), "A30 native restart retains a neutral profile");
+        sample.handle_key(sf::Keyboard::N);
+        check(world.session_generation() == initial + 2 && world.active_spacecraft_id_value() == 203,
+            "A30 new seed retains the same profile boundary");
+    }
+
     static int run(int argc, char **argv) {
         check(argc == 2, "pass installed executable path");
-        Application app(argv[1]);
+        neutral(argv[1]);
+        Application app(argv[1], ::app::lr5_presentation());
         auto &w = app.simulation_state;
         w.asteroids().clear();
         worldgen::World cat;

@@ -1,4 +1,5 @@
-#include <sim/agent_simulation.hpp>
+#include "scenarios/lr5.hpp"
+#include <sim/agents/agent_simulation.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +16,7 @@ void require(bool condition, const char* message) {
 }
 
 void cargo() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     world.asteroids().clear();
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     const auto& beacons = world.active_star_system().navigation_beacons;
@@ -55,7 +56,7 @@ void cargo() {
 }
 
 void approach_before_warp() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     world.asteroids().clear();
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     const auto& beacons = world.active_star_system().navigation_beacons;
@@ -81,7 +82,7 @@ void approach_before_warp() {
 }
 
 void queue_and_closure() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     world.asteroids().clear();
     auto& first = world.active_spacecraft();
     const auto other = std::ranges::find_if(world.spacecrafts(), [&](const auto& ship) {
@@ -140,7 +141,7 @@ void queue_and_closure() {
 }
 
 void service_or_safe_wait() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     world.asteroids().clear();
     auto& ship = world.active_spacecraft();
     require(ship.docked(), "seeded ship must begin at the station");
@@ -167,7 +168,7 @@ void service_or_safe_wait() {
 }
 
 void station_repair_and_queue() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     world.asteroids().clear();
     auto& first = world.active_spacecraft();
     require(first.docking.has_value(), "station fixture starts docked");
@@ -266,14 +267,14 @@ void station_repair_and_queue() {
 void mixed_route() {
     std::istringstream catalog("id,galaxy,x,y,name\n10,7,0,0,Demo A\n20,7,3,4,Demo B\n30,7,9,4,Demo C\n");
     const auto region = worldgen::generate(worldgen::load_catalog(catalog), {44, 7, 0, 0, 7});
-    sim::Simulation world(44);
+    auto world = scenarios::make_lr5_simulation(44);
     world.asteroids().clear();
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     auto& ship = world.active_spacecraft();
-    const auto refs = world.install_generated_region(region);
+    const sim::GeneratedRegionEntry bridge{scenarios::lr5_interstellar_entry, 7, 10, true, 1, 0, 0, {}};
+    const auto refs = world.install_generated_region(region, {}, std::span{&bridge, 1U});
     const auto& beacons = world.active_star_system().navigation_beacons;
-    const auto start = std::ranges::find(beacons, sim::NavigationBeaconType::Interstellar,
-        &sim::NavigationBeacon::type);
+    const auto start = std::ranges::find(beacons, scenarios::lr5_interstellar_entry, &sim::NavigationBeacon::id);
     require(refs.size() == 3 && start != beacons.end(), "mixed route fixture");
     ship.body.position = ship.previous_position = start->body.position;
     ship.body.velocity = start->body.velocity;
@@ -317,7 +318,7 @@ void mixed_route() {
 }
 
 void reconnaissance() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     world.asteroids().clear();
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     const auto& beacons = world.active_star_system().navigation_beacons;
@@ -355,7 +356,7 @@ void reconnaissance() {
 
 void deterministic_journal() {
     const auto run = [](const std::vector<unsigned>& frames) {
-        sim::Simulation world(871);
+        auto world = scenarios::make_lr5_simulation(871);
         world.asteroids().clear();
         if (world.active_spacecraft().docked()) world.try_toggle_docking();
         auto& ship = world.active_spacecraft();

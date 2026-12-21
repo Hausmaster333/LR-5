@@ -1,12 +1,13 @@
 #pragma once
 
-#include "sim/Simulation.hpp"
+#include "scenarios/lr5.hpp"
+#include "sim/simulation.hpp"
 #include "worldgen/world.hpp"
 #include "graph_test_support.hpp"
 #include <algorithm>
 
 struct GateFixture {
-    sim::Simulation world{871};
+    sim::Simulation world = scenarios::make_lr5_simulation(871);
     std::vector<sim::Simulation::GeneratedSystemRef> systems;
 
     GateFixture() {

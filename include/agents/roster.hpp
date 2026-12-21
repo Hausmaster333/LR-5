@@ -13,8 +13,6 @@
 #include <optional>
 #include <vector>
 
-namespace sim { struct AgentAssignmentTestAccess; }
-
 namespace agents {
 
 enum class Role {
@@ -36,7 +34,6 @@ struct AgentRecord {
 };
 
 class AgentRoster {
-    friend struct sim::AgentAssignmentTestAccess;
     private:
         ecs::Registry registry;
         std::map<std::uint32_t, ecs::Entity> by_ship;
@@ -122,6 +119,23 @@ class AgentRoster {
             }
             std::sort(result.begin(), result.end());
             return result;
+        }
+
+        // Диагностический полный обход: не входит в горячий цикл.
+        [[nodiscard]] bool indexes_consistent() const {
+            std::size_t placed = 0;
+            for (const auto& [ship, entity] : by_ship) {
+                const auto* record = registry.try_get<AgentRecord>(entity);
+                if (!record || record->ship != ship) return false;
+                if (record->scene) {
+                    const auto [first, last] = by_scene.equal_range(*record->scene);
+                    if (std::count_if(first, last, [ship](const auto& entry) {
+                            return entry.second == ship;
+                        }) != 1) return false;
+                    ++placed;
+                }
+            }
+            return placed == by_scene.size();
         }
 
         std::vector<std::uint32_t> ordered_ships() const {

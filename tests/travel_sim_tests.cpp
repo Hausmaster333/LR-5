@@ -1,6 +1,7 @@
+#include "scenarios/lr5.hpp"
 #include <iostream>
 #include "gate_fixture.hpp"
-#include "sim/Simulation.hpp"
+#include "sim/simulation.hpp"
 #include "worldgen/world.hpp"
 
 #include "graph_test_support.hpp"
@@ -149,7 +150,7 @@ void tangent_station() {
     auto& w=f.world;
     const auto id=f.add(0);
     auto& ship=*w.find_spacecraft(id);
-    auto* station=w.find_station(w.solar_station().id);
+    auto* station=w.find_station(scenarios::require_lr5_solar_station(w).id);
     station->current_system_id=ship.current_system_id;
     station->body.position=ship.body.position + sim::Vec2{1000,0};
     station->ports.clear();
@@ -204,7 +205,7 @@ int main() {
                 alternatives.front().legs.front().quote.metrics.use.energy_j,
             "context changes order but does not change physical time or energy");
 
-        sim::Simulation simulation(871);
+        auto simulation = scenarios::make_lr5_simulation(871);
         simulation.asteroids().clear();
         if (simulation.active_spacecraft().docked()) simulation.try_toggle_docking();
         const auto& beacons = simulation.active_star_system().navigation_beacons;
@@ -229,6 +230,8 @@ int main() {
             "stale preview is refused without debit");
         expect(simulation.set_warp_edge_status(selected.edge, true, true), "edge reopens");
         expect(simulation.start_warp_route(*direct).success, "start through production API");
+        expect(!simulation.docking_solution().has_port && !simulation.try_toggle_docking().success,
+               "T20 active preparation hides the docking offer and refuses the same command");
         expect(simulation.cancel_warp_route() && ship.warp_energy_j == initial, "pre-entry cancel");
         expect(simulation.start_warp_route(*direct).success, "restart through production API");
         auto step = [&] { simulation.step(sim::constants::fixed_time_step, {}); };
@@ -309,7 +312,7 @@ int main() {
         }
         simulation.asteroids().clear();
 
-        auto& station = *simulation.find_station(simulation.solar_station().id);
+        auto& station = *simulation.find_station(scenarios::require_lr5_solar_station(simulation).id);
         const auto original_colliders = station.colliders;
         const auto local_exit = [&] {
             return sim::rotated(entrance() - station.structural_origin(), -station.body.angle);
@@ -323,7 +326,7 @@ int main() {
 
         // Меняем только радиус тела для подготовки входных данных.
         // Увеличение, а не перемещение, сохраняет штатную орбиту и маяк.
-        auto& planet = const_cast<sim::CelestialBody&>(simulation.solar_system().celestial_bodies.front());
+        auto& planet = const_cast<sim::CelestialBody&>(scenarios::require_lr5_solar_system(simulation).celestial_bodies.front());
         const auto initial_radius = planet.radius;
         for (int retry = 0; retry < 3; ++retry) {
             planet.radius = (entrance() - planet.body.position).length() + 1'000.0;
@@ -346,7 +349,7 @@ int main() {
         expect((ship.body.position - saturn->body.position).length() <= saturn->safe_exit_radius + 100.0,
             "actual exit at selected endpoint");
 
-        sim::Simulation departed(871);
+        auto departed = scenarios::make_lr5_simulation(871);
         departed.asteroids().clear();
         if (departed.active_spacecraft().docked()) departed.try_toggle_docking();
         auto& drifting = departed.active_spacecraft();
@@ -404,7 +407,7 @@ int main() {
             !drifting.warp_drive.transit_id && drifting.warp_energy_j == 0,
             "T15 insufficient free warp charge has concrete cause");
 
-        sim::Simulation reroute(871);
+        auto reroute = scenarios::make_lr5_simulation(871);
         reroute.asteroids().clear();
         if (reroute.active_spacecraft().docked()) reroute.try_toggle_docking();
         auto& traveler = reroute.active_spacecraft();
@@ -438,7 +441,7 @@ int main() {
             && traveler.warp_drive.route.beacon_ids.back() == saturn->id, "remaining route replanned");
         expect(traveler.warp_energy_j == before_replan, "rejected first segment not debited");
 
-        sim::Simulation factions_sim(871);
+        auto factions_sim = scenarios::make_lr5_simulation(871);
         factions_sim.asteroids().clear();
         if (factions_sim.active_spacecraft().docked()) factions_sim.try_toggle_docking();
         auto& citizen = factions_sim.active_spacecraft();

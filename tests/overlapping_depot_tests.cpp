@@ -1,6 +1,7 @@
+#include "scenarios/lr5.hpp"
 #include "gate_fixture.hpp"
 #include <iostream>
-#include <sim/strategy_scenario.hpp>
+#include <scenarios/strategy.hpp>
 #include <stdexcept>
 
 namespace {
@@ -12,9 +13,9 @@ void require(bool condition, const char *message) {
 
 static void reject_false_source_presence() {
     for (bool foreign : {false, true}) {
-        sim::Simulation world(871);
+        auto world = scenarios::make_lr5_simulation(871);
         sim::AgentSimulation controller(world);
-        const auto &beacons = world.solar_system().navigation_beacons;
+        const auto &beacons = scenarios::require_lr5_solar_system(world).navigation_beacons;
         const auto source = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
         const auto target = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
         require(source != beacons.end() && target != beacons.end(), "F3 source fixture");
@@ -85,13 +86,13 @@ int main() {
     reject_false_source_presence();
     ordinary_deadhead();
     for (bool overlap : {false, true}) {
-        sim::Simulation restricted(871);
+        auto restricted = scenarios::make_lr5_simulation(871);
         sim::AgentSimulation controller(restricted);
-        const auto &beacons = restricted.solar_system().navigation_beacons;
+        const auto &beacons = scenarios::require_lr5_solar_system(restricted).navigation_beacons;
         const auto origin = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
         const auto end = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
         require(origin != beacons.end() && end != beacons.end(), "station fixture points");
-        const auto station = restricted.solar_station().id;
+        const auto station = scenarios::require_lr5_solar_station(restricted).id;
         const auto npc = restricted.spacecrafts().at(1).id;
         auto *carrier = restricted.find_spacecraft(npc);
         if (carrier->docked())

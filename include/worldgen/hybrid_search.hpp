@@ -28,11 +28,6 @@ struct HybridLeg {
     travel::Quote quote;
 };
 
-struct HybridProfile {
-    FreeWarpProfile local;
-    FreeWarpProfile interstellar;
-};
-
 class HybridNetwork {
     private:
         std::vector<WarpNode> nodes;

@@ -1,5 +1,6 @@
+#include "sim/physics/constants.hpp"
 #include <ecs/ecs.hpp>
-#include "sim/Physics.hpp"
+#include "sim/physics/rigid_body.hpp"
 
 #include <cmath>
 #include <iostream>

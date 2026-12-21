@@ -1,6 +1,7 @@
+#include "scenarios/lr5.hpp"
 #include "gate_fixture.hpp"
 #include <iostream>
-#include <sim/strategy_scenario.hpp>
+#include <scenarios/strategy.hpp>
 #include <stdexcept>
 
 namespace {
@@ -55,7 +56,7 @@ void finish_service_and_dispatch(bool delivered) {
                 controller.depots().at(start).reserved_in == 0 && !courier.warp_drive.active() &&
                 courier.fuel_mass == 10,
             "F2 no speculative cargo lease while service unavailable");
-    auto &station = world.solar_station();
+    auto &station = scenarios::require_lr5_solar_station(world);
     auto &beacon = const_cast<sim::NavigationBeacon &>(*world.find_beacon(service_beacon));
     beacon.safe_exit_radius = 350;
     const double sign = delivered ? -1.0 : 1.0;

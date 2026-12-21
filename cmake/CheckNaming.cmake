@@ -55,12 +55,12 @@ set(allowed_external_identifiers
 )
 
 foreach(project_file IN LISTS project_files)
-    get_filename_component(file_name "${project_file}" NAME)
-    if(project_file MATCHES "/include/(ecs|graph|containers|search)/"
-       OR file_name MATCHES "^([Ee][Cc][Ss]|[Gg]raph|[Dd]ense[_]?[Ss]torage|[Bb]inary[_]?[Hh]eap|[Ss]earch)")
-        if(NOT file_name MATCHES "^[a-z][a-z0-9]*(_[a-z0-9]+)*[.](hpp|tpp|cpp)$")
-            message(FATAL_ERROR "Library file name must use snake_case: ${project_file}")
-        endif()
+    file(RELATIVE_PATH project_path "${PROJECT_ROOT}" "${project_file}")
+    if(NOT project_path MATCHES "^[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)*/[a-z][a-z0-9]*(_[a-z0-9]+)*[.](hpp|tpp|cpp)$")
+        message(FATAL_ERROR "Project source path must use snake_case: ${project_path}")
+    endif()
+    if(project_path MATCHES "^src/[^/]+$" AND NOT project_path STREQUAL "src/main.cpp")
+        message(FATAL_ERROR "Only main.cpp may be located directly in src: ${project_path}")
     endif()
 
     file(READ "${project_file}" source_text)

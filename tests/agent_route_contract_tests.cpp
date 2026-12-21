@@ -1,5 +1,5 @@
 #include "gate_fixture.hpp"
-#include <sim/agent_simulation.hpp>
+#include <sim/agents/agent_simulation.hpp>
 #include <iostream>
 
 namespace sim {
@@ -141,7 +141,7 @@ struct AgentRouteTestAccess {
         auto &ship = *w.find_spacecraft(id);
         center(f, 0, ship);
         const auto a = f.systems[0].beacon_id, b = f.systems[1].beacon_id, c = f.systems[2].beacon_id;
-        for (const auto [from, to, energy, time] :
+        for (const auto& [from, to, energy, time] :
              {std::tuple{0U, 2U, 9.25, 1.0}, std::tuple{0U, 1U, 2.25, 3.0}, std::tuple{1U, 2U, 2.25, 3.0}}) {
             auto &e = edit(f, from, to);
             e.travel_use.energy_j = energy;

@@ -1,0 +1,28 @@
+#include "graph_test_support.hpp"
+#include "app/view_model.hpp"
+
+#include <cmath>
+
+int main() {
+    return graph_tests::run([] {
+        using graph_tests::expect;
+        const app::MapTransform original{{2e8, -9e8}, {640, 360}, 0.02};
+        const sim::Vec2 cursor{260, 517};
+        const auto world = original.to_world(cursor);
+        expect((original.to_screen(world) - cursor).length() < 1e-8, "map inverse");
+        const auto zoomed = original.zoom_about(cursor, 1e9, 0.001, 50.0);
+        expect(zoomed.zoom == 50 && (zoomed.to_world(cursor) - world).length() < 1e-8, "zoom bound and cursor anchor");
+        const app::LabelBox boxes[]{{0,0,20,20,1},{5,5,20,20,10},{100,100,20,20,1},{101,101,20,20,1}};
+        expect(app::visible_labels(boxes, 4) == std::vector<std::size_t>{1,2}, "rank and stable ties");
+        sim::WarpDrive warp;
+        warp.state = sim::WarpState::Transit;
+        warp.admitted_tick = 40;
+        warp.transit_ticks = 100;
+        warp.transit_duration = 100.0 / travel::ticks_per_second;
+        const auto mid = app::warp_presentation(warp, 90);
+        expect(mid.remote() && !mid.waiting_exit() && mid.progress == 0.5, "transit progress from shared clock");
+        warp.issue = sim::WarpIssue::WaitingExit;
+        const auto wait = app::warp_presentation(warp, 180);
+        expect(wait.remote() && wait.waiting_exit() && wait.progress == 1, "wait retains remote status");
+    });
+}

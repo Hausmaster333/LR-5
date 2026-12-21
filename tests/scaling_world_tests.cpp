@@ -1,4 +1,5 @@
-#include <sim/scaling_scenario.hpp>
+#include "scenarios/lr5.hpp"
+#include <scenarios/scaling.hpp>
 
 #include <stdexcept>
 
@@ -11,7 +12,8 @@ void require(bool condition, const char* message) {
 }
 
 int main() {
-    sim::Simulation detailed(871), aggregate(871);
+    auto detailed = scenarios::make_lr5_simulation(871);
+    auto aggregate = scenarios::make_lr5_simulation(871);
     aggregate.enable_isolated_coasting(true);
     sim::AgentSimulation oracle(detailed), indexed(aggregate, {24, true, true});
     const auto a = sim::populate_scale_world(detailed, oracle, 12);

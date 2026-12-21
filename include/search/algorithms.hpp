@@ -46,15 +46,6 @@ requires std::invocable<Price&, const typename G::EdgeDataType&> && std::invocab
 auto a_star(const G& graph, graph::VertexId from, graph::VertexId to,
     Price&& price, Heuristic&& heuristic, SearchLimits limits = {});
 
-enum class YenStatus {
-    Complete,
-    Exhausted,
-    CostLimitReached,
-    BudgetExceeded,
-    InvalidQuery,
-    InvalidCost
-};
-
 struct YenMetrics {
     std::size_t searches{};
     std::size_t expanded{};

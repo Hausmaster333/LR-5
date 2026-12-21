@@ -1,5 +1,6 @@
+#include "scenarios/lr5.hpp"
 #include <iostream>
-#include <sim/strategy_scenario.hpp>
+#include <scenarios/strategy.hpp>
 #include <stdexcept>
 
 namespace sim {
@@ -23,9 +24,9 @@ void require(bool condition, const char *message) {
 int main() {
     for (int i = 0; i < 3; ++i) {
         bool remote = i != 0;
-        sim::Simulation restricted(871);
+        auto restricted = scenarios::make_lr5_simulation(871);
         sim::AgentSimulation controller(restricted);
-        const auto &beacons = restricted.solar_system().navigation_beacons;
+        const auto &beacons = scenarios::require_lr5_solar_system(restricted).navigation_beacons;
         const auto origin = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
         const auto end = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
         require(origin != beacons.end() && end != beacons.end(), "station fixture points");

@@ -278,3 +278,20 @@ SCC и мосты, seed, точные Grid/KD и смешанный перелё
 Контроль сверяет framebuffer до swap, состояния наблюдателя и пилота, выбор объекта
 по клику и общий тик. Бенчмарк смешанного мира дополнительно сравнивает тики
 допусков, выходов, обслуживания, погрузки и доставки между режимами.
+
+## Архитектурная регрессия LR-5
+
+Минимальный профиль с одной звездой и бортом проверяется без SFML и без
+готового профиля: `cmake -S . -B build-neutral -DBUILD_SIMULATOR_UI=OFF
+-DNEXUS_BUILD_SCENARIOS=OFF`, `cmake --build build-neutral`,
+`ctest --test-dir build-neutral --output-on-failure`. Отдельно проверять
+настройку `BUILD_SIMULATOR=OFF`, headless с профилем, нативный SFML
+с `NEXUS_ENABLE_GRAPHICS_TESTS=ON` и сборку `BUILD_TESTING=OFF`.
+Для GUI проверять именно установленный компонент Runtime, а для
+PhysicsTests отдельно отражать тайм-аут CTest и прямой запуск.
+
+Тесты профиля и региона: `world_definition_tests`, `region_contract_tests`,
+`worldgen_sim_tests`. Тесты сессии и ошибки диспетчера:
+`agent_session_reset_tests`, `strategy_assignment_failure_tests` и
+`order_lifecycle_tests`. Компиляция и тесты не заменяют реальный
+оконный сценарий `transit_ui_tests`.

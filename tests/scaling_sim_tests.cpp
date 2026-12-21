@@ -1,4 +1,5 @@
-#include <sim/agent_simulation.hpp>
+#include "scenarios/lr5.hpp"
+#include <sim/agents/agent_simulation.hpp>
 #include <sim/fixed_step_driver.hpp>
 
 #include <algorithm>
@@ -12,7 +13,7 @@ void require(bool condition, const char* message) {
 }
 
 auto run(sim::CivilianSchedule schedule, double fps, double time_scale) {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     world.asteroids().clear();
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     const auto& beacons = world.active_star_system().navigation_beacons;
@@ -57,7 +58,7 @@ auto run(sim::CivilianSchedule schedule, double fps, double time_scale) {
 }
 
 void docked_aggregate() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     const auto found = std::ranges::find_if(world.spacecrafts(), [&](const auto& candidate) {
         return candidate.docked() && candidate.current_system_id != world.active_star_system_id_value();
     });

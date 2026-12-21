@@ -1,6 +1,9 @@
+#include "scenarios/lr5.hpp"
 #include <iostream>
-#include <sim/strategy_scenario.hpp>
+#include <scenarios/strategy.hpp>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 
 namespace {
 void require(bool condition, const char *message) {
@@ -12,7 +15,7 @@ void require(bool condition, const char *message) {
 enum class ResetCase { None, NewApproach, NewTicket };
 
 void cancellation(ResetCase mode) {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     world.asteroids().clear();
     auto &ship = world.active_spacecraft();
     require(ship.docking.has_value(), "initial physical dock");
@@ -37,7 +40,7 @@ void cancellation(ResetCase mode) {
         return;
     }
     const auto id = ship.id;
-    world.reset(871);
+    scenarios::reset_lr5(world, 871);
     auto *fresh = world.find_spacecraft(id);
     require(fresh && fresh->docked(), "new ship");
     if (mode == ResetCase::NewTicket) {
@@ -83,7 +86,28 @@ void cancellation(ResetCase mode) {
     require(fresh->docking_assist.has_value() && fresh->id == id, "F1 new session body remains untouched");
 }
 
+static_assert(std::is_copy_constructible_v<sim::Simulation>);
+static_assert(!std::is_copy_assignable_v<sim::Simulation>);
+static_assert(!std::is_move_assignable_v<sim::Simulation>);
+
+static void independent_snapshot() {
+    auto world = scenarios::make_lr5_simulation(871);
+    const auto id = world.active_spacecraft_id_value();
+    const auto generation = world.session_generation();
+    const auto& original_ship = world.active_spacecraft();
+    sim::Simulation copy(std::move(world));
+    require(world.find_spacecraft(id) == &original_ship &&
+            copy.find_spacecraft(id) == &copy.active_spacecraft() &&
+            copy.find_spacecraft(id) != &original_ship, "R1 snapshot owns its indexed entities");
+    copy.step(sim::constants::fixed_time_step, {});
+    require(world.tick() == 0 && copy.tick() == 1, "R1 independent clocks");
+    scenarios::reset_lr5(copy, 42);
+    require(world.session_generation() == generation && copy.session_generation() != generation &&
+            world.find_spacecraft(id) == &original_ship, "R1 reset does not affect source");
+}
+
 int main() {
+    independent_snapshot();
     cancellation(ResetCase::None);
     cancellation(ResetCase::NewApproach);
     cancellation(ResetCase::NewTicket);

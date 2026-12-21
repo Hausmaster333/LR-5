@@ -1,0 +1,83 @@
+#include "sim/simulation.hpp"
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+constexpr double radians(double degrees) { return degrees * sim::constants::pi / 180.0; }
+static void check(bool fact,const char* label) {
+    if (!fact) throw std::runtime_error(label);
+}
+
+sim::WorldDefinition profile(bool occupied=false) {
+    sim::WorldDefinition d;
+    sim::Galaxy g; g.id=1;
+    sim::StarSystem region; region.id=2;
+    sim::CelestialBody star; star.id=3; star.mass=1e20; star.radius=1000;
+    star.type=sim::CelestialBodyType::Star;
+    region.celestial_bodies={star}; g.star_systems={region}; d.universe.galaxies={g};
+    sim::Spacecraft ship; ship.id=10; ship.current_system_id=2;
+    d.spacecraft={ship}; d.active_ship=10;
+    sim::OrbitalStation station; station.id=12; station.current_system_id=2; station.orbit_parent_body_id=3;
+    station.body.position=station.previous_position={1e7,0}; station.ports.push_back({});
+    sim::OrbitalStation other=station; other.id=14; other.body.position.x+=1e5;
+    if (occupied) {
+        auto vessel=ship; vessel.id=11;
+        vessel.docking=sim::DockingReference{12,0}; station.ports[0].occupied_ship=11;
+        d.spacecraft.push_back(vessel);
+    }
+    d.stations={station,other};
+    return d;
+}
+
+void setup(sim::Simulation& world,double distance,double speed,double angle,double rate,std::uint32_t id=12) {
+    auto& ship=world.active_spacecraft();const auto* station=world.find_station(id);
+    const auto offset=sim::rotated({ship.length/2,0},angle);
+    const auto stern=station->world_point(station->ports.front().local_position)+sim::Vec2{distance,0};
+    ship.body.angle=angle; ship.body.angular_velocity=rate;
+    ship.body.position=ship.previous_position=stern+offset;
+    ship.body.velocity=sim::Vec2{speed,0}+sim::perpendicular(offset)*rate;
+}
+
+int main() {
+    struct Case { const char* name; double d,v,a,w; bool direct,assisted; };
+    for (const auto& test : {
+        Case{"direct_distance_on",25,0,0,0,true,false},
+        Case{"direct_distance_out",25.0001,0,0,0,false,true},
+        Case{"direct_velocity_on",15,5,0,0,true,false},
+        Case{"direct_velocity_out",15,5.0001,0,0,false,true},
+        Case{"direct_angle_on",15,0,radians(12),0,true,false},
+        Case{"direct_angle_out",15,0,radians(12)+1e-8,0,false,true},
+        Case{"direct_spin_on",15,0,0,radians(2),true,false},
+        Case{"direct_spin_out",15,0,0,radians(2)+1e-8,false,true},
+        Case{"soft_distance_on",250,0,0,0,false,true},
+        Case{"soft_distance_out",250.0001,0,0,0,false,false},
+        Case{"soft_velocity_on",50,25,0,0,false,true},
+        Case{"soft_velocity_out",50,25.0001,0,0,false,false},
+        Case{"soft_angle_on",50,0,radians(75),0,false,true},
+        Case{"soft_angle_out",50,0,radians(75)+1e-8,0,false,false},
+        Case{"soft_spin_on",50,0,0,radians(20),false,true},
+        Case{"soft_spin_out",50,0,0,radians(20)+1e-8,false,false}}) {
+        sim::Simulation world(profile());
+        setup(world,test.d,test.v,test.a,test.w);
+        const auto hint=world.docking_solution();
+        check(hint.has_port && hint.station_id==12 && hint.port_id==0 && hint.can_dock==test.direct,test.name);
+        const auto result=world.try_toggle_docking_for_ship(10,12,false);
+        check(result.success==(test.direct||test.assisted) && world.active_spacecraft().docked()==test.direct &&
+            world.active_spacecraft().docking_assist.has_value()==test.assisted,test.name);
+        std::cout << test.name << " PASS\n";
+    }
+    sim::Simulation world(profile());
+    setup(world,15,0,0,0);
+    check(world.docking_solution().can_dock,"real hint before access change");
+    world.set_station_policy(12,{factions::AccessPolicy::Closed,0});
+    check(!world.try_toggle_docking_for_ship(10,12,false).success && !world.active_spacecraft().docked(),
+          "access is checked again by the input handler");
+    setup(world,1200,30,0,0,14);
+    check(world.try_toggle_docking_for_ship(10,14,true).success &&
+        world.active_spacecraft().docking_assist==sim::DockingReference{14,0},"bounded exact distance and speed");
+    sim::Simulation occupied(profile(true));
+    setup(occupied,15,0,0,0);
+    check(!occupied.try_toggle_docking_for_ship(10,12,false).success && occupied.docking_solution().station_id==14,
+        "an occupied port cannot be selected, distinct station still discoverable");
+    std::cout << "A11 PASS 16 tight/soft threshold variants, bounded, access changed, occupied, second StationId\n";
+}

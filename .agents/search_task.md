@@ -7,7 +7,7 @@
 1. Прочитай [правила проекта](../AGENTS.md) и [стиль C++](AGENTS.md). Сохрани структуру библиотек из [include/graph](../include/graph/) и [include/containers](../include/containers/). Имена файлов в `snake_case`, объявления в `.hpp`, определения шаблонов в одноимённых `.tpp`, обычные нешаблонные методы в `.hpp`. Короткие комментарии по-русски. Обход графа через `next()`, без `std::ranges`, вложенного `namespace detail` и `IndexedView`.
 2. Прочитай [карту решений](../docs/algorithms/GRAPH_CORE.md#adr-041), [общий поиск](../docs/algorithms/GRAPH_CORE.md#adr-037) и **ADR-042–046 в начале того же файла**. Точные объявления, статусы и порядок проверок в [ADR-046](../docs/algorithms/GRAPH_CORE.md#adr-046). Требования к куче в [DATA_STRUCTURES](../docs/algorithms/DATA_STRUCTURES.md#search-heap). Сценарии приёмки в [TESTING](../docs/research/TESTING.md#search-result-tests), включая следующие четыре раздела о поиске.
 3. Более поздние принятые ADR уточняют старые эскизы. Например, в историческом §10.2 встречаются `SearchRequest`, `InvalidGraph` и фиксированный `double`. Действуют `SearchProblem`, `InvalidCost` и `Problem::Cost`. Сохрани блоки `NEXUS_SOURCE_BEGIN/END` и исходники в `docs/history` без изменений.
-4. Проверь исходное состояние по командам ниже. В базе уже есть ECS, DenseStorage, DirectedGraph, UndirectedGraph и семь автономных тестов CTest. В `src/Navigation.cpp` живёт прежний прикладной планировщик LR-5. В этой задаче он остаётся без изменений.
+4. Проверь исходное состояние по командам ниже. В базе уже есть ECS, DenseStorage, DirectedGraph, UndirectedGraph и семь автономных тестов CTest. В `src/sim/navigation/route_graph.cpp` живёт прежний прикладной планировщик LR-5. В этой задаче он остаётся без изменений.
 
 ## Что сделать
 

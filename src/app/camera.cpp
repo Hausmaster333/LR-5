@@ -1,0 +1,576 @@
+#include "app/view_model.hpp"
+#include "scenarios/lr5_roles.hpp"
+#include "app/application.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <optional>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+// Вычисляет масштаб интерфейса
+float Application::ui_scale() const {
+    const sf::Vector2u size = window.getSize();
+    const float scale = std::min(size.x / 1280.0f, size.y / 720.0f);
+    return std::max(1.0f, std::min(scale, 2.25f));
+}
+
+// Возвращает центр окна в пикселях
+sf::Vector2f Application::screen_center() const {
+    const sf::Vector2u size = window.getSize();
+    return {size.x * 0.5f, size.y * 0.5f};
+}
+
+// Переводит мировую координату в экранную
+sf::Vector2f Application::world_to_screen(const sim::Vec2& point) const {
+    const auto center = screen_center();
+    const auto mapped = app::MapTransform{camera.position, {center.x, center.y}, zoom}.to_screen(point);
+    return {static_cast<float>(mapped.x), static_cast<float>(mapped.y)};
+}
+
+// Переводит координату курсора в мировую
+sim::Vec2 Application::screen_to_world(sf::Vector2i point) const {
+    const auto center = screen_center();
+    return app::MapTransform{camera.position, {center.x, center.y}, zoom}.to_world(
+        {static_cast<double>(point.x), static_cast<double>(point.y)});
+}
+
+// Возвращает видимый радиус мира
+double Application::visible_world_radius() const {
+    const sf::Vector2u size = window.getSize();
+    return 0.5 * std::sqrt(static_cast<double>(size.x) * size.x
+        + static_cast<double>(size.y) * size.y) / zoom;
+}
+
+// Показывает, что масштаб уже достаточно дальний для слоя Солнечной системы
+bool Application::strategic_map_visible() const {
+    return camera.mode == CameraMode::StrategicMap;
+}
+
+const sim::StarSystem* Application::strategic_system() const {
+    if (strategic_system_id != 0) {
+        return simulation_state.find_star_system(strategic_system_id);
+    }
+
+    return &simulation_state.active_star_system();
+}
+
+const sim::Galaxy* Application::strategic_galaxy() const {
+    if (strategic_galaxy_id != 0) {
+        for (const sim::Galaxy& galaxy : simulation_state.universe().galaxies) {
+            if (galaxy.id == strategic_galaxy_id) {
+                return &galaxy;
+            }
+        }
+    }
+
+    if (const sim::StarSystem* system = strategic_system()) {
+        return simulation_state.find_galaxy_for_system(system->id);
+    }
+
+    return nullptr;
+}
+
+bool Application::active_system_is_solar() const {
+    return presentation.decorated_system == camera.viewed_system_id;
+}
+
+std::size_t Application::active_system_missile_count() const {
+    const std::uint32_t system_id = simulation_state.active_star_system_id_value();
+
+    return static_cast<std::size_t>(std::count_if(
+        simulation_state.missiles().begin(),
+        simulation_state.missiles().end(),
+        [system_id](const sim::Missile& missile) {
+            return missile.current_system_id == system_id;
+        }
+    ));
+}
+
+const sim::Missile* Application::active_system_missile_at(std::size_t requested_index) const {
+    const std::uint32_t system_id = simulation_state.active_star_system_id_value();
+    std::size_t current_index = 0;
+
+    for (const sim::Missile& missile : simulation_state.missiles()) {
+        if (missile.current_system_id != system_id) {
+            continue;
+        }
+
+        if (current_index == requested_index) {
+            return &missile;
+        }
+
+        current_index++;
+    }
+
+    return nullptr;
+}
+
+bool Application::is_interstellar_beacon(const sim::NavigationBeacon& beacon) const {
+    return beacon.type == sim::NavigationBeaconType::Interstellar;
+}
+
+// Возвращает камеру к кораблю
+void Application::follow_ship() {
+    const sim::Spacecraft& ship = simulation_state.active_spacecraft();
+    camera.follow_ship(ship.current_system_id, ship.body.position);
+}
+
+void Application::return_to_ship() {
+    if (strategic_map_visible()) {
+        clear_route_preview();
+        zoom = 1.0;
+    }
+
+    follow_ship();
+}
+
+sim::Vec2 Application::system_map_center(const sim::StarSystem& system) const {
+    return system.celestial_bodies.empty()
+        ? sim::Vec2{}
+        : system.celestial_bodies.front().body.position;
+}
+
+double Application::system_map_zoom(const sim::StarSystem& system) const {
+    const sf::Vector2u size = window.getSize();
+    const double view_size = static_cast<double>(std::min(size.x, size.y));
+    const sim::Vec2 center = system_map_center(system);
+    double maximum_distance = 1.0e9;
+
+    for (const sim::CelestialBody& body : system.celestial_bodies) {
+        maximum_distance = std::max(maximum_distance, (body.body.position - center).length());
+    }
+
+    for (const sim::NavigationBeacon& beacon : system.navigation_beacons) {
+        maximum_distance = std::max(
+            maximum_distance,
+            (beacon.body.position - center).length()
+        );
+    }
+
+    const sim::Spacecraft& ship = simulation_state.active_spacecraft();
+
+    if (ship.current_system_id == system.id) {
+        maximum_distance = std::max(
+            maximum_distance,
+            (ship.body.position - center).length()
+        );
+    }
+
+    return view_size / (maximum_distance * 2.4);
+}
+
+sim::Vec2 Application::galaxy_map_center(const sim::Galaxy& galaxy) const {
+    sim::Vec2 center;
+
+    for (const sim::StarSystem& system : galaxy.star_systems) {
+        center += system.interstellar_position_ly;
+    }
+
+    if (!galaxy.star_systems.empty()) {
+        center /= static_cast<double>(galaxy.star_systems.size());
+    }
+
+    return center;
+}
+
+double Application::galaxy_map_zoom(const sim::Galaxy& galaxy) const {
+    const sim::Vec2 center = galaxy_map_center(galaxy);
+    double maximum_distance = 12.0;
+
+    for (const sim::StarSystem& system : galaxy.star_systems) {
+        maximum_distance = std::max(
+            maximum_distance,
+            (system.interstellar_position_ly - center).length()
+        );
+    }
+
+    return static_cast<double>(std::min(window.getSize().x, window.getSize().y))
+        / (maximum_distance * 2.7);
+}
+
+sim::Vec2 Application::universe_map_center() const {
+    const auto& galaxies = simulation_state.universe().galaxies;
+    sim::Vec2 center;
+
+    for (const sim::Galaxy& galaxy : galaxies) {
+        center += galaxy.universe_position_ly;
+    }
+
+    if (!galaxies.empty()) {
+        center /= static_cast<double>(galaxies.size());
+    }
+
+    return center;
+}
+
+double Application::universe_map_zoom() const {
+    const auto& galaxies = simulation_state.universe().galaxies;
+    const sim::Vec2 center = universe_map_center();
+    double maximum_distance = 1.0;
+
+    for (const sim::Galaxy& galaxy : galaxies) {
+        maximum_distance = std::max(
+            maximum_distance,
+            (galaxy.universe_position_ly - center).length()
+        );
+    }
+
+    return static_cast<double>(std::min(window.getSize().x, window.getSize().y))
+        / (maximum_distance * 2.4);
+}
+
+void Application::open_system_map(std::uint32_t system_id, bool fit_view) {
+    const sim::StarSystem* system = simulation_state.find_star_system(system_id);
+
+    if (!system) {
+        show_status("Звёздная система карты не найдена");
+        return;
+    }
+
+    strategic_map_level = StrategicMapLevel::StarSystem;
+    strategic_system_id = system->id;
+
+    if (const sim::Galaxy* galaxy = simulation_state.find_galaxy_for_system(system->id)) {
+        strategic_galaxy_id = galaxy->id;
+    }
+
+    camera.show_strategic_map(
+        fit_view ? system_map_center(*system) : camera.position
+    );
+
+    if (fit_view) {
+        zoom = system_map_zoom(*system);
+    }
+}
+
+double Application::local_entry_zoom() const {
+    return 0.5 * std::hypot(
+        static_cast<double>(window.getSize().x),
+        static_cast<double>(window.getSize().y)
+    ) / 1.6e9;
+}
+
+double Application::local_exit_zoom() const {
+    return 0.5 * std::hypot(
+        static_cast<double>(window.getSize().x),
+        static_cast<double>(window.getSize().y)
+    ) / 2.2e9;
+}
+
+bool Application::tactical_beacons_visible() const {
+    return visible_world_radius() <= 2.0e9;
+}
+
+void Application::enter_local_view_from_system_map() {
+    if (strategic_system_id == 0) {
+        return;
+    }
+
+    camera.viewed_system_id = strategic_system_id;
+    camera.enter_free_mode();
+    show_status("Локальная область");
+}
+
+void Application::open_galaxy_map(std::uint32_t galaxy_id, std::optional<sim::Vec2> forced_center) {
+    const sim::Galaxy* selected = nullptr;
+
+    for (const sim::Galaxy& galaxy : simulation_state.universe().galaxies) {
+        if (galaxy.id == galaxy_id) {
+            selected = &galaxy;
+            break;
+        }
+    }
+
+    if (!selected) {
+        show_status("Галактика карты не найдена");
+        return;
+    }
+
+    strategic_map_level = StrategicMapLevel::Galaxy;
+    strategic_galaxy_id = selected->id;
+    camera.show_strategic_map(forced_center.value_or(galaxy_map_center(*selected)));
+    zoom = galaxy_map_zoom(*selected);
+}
+
+void Application::open_universe_map(std::optional<sim::Vec2> forced_center) {
+    const auto& galaxies = simulation_state.universe().galaxies;
+
+    if (galaxies.empty()) {
+        return;
+    }
+
+    strategic_map_level = StrategicMapLevel::Universe;
+    camera.show_strategic_map(forced_center.value_or(universe_map_center()));
+    zoom = universe_map_zoom();
+}
+
+// Переключает карту текущей системы
+void Application::toggle_solar_map() {
+    if (strategic_map_visible() && strategic_map_level == StrategicMapLevel::StarSystem) {
+        clear_route_preview();
+        zoom = 1.0;
+        follow_ship();
+        show_status("Карта закрыта");
+        return;
+    }
+
+    open_system_map(simulation_state.active_star_system_id_value());
+    show_status("Карта системы: ЛКМ по маяку строит маршруты");
+}
+
+void Application::toggle_interstellar_map() {
+    if (strategic_map_visible() && strategic_map_level != StrategicMapLevel::StarSystem) {
+        clear_route_preview();
+        zoom = 1.0;
+        follow_ship();
+        show_status("Стратегическая карта закрыта");
+        return;
+    }
+
+    open_universe_map();
+    show_status("Карта вселенной: колесо приближает к галактикам и системам");
+}
+
+void Application::sync_strategic_map_to_active_ship(StrategicMapLevel preferred_level) {
+    const std::uint32_t active_system_id = simulation_state.active_star_system_id_value();
+    const sim::StarSystem* system = simulation_state.find_star_system(active_system_id);
+
+    if (!system) {
+        return;
+    }
+
+    strategic_system_id = active_system_id;
+
+    const sim::Galaxy* galaxy = simulation_state.find_galaxy_for_system(active_system_id);
+
+    if (galaxy) {
+        strategic_galaxy_id = galaxy->id;
+    }
+
+    if (preferred_level == StrategicMapLevel::StarSystem) {
+        open_system_map(active_system_id);
+        return;
+    }
+
+    if (preferred_level == StrategicMapLevel::Galaxy && galaxy) {
+        open_galaxy_map(galaxy->id, system->interstellar_position_ly);
+        return;
+    }
+
+    if (preferred_level == StrategicMapLevel::Universe) {
+        strategic_map_level = StrategicMapLevel::Universe;
+    }
+}
+
+void Application::sync_strategic_map_after_active_system_change() {
+    const std::uint32_t active_system_id = simulation_state.active_star_system_id_value();
+
+    if (observed_active_system_id == active_system_id) {
+        return;
+    }
+
+    observed_active_system_id = active_system_id;
+
+    if (strategic_map_visible()) {
+        sync_strategic_map_to_active_ship(strategic_map_level);
+    }
+}
+
+void Application::update_strategic_map_lod(sf::Vector2i focus_screen_point) {
+    if (!strategic_map_visible()) {
+        const sim::StarSystem* viewed_system = simulation_state.find_star_system(
+            camera.viewed_system_id
+        );
+
+        if (!viewed_system) {
+            return;
+        }
+
+        const double fit_zoom = system_map_zoom(*viewed_system);
+
+        if (zoom <= local_exit_zoom() || zoom <= fit_zoom * 6.0) {
+            open_system_map(viewed_system->id, false);
+        }
+
+        return;
+    }
+
+    if (strategic_map_level == StrategicMapLevel::StarSystem) {
+        const sim::StarSystem* system = strategic_system();
+
+        if (!system) {
+            return;
+        }
+
+        const sim::Spacecraft& active_ship = simulation_state.active_spacecraft();
+        const sf::Vector2f ship_screen = world_to_screen(active_ship.body.position);
+        const float focus_distance = std::hypot(
+            ship_screen.x - static_cast<float>(focus_screen_point.x),
+            ship_screen.y - static_cast<float>(focus_screen_point.y)
+        );
+
+        if (system->id == active_ship.current_system_id
+            && zoom >= local_entry_zoom()
+            && focus_distance <= 180.0f * ui_scale()) {
+            enter_local_view_from_system_map();
+            return;
+        }
+
+        if (zoom < system_map_zoom(*system) * 0.75) {
+            open_galaxy_map(strategic_galaxy_id, system->interstellar_position_ly);
+        }
+
+        return;
+    }
+
+    if (strategic_map_level == StrategicMapLevel::Galaxy) {
+        const sim::Galaxy* galaxy = strategic_galaxy();
+
+        if (!galaxy) {
+            return;
+        }
+
+        const double fit_zoom = galaxy_map_zoom(*galaxy);
+
+        if (zoom < fit_zoom * 0.65 && simulation_state.universe().galaxies.size() > 1) {
+            open_universe_map(galaxy->universe_position_ly);
+            return;
+        }
+
+        const double entry_zoom = std::min(fit_zoom * 1.35, maximum_zoom * 0.75);
+
+        if (zoom <= entry_zoom) {
+            return;
+        }
+
+        if (galaxy->star_systems.size() == 1) {
+            open_system_map(galaxy->star_systems.front().id);
+            return;
+        }
+
+        const sim::Vec2 focus_position = screen_to_interstellar(focus_screen_point);
+        const sim::StarSystem* best_system = nullptr;
+        double best_distance = std::max(180.0 / zoom, 0.35);
+
+        for (const sim::StarSystem& system : galaxy->star_systems) {
+            const double distance = (system.interstellar_position_ly - focus_position).length();
+
+            if (distance <= best_distance) {
+                best_system = &system;
+                best_distance = distance;
+            }
+        }
+
+        if (best_system) {
+            open_system_map(best_system->id);
+        }
+
+        return;
+    }
+
+    if (strategic_map_level != StrategicMapLevel::Universe) {
+        return;
+    }
+
+    if (zoom <= universe_map_zoom() * 1.7) {
+        return;
+    }
+
+    const sim::Galaxy* best_galaxy = nullptr;
+    float best_distance = 130.0f * ui_scale();
+
+    for (const sim::Galaxy& galaxy : simulation_state.universe().galaxies) {
+        const sf::Vector2f point = interstellar_to_screen(galaxy.universe_position_ly);
+        const float distance = std::hypot(
+            point.x - static_cast<float>(focus_screen_point.x),
+            point.y - static_cast<float>(focus_screen_point.y)
+        );
+
+        if (distance <= best_distance) {
+            best_galaxy = &galaxy;
+            best_distance = distance;
+        }
+    }
+
+    if (best_galaxy) {
+        open_galaxy_map(best_galaxy->id);
+    }
+}
+
+void Application::update_strategic_map_lod() {
+    const sf::Vector2i center{
+        static_cast<int>(window.getSize().x / 2),
+        static_cast<int>(window.getSize().y / 2)
+    };
+
+    update_strategic_map_lod(center);
+}
+
+void Application::apply_zoom_at_screen_point(double factor, sf::Vector2i screen_point) {
+    const auto center = screen_center();
+    const auto view = app::MapTransform{camera.position, {center.x, center.y}, zoom}.zoom_about(
+        {static_cast<double>(screen_point.x), static_cast<double>(screen_point.y)}, factor, minimum_zoom, maximum_zoom);
+    zoom = view.zoom;
+    camera.position = view.centre;
+
+    update_strategic_map_lod(screen_point);
+}
+
+// Обновляет положение камеры
+void Application::update_camera(double dt) {
+    if (observer_mode == ObserverMode::Sandbox) {
+        update_observer_camera();
+        return;
+    }
+    if (camera.mode == CameraMode::FollowShip) {
+        camera.viewed_system_id = simulation_state.active_spacecraft()
+            .current_system_id;
+    }
+
+    std::optional<sim::Vec2> station_position;
+
+    if (camera.mode == CameraMode::FollowStation && camera.followed_station) {
+        const sim::OrbitalStation* station = simulation_state.find_station(
+            *camera.followed_station
+        );
+
+        if (station && station->current_system_id == camera.viewed_system_id) {
+            station_position = station->structural_origin();
+        } else {
+            camera.enter_free_mode();
+        }
+    }
+
+    // Ищем положение ракеты, если камера следит за ней
+    std::optional<sim::Vec2> missile_position;
+    if (camera.mode == CameraMode::FollowMissile && camera.followed_missile) {
+        if (const auto* missile = simulation_state.find_missile(*camera.followed_missile)) {
+            if (missile->current_system_id == camera.viewed_system_id) {
+                missile_position = missile->body.position;
+            }
+        }
+    }
+
+    // Обновляем объект слежения и замечаем исчезновение ракеты
+    if (camera.update_tracked_position(simulation_state.active_spacecraft().body.position,
+            missile_position, station_position)) {
+        show_status("Отслеживаемая ракета завершила полёт");
+    }
+    if (camera.mode != CameraMode::Free) return;
+
+    // Стрелки перемещают свободную камеру
+    sim::Vec2 direction;
+    if (sf::Keyboard::isKeyPressed(sf::Keyboard::Left)) direction.x -= 1.0;
+    if (sf::Keyboard::isKeyPressed(sf::Keyboard::Right)) direction.x += 1.0;
+    if (sf::Keyboard::isKeyPressed(sf::Keyboard::Up)) direction.y += 1.0;
+    if (sf::Keyboard::isKeyPressed(sf::Keyboard::Down)) direction.y -= 1.0;
+    if (direction.length_squared() > 0.0) {
+        camera.position += direction.normalized() * (700.0 / zoom) * dt;
+    }
+}

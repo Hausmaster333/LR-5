@@ -1,7 +1,8 @@
+#include "scenarios/lr5.hpp"
 #include <array>
-#include <sim/hierarchical_navigation.hpp>
-#include <sim/scaling_scenario.hpp>
-#include <sim/strategy_scenario.hpp>
+#include <sim/navigation/hierarchical_navigation.hpp>
+#include <scenarios/scaling.hpp>
+#include <scenarios/strategy.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -48,7 +49,7 @@ void require(bool condition, const char* message) {
 }
 
 Run execute(unsigned seed, unsigned zones, bool scaled) {
-    sim::Simulation world(seed);
+    auto world = scenarios::make_lr5_simulation(seed);
     world.asteroids().clear();
     world.enable_isolated_coasting(scaled);
     sim::AgentSimulation agents(world, scaled ? sim::CivilianSchedule{24, true, true} : sim::CivilianSchedule{});
@@ -57,8 +58,8 @@ Run execute(unsigned seed, unsigned zones, bool scaled) {
 
     // Один клиент действительной станции и второй корабль у общих ворот.
     auto& client = world.active_spacecraft();
-    const auto station = world.solar_station().id;
-    const auto local = world.active_star_system().navigation_beacons.front().id;
+    const auto station = scenarios::require_lr5_solar_station(world).id;
+    const auto local = scenarios::lr5_mercury_beacon;
     const auto client_id = client.id;
     client.fuel_mass = 10;
     require(agents.add_service({station, local, 40, 0}), "mixed benchmark station service");

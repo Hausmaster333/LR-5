@@ -1,5 +1,6 @@
-#include <sim/Simulation.hpp>
-#include <sim/hierarchical_navigation.hpp>
+#include "scenarios/lr5.hpp"
+#include <sim/simulation.hpp>
+#include <sim/navigation/hierarchical_navigation.hpp>
 #include <worldgen/world.hpp>
 
 #include <chrono>
@@ -70,7 +71,7 @@ Probe preview(const sim::Simulation& world, sim::HierarchicalNavigation& algorit
 }
 
 void measure(std::uint32_t count, unsigned repeat) {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     const auto systems = world.install_generated_region(make_chain(count));
     const auto first = systems.front().beacon_id;
     const auto second = systems[1].beacon_id;

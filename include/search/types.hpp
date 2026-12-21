@@ -18,6 +18,15 @@ struct SearchStep {
     Cost cost;
 };
 
+enum class YenStatus {
+    Complete,
+    Exhausted,
+    CostLimitReached,
+    BudgetExceeded,
+    InvalidQuery,
+    InvalidCost
+};
+
 enum class SearchStatus {
     Found,
     NoPath,

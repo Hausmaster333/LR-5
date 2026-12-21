@@ -9,8 +9,6 @@
 #include <utility>
 #include <vector>
 
-namespace sim { struct AgentReceiptTestAccess; }
-
 namespace agents {
 
 enum class ActionOutcome {
@@ -33,7 +31,6 @@ struct IssuedAction {
 };
 
 class PlanExecution {
-    friend struct sim::AgentReceiptTestAccess;
     private:
         std::vector<PlannedAction> path;
         std::size_t next_index{};
@@ -43,6 +40,10 @@ class PlanExecution {
         bool replan_at_boundary{};
 
     public:
+        [[nodiscard]] std::optional<std::uint64_t> awaiting_token() const noexcept {
+            return in_flight;
+        }
+
         PlanProgress progress() const noexcept {
             return state;
         }

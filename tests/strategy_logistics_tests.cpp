@@ -1,4 +1,5 @@
-#include <sim/strategy_scenario.hpp>
+#include "scenarios/lr5.hpp"
+#include <scenarios/strategy.hpp>
 #include <stdexcept>
 
 namespace {
@@ -27,7 +28,7 @@ int main() {
     require(ledger.reserve(lost) && ledger.load(lost,7,2) &&
         ledger.abort(lost,true) && !ledger.abort(lost,true) && ledger.lost() == 1, "explicit once-only loss");
 
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     sim::AgentSimulation agents(world,{24,true,true});
     const auto demo = sim::create_strategy_scenario(world,agents);
     sim::HierarchicalNavigation hierarchy;
@@ -87,13 +88,13 @@ int main() {
         agents.inspect(demo.ship)->permit.owner == agents::Controller::Agent,
         "command never transfers control");
 
-    sim::Simulation restricted(871);
+    auto restricted = scenarios::make_lr5_simulation(871);
     sim::AgentSimulation controller(restricted);
-    const auto& beacons = restricted.solar_system().navigation_beacons;
+    const auto& beacons = scenarios::require_lr5_solar_system(restricted).navigation_beacons;
     const auto origin = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
     const auto end = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
     require(origin != beacons.end() && end != beacons.end(), "station fixture points");
-    const auto station = restricted.solar_station().id;
+    const auto station = scenarios::require_lr5_solar_station(restricted).id;
     const auto npc = restricted.spacecrafts().at(1).id;
     auto* carrier = restricted.find_spacecraft(npc);
     if (carrier->docked()) restricted.try_toggle_docking_for_ship(npc);

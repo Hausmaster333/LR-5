@@ -1,5 +1,7 @@
 #pragma once
 
+#include "travel/tick.hpp"
+
 #include "graph/types.hpp"
 
 #include <cmath>
@@ -9,8 +11,7 @@
 
 namespace travel {
 
-using Tick = std::uint64_t;
-inline constexpr Tick ticks_per_second = 120;
+
 
 struct Resources {
     double fuel_kg{};

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "spatial/index.hpp"
-#include "travel/model.hpp"
+#include "worldgen/warp_types.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -11,28 +11,9 @@
 
 namespace worldgen {
 
-enum class WarpScale {
-    Local,
-    Interstellar
-};
-
 struct WarpPoint {
     spatial::Item position;
     std::uint32_t scope{};
-};
-
-struct FreeWarpLeg {
-    WarpScale scale;
-    std::uint32_t scope;
-    spatial::Id departure;
-    spatial::Id arrival;
-    travel::Quote quote;
-};
-
-struct FreeWarpProfile {
-    double range{};
-    double units_per_second{};
-    double joules_per_unit{};
 };
 
 class FreeWarpIndex {

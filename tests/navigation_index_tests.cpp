@@ -1,4 +1,5 @@
-#include "sim/Simulation.hpp"
+#include "scenarios/lr5.hpp"
+#include "sim/simulation.hpp"
 #include "worldgen/world.hpp"
 
 #include "graph_test_support.hpp"
@@ -97,7 +98,7 @@ worldgen::World make_region(std::uint32_t count) {
 }
 
 void world_positions() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     check_world(world);
     const auto catalog = make_region(300);
     const auto refs = world.install_generated_region(catalog);
@@ -128,7 +129,7 @@ void world_positions() {
     expect(after_failure.front().system_id == no_failure.front().system_id &&
         after_failure.front().beacon_id == no_failure.front().beacon_id, "failure does not consume IDs");
     check_world(world);
-    world.reset(871);
+    scenarios::reset_lr5(world, 871);
     expect(!world.find_beacon(refs.front().beacon_id) && !world.find_star_system(refs.front().system_id) &&
         !world.route_graph().find_node_by_beacon(refs.front().beacon_id), "reset removes stale keys");
     check_world(world);

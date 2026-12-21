@@ -1,5 +1,6 @@
+#include "scenarios/lr5.hpp"
 #include <agents/execution.hpp>
-#include <sim/strategy_scenario.hpp>
+#include <scenarios/strategy.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -19,7 +20,7 @@ void require(bool condition, const char* message) {
 }
 
 struct Flight {
-    sim::Simulation world{871};
+    sim::Simulation world = scenarios::make_lr5_simulation(871);
     sim::AgentSimulation controller{world, {24, true, true}};
     const sim::StrategyScenario route = sim::create_strategy_scenario(world, controller);
 
@@ -370,7 +371,7 @@ static void stale_receipt(){
         for(unsigned i=0;i<18000;++i){
             f.step();
             auto* a=f.controller.runtime.agents().find(f.route.ship);
-            if(f.state(id)==DeliveryStatus::InCargo&&a&&a->plan.in_flight)return *a->plan.in_flight;
+            if(f.state(id)==DeliveryStatus::InCargo&&a&&a->plan.awaiting_token())return *a->plan.awaiting_token();
         }
         throw std::runtime_error("T30 no genuine issued action");
     };
@@ -381,7 +382,7 @@ static void stale_receipt(){
     require(one!=two&&old!=ongoing,"T30 independent orders and authentic tokens");
     auto& plan=f.controller.runtime.agents().find(f.route.ship)->plan;
     const auto cancel=f.controller.cancel_delivery(one);
-    require(!plan.confirm(old,agents::ActionOutcome::Succeeded)&&plan.in_flight==ongoing&&
+    require(!plan.confirm(old,agents::ActionOutcome::Succeeded)&&plan.awaiting_token()==ongoing&&
       f.state(two)==DeliveryStatus::InCargo,"T30 actual old report rejected during new flight");
     const auto& depots=f.controller.depots();
     require(depots.at(f.route.source).stock==15&&depots.at(f.route.source).reserved_in==1&&

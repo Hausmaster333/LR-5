@@ -1,5 +1,7 @@
 #pragma once
 
+#include "spatial/types.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -12,11 +14,6 @@
 #include <vector>
 
 namespace spatial {
-
-using Id = std::uint32_t;
-struct Point { double x{}; double y{}; };
-struct Item { Id id{}; Point point; };
-struct Box { Point lo; Point hi; };
 
 inline bool valid(Point point) {
     constexpr double extent = 1.0e12;

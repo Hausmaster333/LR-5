@@ -102,6 +102,10 @@ if(BUILD_TESTING)
         target_sources(search_headers PRIVATE "${source}")
     endforeach()
 
+    add_test(NAME snake_case_negative_fixtures COMMAND ${CMAKE_COMMAND}
+        -DPROJECT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+        -DFIXTURE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/naming_fixture
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_naming_fixtures.cmake)
     add_test(NAME snake_case_identifiers COMMAND ${CMAKE_COMMAND}
         "-DPROJECT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckNaming.cmake")
@@ -129,6 +133,10 @@ if(NOT BUILD_SIMULATOR)
     return()
 endif()
 
+option(NEXUS_BUILD_SCENARIOS "Build the LR-5 scenario pack and its consumers" ON)
+if(BUILD_SIMULATOR_UI AND NOT NEXUS_BUILD_SCENARIOS)
+    message(FATAL_ERROR "The desktop application requires NEXUS_BUILD_SCENARIOS")
+endif()
 option(NEXUS_USE_SYSTEM_SFML "Use an installed SFML 2.6.2 package" OFF)
 option(NEXUS_ENABLE_GRAPHICS_TESTS "Build native display-dependent tests" OFF)
 if(BUILD_SIMULATOR_UI)
@@ -153,32 +161,53 @@ if(BUILD_SIMULATOR_UI)
     endif()
 endif()
 
-add_library(sim_core STATIC
-    src/Navigation.cpp
-    src/Simulation.cpp
-    src/SimulationCollisions.cpp
-    src/SimulationDocking.cpp
-    src/SimulationPhysics.cpp
-    src/SimulationScene.cpp
-    src/SimulationSpacecraft.cpp
-    src/SimulationStation.cpp
-    src/SimulationWeapons.cpp
-    src/SimulationWarp.cpp
-    src/agent_simulation.cpp
-    src/agent_observation.cpp
-    src/agent_planning.cpp
-    src/agent_execution.cpp
-    src/agent_strategy.cpp
-    src/SimulationWorld.cpp
-    src/simulation_coast.cpp
-    src/hierarchical_navigation.cpp
-    src/simulation_strategy.cpp
-    src/simulation_generation.cpp
-    src/simulation_factions.cpp
-    src/World.cpp
+add_library(sim_core STATIC)
+target_sources(sim_core PRIVATE
+    src/sim/navigation/route_graph.cpp
+    src/sim/simulation.cpp
+    src/sim/physics/collisions.cpp
+    src/sim/flight/docking.cpp
+    src/sim/physics/gravity.cpp
+    src/sim/world/initial_scene.cpp
+    src/sim/flight/spacecraft.cpp
+    src/sim/flight/station.cpp
+    src/sim/flight/weapons.cpp
+    src/sim/navigation/warp.cpp
+    src/sim/agents/agent_simulation.cpp
+    src/sim/agents/observation.cpp
+    src/sim/agents/planning.cpp
+    src/sim/agents/execution.cpp
+    src/sim/agents/dispatch.cpp
+    src/sim/world/universe.cpp
+    src/sim/world/world_loader.cpp
+    src/sim/flight/coasting.cpp
+    src/sim/navigation/hierarchical_navigation.cpp
+    src/sim/navigation/hierarchical_preview.cpp
+    src/sim/world/region_install.cpp
+    src/sim/factions.cpp
+    src/sim/world/orbital_motion.cpp
 )
 target_include_directories(sim_core PUBLIC include)
 target_link_libraries(sim_core PUBLIC search_core)
+
+if(NEXUS_BUILD_SCENARIOS)
+    add_library(nexus_scenarios STATIC)
+    target_sources(nexus_scenarios PRIVATE src/scenarios/lr5.cpp
+        src/scenarios/scaling.cpp src/scenarios/strategy.cpp)
+    target_link_libraries(nexus_scenarios PUBLIC sim_core)
+    if(MSVC)
+        target_compile_options(nexus_scenarios PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(nexus_scenarios PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endif()
+
+function(add_nexus_scenario_test target)
+    if(NEXUS_BUILD_SCENARIOS)
+        add_library_test(${target} nexus_scenarios)
+    endif()
+endfunction()
+
 
 if(MSVC)
     # /utf-8: исходники в UTF-8 без BOM, в строках есть русский текст —
@@ -189,32 +218,45 @@ else()
 endif()
 
 if(SIMULATION_BUILD_BENCHMARKS)
-    add_executable(populated_world_benchmark benchmarks/populated_world_benchmark.cpp)
-    target_link_libraries(populated_world_benchmark PRIVATE sim_core)
+    if(NEXUS_BUILD_SCENARIOS)
+        add_executable(populated_world_benchmark benchmarks/populated_world_benchmark.cpp)
+        target_link_libraries(populated_world_benchmark PRIVATE nexus_scenarios)
+    endif()
     add_executable(hierarchical_navigation_benchmark benchmarks/hierarchical_navigation_benchmark.cpp)
     target_link_libraries(hierarchical_navigation_benchmark PRIVATE sim_core)
-    add_executable(navigation_adapter_benchmark benchmarks/navigation_adapter_benchmark.cpp)
-    target_link_libraries(navigation_adapter_benchmark PRIVATE sim_core)
-    add_executable(mixed_world_benchmark benchmarks/mixed_world_benchmark.cpp)
-    target_link_libraries(mixed_world_benchmark PRIVATE sim_core)
+    if(NEXUS_BUILD_SCENARIOS)
+        add_executable(navigation_adapter_benchmark benchmarks/navigation_adapter_benchmark.cpp)
+        target_link_libraries(navigation_adapter_benchmark PRIVATE nexus_scenarios)
+    endif()
+    if(NEXUS_BUILD_SCENARIOS)
+        add_executable(mixed_world_benchmark benchmarks/mixed_world_benchmark.cpp)
+        target_link_libraries(mixed_world_benchmark PRIVATE nexus_scenarios)
+    endif()
 endif()
 
 if(BUILD_SIMULATOR_UI)
-    add_library(space_sim_frontend STATIC
-        src/Application.cpp
-        src/ApplicationCamera.cpp
-        src/application_world_demo.cpp
-        src/application_agents_demo.cpp
-        src/ApplicationInput.cpp
-        src/ApplicationMap.cpp
-        src/ApplicationRendering.cpp
-        src/ApplicationUi.cpp
-        src/application_navigation_ui.cpp
-        src/application_pilot_ui.cpp
-        src/application_observer_ui.cpp
-        src/application_strategy.cpp
+    add_library(space_sim_frontend STATIC)
+    target_sources(space_sim_frontend PRIVATE
+        src/app/application.cpp
+        src/app/camera.cpp
+        src/app/demos/travel.cpp
+        src/app/demos/factions.cpp
+        src/app/demos/world.cpp
+        src/app/demos/agents.cpp
+        src/app/input.cpp
+        src/app/map/render.cpp
+        src/app/render/scene.cpp
+        src/app/render/assets.cpp
+        src/app/render/effects.cpp
+        src/app/ui/hud.cpp
+        src/app/ui/navigation.cpp
+        src/app/ui/pilot.cpp
+        src/app/ui/observer.cpp
+        src/app/ui/strategy_orders.cpp
+        src/app/ui/format.cpp
+        src/app/strategy.cpp
     )
-    target_link_libraries(space_sim_frontend PUBLIC sim_core sfml-graphics sfml-window sfml-system)
+    target_link_libraries(space_sim_frontend PUBLIC nexus_scenarios sfml-graphics sfml-window sfml-system)
     add_executable(space_sim src/main.cpp)
     target_link_libraries(space_sim PRIVATE space_sim_frontend)
     if(BUILD_TESTING AND NEXUS_ENABLE_GRAPHICS_TESTS)
@@ -244,32 +286,38 @@ if(BUILD_SIMULATOR_UI)
 endif()
 
 if(BUILD_TESTING)
-    add_executable(sim_tests tests/PhysicsTests.cpp)
-    target_link_libraries(sim_tests PRIVATE sim_core)
-    if(MSVC)
-        target_compile_options(sim_tests PRIVATE /W4 /permissive- /utf-8)
-    else()
-        target_compile_options(sim_tests PRIVATE -Wall -Wextra -Wpedantic)
+    if(NEXUS_BUILD_SCENARIOS)
+        add_executable(sim_tests tests/physics_tests.cpp)
+        target_link_libraries(sim_tests PRIVATE nexus_scenarios)
+        if(MSVC)
+            target_compile_options(sim_tests PRIVATE /W4 /permissive- /utf-8)
+        else()
+            target_compile_options(sim_tests PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        add_test(NAME physics_tests COMMAND sim_tests)
     endif()
-    add_test(NAME physics_tests COMMAND sim_tests)
-    add_library_test(travel_sim_tests sim_core)
-    add_library_test(route_diagnostics_tests sim_core)
-    add_library_test(simulation_clock_tests sim_core)
-    add_library_test(scaling_sim_tests sim_core)
-    add_library_test(scaling_world_tests sim_core)
+    add_nexus_scenario_test(travel_sim_tests)
+    add_nexus_scenario_test(route_diagnostics_tests)
+    add_nexus_scenario_test(simulation_clock_tests)
+    add_nexus_scenario_test(scaling_sim_tests)
+    add_nexus_scenario_test(scaling_world_tests)
     add_library_test(hierarchical_navigation_tests sim_core)
-    add_library_test(navigation_index_tests sim_core)
-    add_library_test(strategy_logistics_tests sim_core)
-    add_library_test(order_lifecycle_tests sim_core)
-    add_library_test(agent_route_contract_tests sim_core)
-    add_library_test(strategy_assignment_failure_tests sim_core)
-    add_library_test(agent_session_reset_tests sim_core)
-    add_library_test(agent_scene_knowledge_tests sim_core)
-    add_library_test(overlapping_depot_tests sim_core)
-    add_library_test(retired_order_service_tests sim_core)
-    add_library_test(agents_sim_tests sim_core)
-    add_library_test(agent_work_contract_tests sim_core)
-    add_library_test(worldgen_sim_tests sim_core)
+    add_nexus_scenario_test(navigation_index_tests)
+    add_nexus_scenario_test(strategy_logistics_tests)
+    add_nexus_scenario_test(order_lifecycle_tests)
+    add_nexus_scenario_test(agent_route_contract_tests)
+    add_nexus_scenario_test(strategy_assignment_failure_tests)
+    add_nexus_scenario_test(agent_session_reset_tests)
+    add_nexus_scenario_test(agent_scene_knowledge_tests)
+    add_nexus_scenario_test(overlapping_depot_tests)
+    add_nexus_scenario_test(retired_order_service_tests)
+    add_nexus_scenario_test(agents_sim_tests)
+    add_nexus_scenario_test(agent_work_contract_tests)
+    add_nexus_scenario_test(worldgen_sim_tests)
+    add_nexus_scenario_test(region_contract_tests)
+    add_library_test(world_definition_tests sim_core)
+    add_library_test(docking_boundaries_tests sim_core)
+    add_library_test(view_model_tests sim_core)
 
     add_ecs_program(ecs_orbit_tests tests/ecs_orbit_tests.cpp)
     target_link_libraries(ecs_orbit_tests PRIVATE sim_core)

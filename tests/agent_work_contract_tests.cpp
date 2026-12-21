@@ -1,5 +1,6 @@
+#include "scenarios/lr5.hpp"
 #include <iostream>
-#include <sim/agent_simulation.hpp>
+#include <sim/agents/agent_simulation.hpp>
 #include <worldgen/world.hpp>
 
 #include <algorithm>
@@ -18,7 +19,7 @@ void require(bool condition, const char* message) {
 }
 
 const sim::NavigationBeacon& named(const sim::Simulation& world, std::string_view name) {
-    const auto& beacons = world.solar_system().navigation_beacons;
+    const auto& beacons = scenarios::require_lr5_solar_system(world).navigation_beacons;
     const auto result = std::ranges::find(beacons, name, &sim::NavigationBeacon::name);
     require(result != beacons.end(), "fixture beacon not found");
     return *result;
@@ -64,7 +65,7 @@ void observation_range() {
 
 void observation_and_survey() {
     for (const auto name : {"Earth: beacon 1", "Saturn: beacon 1", "Uranus: beacon 1", "Neptune: beacon 1"}) {
-        sim::Simulation world(871);
+        auto world = scenarios::make_lr5_simulation(871);
         world.asteroids().clear();
         const auto& point = named(world, name);
         const auto scout_id = world.spacecrafts().at(1).id;
@@ -102,7 +103,7 @@ void observation_and_survey() {
 
 void exact_work_boundary_and_cargo_phases() {
     {
-        sim::Simulation world(871);
+        auto world = scenarios::make_lr5_simulation(871);
         world.asteroids().clear();
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *world.find_spacecraft(id);
@@ -124,7 +125,7 @@ void exact_work_boundary_and_cargo_phases() {
             "T02 an asteroid at exactly 100 m is sensed but does not block the survey");
     }
     {
-        sim::Simulation world(871);
+        auto world = scenarios::make_lr5_simulation(871);
         world.asteroids().clear();
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *world.find_spacecraft(id);
@@ -155,7 +156,7 @@ void exact_work_boundary_and_cargo_phases() {
 void real_presence_and_service_targets() {
     constexpr unsigned ticks_per_round = 120;
     for (const auto role : {agents::Role::Scout, agents::Role::Cargo}) {
-        sim::Simulation world(871);
+        auto world = scenarios::make_lr5_simulation(871);
         world.asteroids().clear();
         const auto id = world.spacecrafts().at(1).id;
         if (world.find_spacecraft(id)->docked()) world.try_toggle_docking_for_ship(id);
@@ -179,7 +180,7 @@ void real_presence_and_service_targets() {
             "T04/T05 legitimate return enables exactly one work effect");
     }
     for (bool service : {false,true}) {
-        sim::Simulation world(871);
+        auto world = scenarios::make_lr5_simulation(871);
         world.asteroids().clear();
         const auto id = world.spacecrafts().at(1).id;
         if (world.find_spacecraft(id)->docked()) world.try_toggle_docking_for_ship(id);
@@ -189,7 +190,7 @@ void real_presence_and_service_targets() {
         put_at(ship, origin);
         ship.fuel_mass = ship.maximum_fuel_mass - 1;
         sim::AgentSimulation controller(world);
-        if (service) require(controller.add_service({world.solar_station().id, origin.id, 1000, 100}),
+        if (service) require(controller.add_service({scenarios::require_lr5_solar_station(world).id, origin.id, 1000, 100}),
             "service at start");
         require(controller.assign(id, {1, agents::Role::Scout, 0, {target.id}}, origin.id), "remote survey assigned");
         for (unsigned tick = 0; tick < ticks_per_round; ++tick) {
@@ -209,7 +210,7 @@ void real_presence_and_service_targets() {
 
 void overlap_and_approach() {
     {
-        sim::Simulation world(871);
+        auto world = scenarios::make_lr5_simulation(871);
         world.asteroids().clear();
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *world.find_spacecraft(id);
@@ -234,13 +235,13 @@ void overlap_and_approach() {
         controller.tick(1);
         require(!controller.complete(other_id), "T06 same coordinates in another system are not presence");
         require(!remote.navigation_beacons.empty(), "remote service fixture");
-        const auto station = world.solar_station().id;
+        const auto station = scenarios::require_lr5_solar_station(world).id;
         require(!controller.add_service({station, remote.navigation_beacons.front().id, 1, 0}) &&
             controller.add_service({station, local.id, 1, 0}) &&
             !controller.add_service({station, target.id, 1, 0}), "T08 invalid and conflicting service registration");
     }
     for (bool powered : {false,true}) {
-        sim::Simulation world(871);
+        auto world = scenarios::make_lr5_simulation(871);
         world.asteroids().clear();
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *world.find_spacecraft(id);
@@ -266,7 +267,7 @@ void overlap_and_approach() {
 
 void navigation_budget_can_recover() {
     const auto run = [](bool use_a_star) {
-        sim::Simulation world(871);
+        auto world = scenarios::make_lr5_simulation(871);
         world.asteroids().clear();
         worldgen::World catalog;
         for (unsigned id = 1; id <= 42; ++id) {
@@ -301,7 +302,7 @@ void navigation_budget_can_recover() {
 }
 
 void approach_handoff() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     world.asteroids().clear();
     auto& ship = world.active_spacecraft();
     if (ship.docked()) world.try_toggle_docking();
@@ -329,7 +330,7 @@ void approach_handoff() {
 }
 
 void service_handoff() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     world.asteroids().clear();
     auto& ship = world.active_spacecraft();
     require(ship.docking.has_value(), "initial physical dock");
@@ -363,7 +364,7 @@ void service_handoff() {
 }
 
 void optional_midpoint_service_does_not_consume_the_cargo_plan() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     world.asteroids().clear();
     const auto id = world.spacecrafts().at(1).id;
     auto& ship = *world.find_spacecraft(id);
@@ -374,7 +375,7 @@ void optional_midpoint_service_does_not_consume_the_cargo_plan() {
     ship.fuel_mass = ship.maximum_fuel_mass - 1;
     put_at(ship, pickup);
     sim::AgentSimulation controller(world);
-    require(controller.add_service({world.solar_station().id, service.id, 40, 10}),
+    require(controller.add_service({scenarios::require_lr5_solar_station(world).id, service.id, 40, 10}),
         "T10 registered optional service on a different waypoint");
     require(controller.assign(id, {66, agents::Role::Cargo, pickup.id, {destination.id}}, pickup.id),
         "T10 ordinary cargo task");
@@ -387,13 +388,13 @@ void optional_midpoint_service_does_not_consume_the_cargo_plan() {
 }
 
 void reject_stale_session() {
-    sim::Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     const auto id = world.active_spacecraft_id_value();
     auto beacon = named(world, "Earth: beacon 1").id;
     sim::AgentSimulation stale(world,{24,true,true});
     require(stale.assign(id, {4, agents::Role::Scout, 0, {beacon}}, beacon), "old controller fixture");
     auto old_permit = stale.inspect(id)->permit;
-    world.reset(871);
+    scenarios::reset_lr5(world, 871);
     require(!stale.inspect(id) && !stale.complete(id), "T42 previous session isn't queryable by recycled identity");
     try {
         stale.tick(world.tick());
@@ -436,7 +437,7 @@ static agents::IssuedAction issue(agents::AgentRecord& a, agents::PlannerOutcome
     return a.plan.issue().value();
 }
 static void displacement(){
-    sim::Simulation w(871); w.asteroids().clear();
+    auto w = scenarios::make_lr5_simulation(871); w.asteroids().clear();
     const auto id=w.spacecrafts().at(1).id;
     auto& ship=*w.find_spacecraft(id);
     if(ship.docked()) w.try_toggle_docking_for_ship(id);

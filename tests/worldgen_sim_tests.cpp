@@ -1,4 +1,6 @@
-#include "sim/Simulation.hpp"
+#include "scenarios/lr5.hpp"
+#include "scenarios/lr5_roles.hpp"
+#include "sim/simulation.hpp"
 #include "worldgen/world.hpp"
 
 #include "graph_test_support.hpp"
@@ -11,18 +13,20 @@ int main() {
         using graph_tests::expect;
         std::istringstream catalog("id,galaxy,x,y,name\n10,7,0,0,Demo A\n20,7,3,4,Demo B\n30,7,9,4,Demo C\n");
         const auto region = worldgen::generate(worldgen::load_catalog(catalog), {44, 7, 0, 0, 7});
-        sim::Simulation simulator(44);
+        auto simulator = scenarios::make_lr5_simulation(44);
         simulator.asteroids().clear();
         if (simulator.active_spacecraft().docked()) simulator.try_toggle_docking();
         auto& ship = simulator.active_spacecraft();
-        const auto refs = simulator.install_generated_region(region);
-        expect(refs.size() == 3, "generated systems installed");
         const auto& beacons = simulator.active_star_system().navigation_beacons;
-        const auto start = std::ranges::find(beacons, sim::NavigationBeaconType::Interstellar,
-            &sim::NavigationBeacon::type);
+        const auto start = std::ranges::find(beacons, scenarios::lr5_interstellar_entry, &sim::NavigationBeacon::id);
         expect(start != beacons.end(), "entry beacon available");
-        ship.body.position = ship.previous_position = start->body.position;
-        ship.body.velocity = start->body.velocity;
+        const auto start_position = start->body.position;
+        const auto start_velocity = start->body.velocity;
+        const sim::GeneratedRegionEntry entry_spec{start->id, 7, 10, true, 1.0, 0.0, 0.0, {}};
+        const auto refs = simulator.install_generated_region(region, {}, std::span{&entry_spec, 1U});
+        expect(refs.size() == 3, "generated systems installed");
+        ship.body.position = ship.previous_position = start_position;
+        ship.body.velocity = start_velocity;
         const auto entry = simulator.preview_warp_routes_to_beacon(refs[0].beacon_id);
         expect(entry.success && simulator.start_warp_route(entry.routes.front()).success, "enter region through explicit gate");
         const auto step = [&] { simulator.step(sim::constants::fixed_time_step, {}); };

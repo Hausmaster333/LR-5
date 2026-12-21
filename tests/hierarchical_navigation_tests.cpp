@@ -1,4 +1,4 @@
-#include <sim/hierarchical_navigation.hpp>
+#include <sim/navigation/hierarchical_navigation.hpp>
 
 #include <algorithm>
 #include <array>

@@ -1,5 +1,6 @@
-#include <sim/Simulation.hpp>
-#include <sim/strategy_scenario.hpp>
+#include "scenarios/lr5.hpp"
+#include <sim/simulation.hpp>
+#include <scenarios/strategy.hpp>
 #include <travel/planner.hpp>
 
 #include <algorithm>
@@ -56,7 +57,7 @@ void explicit_routes() {
 
 void sum_and_invalidation() {
     using namespace sim;
-    Simulation world(871);
+    auto world = scenarios::make_lr5_simulation(871);
     AgentSimulation controller(world);
     const auto fixture = create_strategy_scenario(world, controller);
     const auto& graph = world.route_graph();

@@ -588,19 +588,19 @@ CTest проверяет круговую, эллиптическую и пов�
 - `include/ecs/` — самостоятельная библиотека ECS, `tests/ecs_*.cpp` — её проверки, `benchmarks/ecs_benchmark.cpp` — замеры;
 - `include/search/` и `include/containers/binary_heap.hpp` — Дейкстра, A* и куча; проверки в `tests/search_*.cpp` и `tests/binary_heap_tests.cpp`;
 - `include/graph/` и `include/containers/dense_storage.hpp` — графовое ядро и плотное хранилище, `tests/graph_*.cpp` и `tests/dense_storage_tests.cpp` — их проверки;
-- `include/sim/Simulation.hpp` — единый фасад и полный класс `Simulation`;
-- `include/sim/Physics.hpp`, `SimulationTypes.hpp`, `Entities.hpp`, `Station.hpp` — базовые типы физики, сущностей и станции;
-- `include/sim/World.hpp`, `Navigation.hpp`, `Warp.hpp` — звёздные системы, маяки, граф маршрутов и состояния варпа;
+- `include/sim/simulation.hpp` — единый фасад и полный класс `Simulation`;
+- `include/sim/physics/rigid_body.hpp`, `SimulationTypes.hpp`, `Entities.hpp`, `Station.hpp` — базовые типы физики, сущностей и станции;
+- `include/sim/world/star_system.hpp`, `Navigation.hpp`, `Warp.hpp` — звёздные системы, маяки, граф маршрутов и состояния варпа;
 - `src/Simulation*.cpp` — координатор, физика, сцена, корабли, станция, стыковка, оружие и столкновения;
-- `src/World.cpp`, `src/Navigation.cpp`, `src/SimulationWorld.cpp`, `src/SimulationWarp.cpp` — кеплеровское движение систем, Дейкстра/Yen, модель мира и варп-автомат;
-- `include/app/Application.hpp` — единое объявление класса приложения и его состояния;
-- `src/Application.cpp` — запуск, главный цикл, загрузка ресурсов и визуальные события;
-- `src/ApplicationInput.cpp` — события SFML, клавиатура, мышь и команды маршрута;
-- `src/ApplicationCamera.cpp` — камера, масштаб, преобразование координат и LOD карты;
-- `src/ApplicationMap.cpp` — стратегические карты, маяки, подписи и рёбра маршрутов;
-- `src/ApplicationRendering.cpp` — локальный мир, корабли, станция, оружие и F1-геометрия;
-- `src/ApplicationUi.cpp` — HUD, РЛС, панели ракет и предпросмотр маршрута;
-- `tests/PhysicsTests.cpp` — физическая приёмка;
+- `src/sim/world/orbital_motion.cpp`, `src/sim/navigation/route_graph.cpp`, `src/sim/world/universe.cpp`, `src/sim/navigation/warp.cpp` — кеплеровское движение систем, Дейкстра/Yen, модель мира и варп-автомат;
+- `include/app/application.hpp` — единое объявление класса приложения и его состояния;
+- `src/app/application.cpp` — запуск, главный цикл, загрузка ресурсов и визуальные события;
+- `src/app/input.cpp` — события SFML, клавиатура, мышь и команды маршрута;
+- `src/app/camera.cpp` — камера, масштаб, преобразование координат и LOD карты;
+- `src/app/map/render.cpp` — стратегические карты, маяки, подписи и рёбра маршрутов;
+- `src/app/render/scene.cpp` — локальный мир, корабли, станция, оружие и F1-геометрия;
+- `src/app/ui/hud.cpp` — HUD, РЛС, панели ракет и предпросмотр маршрута;
+- `tests/physics_tests.cpp` — физическая приёмка;
 - `cmake/CheckNaming.cmake` — автоматическая проверка стиля;
 - `assets` — финальные спрайты, исходники и промпты;
 - `.github/workflows/ubuntu-build.yml` — автоматическая сборка и тесты в Ubuntu.
@@ -631,3 +631,11 @@ CTest проверяет круговую, эллиптическую и пов�
 В авторизованной `--strategy-session`: **F7** — Strategy, **Tab** — следующий доступный для просмотра свой борт, стрелки — выбор складов, **Enter** дважды — проверка и очередь выдачи. **Esc** закрывает черновик, не меняя склад. **Del** ставит в очередь отмену выбранного неснаряжённого приказа; после погрузки отмена не перемещает груз. Квитанции относятся к выбранному борту и видны после смены режима. **F6** — Sandbox без полномочий, **Home** — пилот. Домен повторно проверяет права на симуляционном тике, а уже допущенный транзит завершается штатно.
 
 [Границы кода и диагностика исправлений M2–M8](docs/planning/M2_M8_HARDENING.md) · [проверки](docs/research/TESTING.md) · [замеры](docs/research/BENCHMARKS.md).
+
+## Профили симуляции
+
+`sim_core` принимает `sim::WorldDefinition`; каталоги и начальные роли
+LR‑5 предоставляет отдельная библиотека `nexus_scenarios`. Для независимой
+headless-сборки установите `BUILD_SIMULATOR_UI=OFF` и
+`NEXUS_BUILD_SCENARIOS=OFF`. Графический запуск по умолчанию использует
+профиль LR‑5. См. [границы и контракты](docs/architecture/LR5_BOUNDARIES.md).
