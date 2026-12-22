@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <numeric>
 
 namespace sim {
@@ -47,7 +48,13 @@ double Spacecraft::moment_of_inertia() const {
         + 0.25 * width * 0.25 * width
     ) / 12.0;
 
-    return std::max(1.0, hull + fuel + ammunition);
+    const double inertia = hull + fuel + ammunition;
+    return std::isfinite(inertia) ? std::max(1.0, inertia) : inertia;
+}
+
+void Spacecraft::update_mass_properties() {
+    body.mass = total_mass();
+    body.inertia = moment_of_inertia();
 }
 
 } // namespace sim

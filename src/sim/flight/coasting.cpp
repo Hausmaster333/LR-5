@@ -41,8 +41,7 @@ std::uint32_t Simulation::add_civilian_coaster(std::uint32_t system_id, double r
     const Vec2 radial{std::cos(phase), std::sin(phase)};
     ship.body.position = ship.previous_position = radial * radius;
     ship.body.velocity = perpendicular(radial) * std::sqrt(constants::gravitational_constant * star.mass / radius);
-    ship.body.mass = ship.total_mass();
-    ship.body.inertia = ship.moment_of_inertia();
+    ship.update_mass_properties();
     validate_spacecraft_pose(ship);
     if (!spacecraft_indices.emplace(ship.id, spacecraft_list.size()).second) {
         throw std::logic_error("duplicate civilian ship identity");
@@ -112,8 +111,7 @@ bool Simulation::step_isolated_coast(Spacecraft& ship, double time_step) {
     ship.body.position = rotated(ship.body.position, angle);
     ship.body.velocity = rotated(ship.body.velocity, angle);
     ship.body.angle = normalize_angle(ship.body.angle + ship.body.angular_velocity * time_step);
-    ship.body.mass = ship.total_mass();
-    ship.body.inertia = ship.moment_of_inertia();
+    ship.update_mass_properties();
     ship.body.clear_accumulators();
     update_spacecraft_timers(ship, time_step);
     ++coast_work;

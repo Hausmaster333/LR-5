@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace sim {
 
@@ -15,10 +16,16 @@ bool Simulation::valid_stationkeeping_target(const OrbitalStation& station) cons
     }
     const auto& orbit = station.target_orbit;
     if (!(orbit.semi_major_axis * (1.0-orbit.eccentricity) > parent->radius + extent)) return false;
-    const auto position = OrbitalMotionSystem::orbit_position(orbit, parent->mass, clock.time());
-    const auto velocity = OrbitalMotionSystem::orbit_velocity(orbit, parent->mass, clock.time());
-    return std::isfinite(position.x) && std::isfinite(position.y) &&
-        std::isfinite(velocity.x) && std::isfinite(velocity.y);
+    try {
+        const auto position = parent->body.position +
+            OrbitalMotionSystem::orbit_position(orbit, parent->mass, clock.time());
+        const auto velocity = parent->body.velocity +
+            OrbitalMotionSystem::orbit_velocity(orbit, parent->mass, clock.time());
+        return std::isfinite(position.x) && std::isfinite(position.y) &&
+            std::isfinite(velocity.x) && std::isfinite(velocity.y);
+    } catch (const std::domain_error&) {
+        return false;
+    }
 }
 
 // Корректирует орбиту станции относительно ее родительского тела

@@ -56,58 +56,53 @@ static std::optional<double> intercept_time(
         : std::nullopt;
 }
 
-// Наводит башни на цель
+// Вычисляет прицел одной башни с учётом точки крепления.
+void Simulation::update_turret(double time_step, const Spacecraft& ship, const Asteroid* target,
+    GunTurret& turret) const {
+    turret.has_firing_solution = false;
+
+    if (target) {
+        const sim::Vec2 turret_point = ship.body.position
+            + sim::rotated(turret.local_position, ship.body.angle);
+        const sim::Vec2 turret_velocity = point_velocity(ship.body, turret_point);
+        const sim::Vec2 relative_position = target->body.position - turret_point;
+        const sim::Vec2 relative_velocity = target->body.velocity - turret_velocity;
+        const std::optional<double> flight_time = intercept_time(
+            relative_position,
+            relative_velocity,
+            ship.railgun.muzzle_velocity,
+            ship.railgun.projectile_lifetime
+        );
+        const sim::Vec2 aim_direction = flight_time
+            ? relative_position + relative_velocity * *flight_time
+            : relative_position;
+
+        turret.desired_local_angle = sim::normalize_angle(
+            angle_of(aim_direction) - ship.body.angle
+        );
+        turret.has_firing_solution = flight_time.has_value();
+    }
+
+    // Поворачиваем башню с ограниченной угловой скоростью
+    const double difference = sim::normalize_angle(
+        turret.desired_local_angle - turret.local_angle
+    );
+    const double turn = clamp(
+        difference,
+        -turret.maximum_turn_rate * time_step,
+        turret.maximum_turn_rate * time_step
+    );
+
+    turret.local_angle = sim::normalize_angle(turret.local_angle + turn);
+    turret.aim_error = std::abs(sim::normalize_angle(
+        turret.desired_local_angle - turret.local_angle
+    ));
+}
+
 void Simulation::update_turrets(double time_step, Spacecraft& ship) {
-    // Получаем выбранную кораблем цель
-    const Asteroid* target = ship.selected_target
-        ? find_asteroid(*ship.selected_target)
-        : nullptr;
-
-    if (target && target->current_system_id != ship.current_system_id) {
-        target = nullptr;
-    }
-
-    // Каждая башня считает собственную точку упреждения
-    for (GunTurret& turret : ship.turrets) {
-        turret.has_firing_solution = false;
-
-        if (target) {
-            const sim::Vec2 turret_point = ship.body.position
-                + sim::rotated(turret.local_position, ship.body.angle);
-            const sim::Vec2 turret_velocity = point_velocity(ship.body, turret_point);
-            const sim::Vec2 relative_position = target->body.position - turret_point;
-            const sim::Vec2 relative_velocity = target->body.velocity - turret_velocity;
-            const std::optional<double> flight_time = intercept_time(
-                relative_position,
-                relative_velocity,
-                ship.railgun.muzzle_velocity,
-                ship.railgun.projectile_lifetime
-            );
-            const sim::Vec2 aim_direction = flight_time
-                ? relative_position + relative_velocity * *flight_time
-                : relative_position;
-
-            turret.desired_local_angle = sim::normalize_angle(
-                angle_of(aim_direction) - ship.body.angle
-            );
-            turret.has_firing_solution = flight_time.has_value();
-        }
-
-        // Поворачиваем башню с ограниченной угловой скоростью
-        const double difference = sim::normalize_angle(
-            turret.desired_local_angle - turret.local_angle
-        );
-        const double turn = clamp(
-            difference,
-            -turret.maximum_turn_rate * time_step,
-            turret.maximum_turn_rate * time_step
-        );
-
-        turret.local_angle = sim::normalize_angle(turret.local_angle + turn);
-        turret.aim_error = std::abs(sim::normalize_angle(
-            turret.desired_local_angle - turret.local_angle
-        ));
-    }
+    const Asteroid* target = ship.selected_target ? find_asteroid(*ship.selected_target) : nullptr;
+    if (target && target->current_system_id != ship.current_system_id) target = nullptr;
+    for (auto& turret : ship.turrets) update_turret(time_step, ship, target, turret);
 }
 
 // Обновляет все ракеты
@@ -122,6 +117,12 @@ void Simulation::update_missiles(double time_step) {
     }
 }
 
+static void update_missile_mass_properties(Missile& missile) {
+    missile.body.mass = missile.total_mass();
+    missile.body.inertia = std::max(1.0, 0.5 * missile.body.mass *
+        missile.collision_radius * missile.collision_radius);
+}
+
 // Обновляет одну ракету
 void Simulation::update_missile(Missile& missile, double time_step) {
     // Сохраняем начало отрезка движения для проверки попаданий
@@ -133,12 +134,7 @@ void Simulation::update_missile(Missile& missile, double time_step) {
         return;
     }
 
-    // Пересчитываем массу после расхода топлива
-    missile.body.mass = missile.total_mass();
-    missile.body.inertia = std::max(
-        1.0,
-        0.5 * missile.body.mass * missile.collision_radius * missile.collision_radius
-    );
+    // Интегратор использует массу на начало шага.
     missile.body.clear_accumulators();
 
     // Наведение определяет направление и долю тяги
@@ -179,6 +175,7 @@ void Simulation::update_missile(Missile& missile, double time_step) {
     );
 
     missile.body.integrate_velocity_verlet(time_step, gravity_before, gravity_after);
+    if (missile.actual_thrust > 0.0) update_missile_mass_properties(missile);
 }
 
 // Вычисляет управление ракетой
@@ -424,9 +421,7 @@ FireResult Simulation::fire_missile(Spacecraft& ship, MissileType type) {
     missile.turn_rate = specification.turn_rate;
     missile.lifetime = specification.lifetime;
     missile.heavy_sprite = specification.heavy_sprite;
-    missile.body.mass = missile.total_mass();
-    missile.body.inertia = 0.5 * missile.body.mass
-        * missile.collision_radius * missile.collision_radius;
+    update_missile_mass_properties(missile);
 
     // Самонаводящейся ракете передаем выбранную цель
     if (type == MissileType::Standard) {
@@ -443,7 +438,7 @@ FireResult Simulation::fire_missile(Spacecraft& ship, MissileType type) {
     if (ship.spacecraft_class != SpacecraftClass::Interceptor) {
         ship.next_missile_hatch = ship.next_missile_hatch == 0 ? 1 : 0;
     }
-    ship.body.mass = ship.total_mass();
+    ship.update_mass_properties();
     ship.weapon_cooldown = ship.spacecraft_class == SpacecraftClass::HeavyBattleship
         ? 0.8
         : ship.spacecraft_class == SpacecraftClass::MediumCruiser
@@ -482,28 +477,23 @@ FireResult Simulation::fire_railgun(Spacecraft& ship) {
         return {false, {}, {}, "Нет выбранной цели"};
     }
 
-    // Башня должна успеть навестись после выбора цели
-    update_turrets(0.0, ship);
-
-    // Ищем готовую и уже наведенную башню
-    GunTurret* selected_turret = nullptr;
-
-    for (std::size_t offset = 0; offset < ship.turrets.size(); offset++) {
-        const std::size_t index = (
-            ship.next_turret + offset
-        ) % ship.turrets.size();
-        GunTurret& turret = ship.turrets[index];
-
-        if (turret.has_firing_solution
-            && turret.reload_timer <= 0.0
-            && turret.aim_error <= 2.0 * constants::pi / 180.0) {
-            selected_turret = &turret;
-            ship.next_turret = (index + 1) % ship.turrets.size();
+    // Выбор башни не меняет прицел до успешной вставки снаряда.
+    std::size_t selected_index = 0;
+    std::optional<GunTurret> selected_turret;
+    for (std::size_t offset = 0; offset < ship.turrets.size(); ++offset) {
+        const std::size_t index = (ship.next_turret + offset) % ship.turrets.size();
+        auto turret = ship.turrets[index];
+        update_turret(0.0, ship, target, turret);
+        if (turret.has_firing_solution && turret.reload_timer <= 0.0 &&
+            turret.aim_error <= 2.0 * constants::pi / 180.0) {
+            selected_index = index;
+            selected_turret = turret;
             break;
         }
     }
 
     if (!selected_turret) {
+        update_turrets(0.0, ship);
         return {false, {}, {}, "Башни наводятся или перезаряжаются"};
     }
 
@@ -514,7 +504,8 @@ FireResult Simulation::fire_railgun(Spacecraft& ship) {
         + sim::rotated(selected_turret->local_position, ship.body.angle);
 
     Projectile projectile;
-    projectile.id = next_id();
+    auto reserved = next_entity_id;
+    projectile.id = claim_entity_id(reserved);
     projectile.owner_ship_id = ship.id;
     projectile.current_system_id = ship.current_system_id;
     projectile.body.position = turret_point + direction * 12.0;
@@ -529,9 +520,11 @@ FireResult Simulation::fire_railgun(Spacecraft& ship) {
     projectile.lifetime = ship.railgun.projectile_lifetime;
     projectile_list.push_back(projectile);
 
-    ship.railgun_ammo--;
-    ship.body.mass = ship.total_mass();
-    ship.body.inertia = ship.moment_of_inertia();
+    next_entity_id = reserved;
+    update_turrets(0.0, ship);
+    ship.next_turret = (selected_index + 1) % ship.turrets.size();
+    --ship.railgun_ammo;
+    ship.update_mass_properties();
 
     // Отдача прикладывается в реальной точке башни
     const sim::Vec2 impulse = -direction * (
@@ -539,8 +532,8 @@ FireResult Simulation::fire_railgun(Spacecraft& ship) {
     );
 
     ship.body.apply_impulse_at_point(impulse, turret_point);
-    selected_turret->reload_timer = ship.railgun.reload_time;
-    selected_turret->muzzle_flash_timer = 0.08;
+    ship.turrets[selected_index].reload_timer = ship.railgun.reload_time;
+    ship.turrets[selected_index].muzzle_flash_timer = 0.08;
 
     return {true, {}, projectile.id, {}};
 }

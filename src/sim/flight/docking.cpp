@@ -210,6 +210,32 @@ void Simulation::update_station_composite_properties(
     }
 }
 
+void Simulation::cancel_docking_assist(std::uint32_t ship_id) {
+    if (auto* ship = find_spacecraft_mutable(ship_id)) ship->docking_assist.reset();
+}
+
+std::optional<bool> Simulation::apply_station_service(std::uint32_t ship_id,
+    std::uint32_t station_id, bool refuel, std::uint64_t amount) {
+    auto* ship = find_spacecraft_mutable(ship_id);
+    auto* station = find_station_mutable(station_id);
+    if (!ship || !station || !ship->docking || ship->docking->station_id != station_id ||
+        !station_access_for_ship(ship_id, station_id)) return {};
+
+    auto& quantity = refuel ? ship->fuel_mass : ship->hit_points;
+    const double maximum = refuel ? ship->maximum_fuel_mass : ship->maximum_hit_points;
+    const double old_quantity = quantity;
+    quantity = std::min(maximum, quantity + static_cast<double>(amount));
+    if (refuel && quantity != old_quantity) {
+        ship->update_mass_properties();
+        const auto old_center = station->body.position;
+        update_station_composite_properties(*station, false);
+        station->body.velocity += perpendicular(station->body.position - old_center) *
+            station->body.angular_velocity;
+        update_docked_ships();
+    }
+    return quantity == maximum;
+}
+
 // Синхронизирует пристыкованные корабли с их станциями
 void Simulation::update_docked_ships() {
     for (Spacecraft& ship : spacecraft_list) {
@@ -237,8 +263,7 @@ void Simulation::update_docked_ships() {
         ship.previous_position = ship.body.position;
         ship.body.velocity = station_point_velocity(*station, ship.body.position);
         ship.body.angular_velocity = station->body.angular_velocity;
-        ship.body.mass = ship.total_mass();
-        ship.body.inertia = ship.moment_of_inertia();
+        ship.update_mass_properties();
     }
 }
 

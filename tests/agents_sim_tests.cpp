@@ -263,6 +263,9 @@ void station_repair_and_queue() {
     const auto* refuelled = world.find_spacecraft(second_id);
     require(refuelled && refuelled->docked() && refuelled->fuel_mass == 50.0,
             "second ship must take the released port and receive the reserved partial refuel");
+    require(refuelled->body.mass == refuelled->total_mass() &&
+            refuelled->body.inertia == refuelled->moment_of_inertia(),
+            "refuel publishes the ship mass and inertia");
 }
 
 void mixed_route() {

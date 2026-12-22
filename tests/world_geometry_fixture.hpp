@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace sim {
@@ -37,10 +38,12 @@ struct WorldGeometryFixture {
     }
 
     static void insert_asteroid(Simulation& world, Asteroid rock) {
-        if (!rock.id || !world.find_star_system(rock.current_system_id) ||
-            std::ranges::any_of(world.asteroid_list, [&](const Asteroid& other) { return other.id == rock.id; }))
+        const auto id = rock.id;
+        if (!id || id == std::numeric_limits<std::uint32_t>::max() ||
+            !world.find_star_system(rock.current_system_id) || occupied(world, id))
             throw std::invalid_argument("fixture: invalid asteroid identity");
         world.asteroid_list.push_back(std::move(rock));
+        world.next_entity_id = std::max(world.next_entity_id, id + 1);
     }
 
     static void place_asteroid(Simulation& world, std::uint32_t system, std::uint32_t id,
@@ -96,6 +99,21 @@ struct WorldGeometryFixture {
     }
 
     private:
+        static bool occupied(const Simulation& world, std::uint32_t id) {
+            for (const auto& galaxy : world.universe_state.galaxies) {
+                if (galaxy.id == id) return true;
+                for (const auto& system : galaxy.star_systems) {
+                    if (system.id == id || find_celestial_body(system, id)) return true;
+                }
+            }
+            return world.find_beacon(id) || world.find_spacecraft(id) || world.find_station(id) ||
+                world.find_asteroid(id) || world.route_graph().find_node(id) ||
+                std::ranges::find(world.route_graph().edges(), id, &RouteEdge::gate_id) !=
+                    world.route_graph().edges().end() ||
+                std::ranges::find(world.missile_list, id, &Missile::id) != world.missile_list.end() ||
+                std::ranges::find(world.projectile_list, id, &Projectile::id) != world.projectile_list.end();
+        }
+
         static bool finite(Vec2 vector) {
             return std::isfinite(vector.x) && std::isfinite(vector.y);
         }

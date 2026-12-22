@@ -14,7 +14,7 @@ enum class SimulationEventType {
     StationImpact, // Астероид ударил конструкцию станции
     AsteroidDestroyed, // Астероид уничтожен
     SpacecraftDestroyed, // Корабль потерял все очки прочности
-    CelestialImpact // Объект столкнулся с Сатурном или Паном
+    CelestialImpact // Объект столкнулся с небесным телом
 };
 
 struct SimulationEvent {

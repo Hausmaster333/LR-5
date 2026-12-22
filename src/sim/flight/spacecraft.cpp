@@ -59,9 +59,9 @@ void Simulation::update_spacecraft(
         return;
     }
 
-    // Обновляем массу и очищаем силы прошлого шага
-    ship.body.mass = ship.total_mass();
-    ship.body.inertia = ship.moment_of_inertia();
+    // Интегратор использует массу на начало шага.
+    ship.update_mass_properties();
+    const double initial_fuel = ship.fuel_mass;
     ship.body.clear_accumulators();
 
     // Собираем управляющие силы и поворачиваем башни
@@ -108,6 +108,7 @@ void Simulation::update_spacecraft(
     // Сохраняем положение и интегрируем движение
     ship.previous_position = ship.body.position;
     ship.body.integrate_velocity_verlet(time_step, gravity_before, gravity_after);
+    if (ship.fuel_mass != initial_fuel) ship.update_mass_properties();
 
     update_spacecraft_timers(ship, time_step);
 }

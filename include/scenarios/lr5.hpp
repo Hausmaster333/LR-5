@@ -29,7 +29,7 @@ inline const sim::StarSystem& require_lr5_solar_system(const sim::Simulation& wo
     return *result;
 }
 
-template<class World>
+template <class World>
 decltype(auto) require_lr5_solar_station(World& world) {
     auto* result = world.find_station(lr5_solar_station);
     if (!result) throw std::logic_error("LR-5 requires its Solar station");

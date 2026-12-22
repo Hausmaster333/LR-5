@@ -36,7 +36,9 @@ static double solve_eccentric_anomaly(double mean_anomaly, double eccentricity) 
         for (int iteration = 0; iteration < 8; ++iteration) {
             const double function = anomaly - eccentricity * std::sin(anomaly) - mean_anomaly;
             const double derivative = 1.0 - eccentricity * std::cos(anomaly);
-            anomaly -= function / derivative;
+            const double next = anomaly - function / derivative;
+            if (next == anomaly) break;
+            anomaly = next;
         }
         // При умеренном e производная ≥ 0.5: невязка ограничивает ошибку E.
         if (std::abs(anomaly - eccentricity * std::sin(anomaly) - mean_anomaly) <=
@@ -58,8 +60,11 @@ static double solve_eccentric_anomaly(double mean_anomaly, double eccentricity) 
         const auto sine_half = std::sin(anomaly / 2);
         const auto derivative = 1 - eccentric + 2 * eccentric * sine_half * sine_half;
         const auto candidate = anomaly - residual / derivative;
-        // Принудительное сужение скобки не позволяет Ньютону застрять на краю.
-        anomaly = candidate > lo + (hi-lo)/4 && candidate < hi - (hi-lo)/4 ? candidate : midpoint;
+        if (candidate == anomaly) return static_cast<double>(anomaly);
+        // Шаг Ньютона вблизи нуля может сразу приблизить корень на много порядков.
+        // Периодическое деление скобки гарантирует сходимость вдали от корня.
+        anomaly = iteration % 4 != 3 && candidate > lo && candidate < hi
+            ? candidate : midpoint;
     }
     throw std::domain_error("orbit: eccentric anomaly did not converge");
 }
@@ -84,16 +89,46 @@ OrbitSample sample_orbit(const Orbit& orbit, double parent_mass, double time) {
     const double initial_mean_anomaly = orbit.eccentricity < 0.5
         ? initial_eccentric_anomaly - orbit.eccentricity * std::sin(initial_eccentric_anomaly)
         : static_cast<double>(kepler_mean(orbit.eccentricity, initial_eccentric_anomaly));
-    const double mean_anomaly = std::remainder(
-        initial_mean_anomaly + mean_motion * (time - orbit.epoch), 2.0 * constants::pi
-    );
+    const double elapsed = time - orbit.epoch;
+    const double phase = initial_mean_anomaly + mean_motion * elapsed;
+    if (!std::isfinite(elapsed) || !std::isfinite(phase))
+        throw std::domain_error("orbit: nonfinite phase or elapsed time");
+    const double eccentricity = orbit.eccentricity;
+    if (eccentricity >= 0.5 && phase == initial_mean_anomaly) {
+        // У апоцентра округление E и M скрывает малую продольную скорость.
+        // Когда фаза ещё не изменилась, вычисляем позу из заданной истинной аномалии.
+        const double theta = orbit.initial_true_anomaly;
+        const double half_cosine = std::cos(theta * 0.5);
+        const double cosine_sum = 2.0 * half_cosine * half_cosine;
+        const double defect = 1.0 - eccentricity;
+        const double parameter = orbit.semi_major_axis * defect * (1.0 + eccentricity);
+        const double radius = parameter / (defect + eccentricity * cosine_sum);
+        const double speed_scale = std::sqrt(gravitational_parameter) / std::sqrt(parameter);
+        const double sine = std::sin(theta);
+        return {
+            rotated({radius * std::cos(theta), radius * sine}, orbit.argument_of_periapsis),
+            rotated({-speed_scale * sine, speed_scale * (cosine_sum - defect)},
+                orbit.argument_of_periapsis)
+        };
+    }
+    const double mean_anomaly = std::remainder(phase, 2.0 * constants::pi);
     const double eccentric_anomaly = solve_eccentric_anomaly(mean_anomaly, orbit.eccentricity);
     const double cosine = std::cos(eccentric_anomaly);
     const double sine = std::sin(eccentric_anomaly);
-    const double axis_ratio = std::sqrt(1.0 - orbit.eccentricity * orbit.eccentricity);
-    const double scale = mean_motion * orbit.semi_major_axis / (1.0 - orbit.eccentricity * cosine);
+    double radial_factor = 1.0 - eccentricity * cosine;
+    double along_axis = cosine - eccentricity;
+    double axis_ratio = std::sqrt(1.0 - eccentricity * eccentricity);
+    if (eccentricity >= 0.5) {
+        const double half_sine = std::sin(eccentric_anomaly * 0.5);
+        const double cosine_defect = 2.0 * half_sine * half_sine;
+        const double eccentricity_defect = 1.0 - eccentricity;
+        radial_factor = eccentricity_defect + eccentricity * cosine_defect;
+        along_axis = eccentricity_defect - cosine_defect;
+        axis_ratio = std::sqrt(eccentricity_defect * (1.0 + eccentricity));
+    }
+    const double scale = mean_motion * orbit.semi_major_axis / radial_factor;
     return {
-        rotated({orbit.semi_major_axis * (cosine - orbit.eccentricity),
+        rotated({orbit.semi_major_axis * along_axis,
                  orbit.semi_major_axis * axis_ratio * sine}, orbit.argument_of_periapsis),
         rotated({-scale * sine, scale * axis_ratio * cosine}, orbit.argument_of_periapsis)
     };

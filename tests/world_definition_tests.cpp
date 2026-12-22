@@ -45,6 +45,196 @@ sim::WorldDefinition example(std::uint32_t active, double mass) {
     return d;
 }
 
+void require_mass_properties(const sim::Spacecraft& ship) {
+    graph_tests::expect(ship.body.mass == ship.total_mass() &&
+        ship.body.inertia == ship.moment_of_inertia() &&
+        std::isfinite(ship.body.mass) && std::isfinite(ship.body.inertia),
+        "published hull mass and inertia include current fuel and ammunition");
+}
+
+void check_weapons_and_mass() {
+    using graph_tests::expect;
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    auto profile = example(30, 1e17);
+    auto& ship = profile.spacecraft.front();
+    ship.body.mass = nan;
+    ship.body.inertia = 0.0;
+    ship.engines.emplace_back().maximum_thrust = 1000.0;
+    ship.engines.back().specific_impulse = 300.0;
+    ship.turrets.emplace_back();
+    ship.railgun_ammo = 2;
+    sim::Simulation world(profile);
+    require_mass_properties(world.active_spacecraft());
+
+    expect(world.try_fire(sim::WeaponType::StandardMissile).success && world.missiles().size() == 1,
+        "standard missile launches");
+    require_mass_properties(world.active_spacecraft());
+    const auto missile_fuel = world.missiles().front().fuel_mass;
+    sim::ControlState controls;
+    controls.central_engine = true;
+    const auto fuel = world.active_spacecraft().fuel_mass;
+    world.step(sim::constants::fixed_time_step * 1.5, controls);
+    expect(world.active_spacecraft().fuel_mass < fuel, "thrust burns fuel");
+    require_mass_properties(world.active_spacecraft());
+    expect(world.missiles().size() == 1, "missile continues its flight");
+    const auto& missile = world.missiles().front();
+    expect(missile.fuel_mass < missile_fuel && missile.body.mass == missile.total_mass() &&
+        missile.body.inertia == std::max(1.0, 0.5 * missile.body.mass *
+            missile.collision_radius * missile.collision_radius),
+        "missile publishes updated mass and inertia after burning fuel");
+    const auto check_invalid = [&](const auto& change, std::string_view field) {
+        auto candidate = profile;
+        auto second = ship;
+        second.id = 31;
+        change(second);
+        candidate.spacecraft.push_back(second);
+        bool refused = false;
+        try {
+            world.reset(std::move(candidate), 17);
+        } catch (const std::invalid_argument& error) {
+            const std::string_view message = error.what();
+            refused = message.find("spacecraft 31") != message.npos &&
+                message.find(field) != message.npos;
+        }
+        expect(refused && world.session_generation() == 1 && world.tick() == 1 &&
+            world.missiles().size() == 1 && !world.find_spacecraft(31) &&
+            world.active_spacecraft().standard_ammo == ship.standard_ammo - 1,
+            "invalid second hull identifies its field and preserves the live world");
+    };
+    for (const auto spec : {&sim::Spacecraft::standard_missile, &sim::Spacecraft::homing_missile}) {
+        const auto modify = [&](auto field, double value, std::string_view name) {
+            check_invalid([&](auto& hull) { (hull.*spec).*field = value; }, name);
+        };
+        modify(&sim::MissileSpecification::wet_mass, inf, "wet_mass");
+        modify(&sim::MissileSpecification::fuel_mass, nan, "fuel_mass");
+        modify(&sim::MissileSpecification::fuel_mass, ship.standard_missile.wet_mass, "fuel_mass");
+        modify(&sim::MissileSpecification::maximum_thrust, 0.0, "maximum_thrust");
+        modify(&sim::MissileSpecification::specific_impulse, 0.0, "specific_impulse");
+        modify(&sim::MissileSpecification::collision_radius, 0.0, "collision_radius");
+        modify(&sim::MissileSpecification::lifetime, -1.0, "lifetime");
+        modify(&sim::MissileSpecification::seeker_range, nan, "seeker_range");
+        modify(&sim::MissileSpecification::turn_rate, inf, "turn_rate");
+        modify(&sim::MissileSpecification::collision_radius, 1e200, "inertia");
+    }
+    check_invalid([&](auto& hull) { hull.turrets[0].reload_timer = inf; }, "reload_timer");
+    check_invalid([](auto& hull) { hull.turrets[0].muzzle_flash_timer = 3.0; }, "muzzle_flash_timer");
+    check_invalid([&](auto& hull) { hull.turrets[0].local_angle = nan; }, "local_angle");
+    check_invalid([&](auto& hull) { hull.turrets[0].desired_local_angle = inf; }, "desired_local_angle");
+    check_invalid([](auto& hull) { hull.railgun.projectile_mass = 0.0; }, "projectile_mass");
+    check_invalid([](auto& hull) { hull.railgun.projectile_radius = 1e200; }, "projectile_inertia");
+    check_invalid([&](auto& hull) { hull.railgun.muzzle_velocity = nan; }, "muzzle_velocity");
+    check_invalid([](auto& hull) { hull.railgun.projectile_lifetime = 0.0; }, "projectile_lifetime");
+    check_invalid([](auto& hull) { hull.railgun.reload_time = -1.0; }, "reload_time");
+    check_invalid([](auto& hull) { hull.length = 1e200; }, "body.inertia");
+    check_invalid([](auto& hull) {
+        hull.dry_mass = hull.maximum_fuel_mass = std::numeric_limits<double>::max();
+    }, "body.mass");
+    expect(world.add_civilian_coaster(2, 2e7, 0.0) == 32, "failed reset preserves the next ID");
+
+    ship.standard_ammo = ship.homing_ammo = ship.railgun_ammo = 0;
+    ship.standard_missile = {0, 0, 0, 0, 0, 0, 0, 0};
+    ship.homing_missile = ship.standard_missile;
+    ship.railgun = {0, 0, 0, 0, 0};
+    world.reset(profile, 17);
+    expect(world.session_generation() == 2, "disabled weapons are accepted on reset");
+    require_mass_properties(world.active_spacecraft());
+
+    sim::Asteroid rock;
+    rock.id = 31;
+    rock.current_system_id = 2;
+    sim::WorldGeometryFixture::insert_asteroid(world, rock);
+    expect(world.add_civilian_coaster(2, 2e7, 0.0) == 32, "fixture reserves global asteroid ID");
+    rock.id = 32;
+    bool duplicate = false;
+    try {
+        sim::WorldGeometryFixture::insert_asteroid(world, rock);
+    } catch (const std::invalid_argument&) {
+        duplicate = true;
+    }
+    expect(duplicate && world.asteroids().size() == 1, "fixture rejects a ship ID");
+}
+
+void check_orbit_boundaries() {
+    using graph_tests::expect;
+    using Motion = sim::OrbitalMotionSystem;
+    constexpr double mass = 1e17;
+    constexpr double pi = sim::constants::pi;
+    sim::Orbit orbit;
+    orbit.semi_major_axis = 1e8;
+    orbit.eccentricity = 0.9;
+    const auto before = Motion::orbit_position(orbit, mass, -1e-80);
+    const auto after = Motion::orbit_position(orbit, mass, 1e-80);
+    const auto origin_velocity = Motion::orbit_velocity(orbit, mass, 0.0);
+    expect(after.x == before.x && after.y == -before.y &&
+        std::abs(after.y / 1e-80 - origin_velocity.y) < 1e-12,
+        "tiny signed phases cross periapsis with the expected tangent");
+    const double mean_motion = std::sqrt(sim::constants::gravitational_constant *
+        mass / std::pow(orbit.semi_major_axis, 3.0));
+    for (double sign : {-1.0, 1.0}) {
+        const double half_period = sign * pi / mean_motion;
+        const auto apoapsis = Motion::orbit_position(orbit, mass, half_period);
+        const auto period = Motion::orbit_position(orbit, mass, 2.0 * half_period);
+        expect((apoapsis - sim::Vec2{-1.9e8, 0}).length() < 1e-6 &&
+            (period - sim::Vec2{1e7, 0}).length() < 1e-6,
+            "both phase boundaries and one period agree with the apsides");
+    }
+    auto profile = example(30, mass);
+    auto& system = profile.universe.galaxies.front().star_systems.front();
+    sim::CelestialBody planet;
+    planet.id = 4;
+    planet.parent_body_id = 3;
+    planet.type = sim::CelestialBodyType::Planet;
+    planet.mass = 1e12;
+    planet.radius = 2;
+    planet.orbit = orbit;
+    system.celestial_bodies.push_back(planet);
+    sim::Simulation world(std::move(profile));
+    world.step(1e-80, {});
+    expect(world.time() == 1e-80 && world.gravity_source(2, 4)->position.y == after.y,
+        "small step publishes the live elliptic body");
+
+    orbit.semi_major_axis = 1e19;
+    orbit.eccentricity = std::nextafter(1.0, 0.0);
+    orbit.initial_true_anomaly = 1.5;
+    expect(std::abs(Motion::orbit_position(orbit, mass, 0.0).length() - 2073.75446168) < 1e-8 &&
+        std::abs(Motion::orbit_velocity(orbit, mass, 0.0).length() - 80.230443507) < 1e-8,
+        "tight orbit agrees with independent radius and speed");
+    const double parameter = orbit.semi_major_axis * (1.0 - orbit.eccentricity) *
+        (1.0 + orbit.eccentricity);
+    const double speed_scale = std::sqrt(sim::constants::gravitational_constant * mass / parameter);
+    for (double angle : {-pi, pi}) {
+        orbit.initial_true_anomaly = angle;
+        const sim::Vec2 velocity{-speed_scale * std::sin(angle),
+            -speed_scale * (1.0 - orbit.eccentricity)};
+        expect((Motion::orbit_velocity(orbit, mass, 0.0) - velocity).length() <
+            1e-12 * velocity.length(), "tight orbit retains velocity at either apoapsis boundary");
+    }
+
+    auto manual = example(30, 1e29);
+    manual.universe.galaxies.front().star_systems.front().celestial_bodies.front().radius = 100;
+    sim::OrbitalStation station;
+    station.id = 31;
+    station.current_system_id = 2;
+    station.orbit_parent_body_id = 3;
+    station.body.position = {1e7, 1e7};
+    station.target_orbit.semi_major_axis = 1e5;
+    station.target_orbit.eccentricity = 0.51;
+    station.target_orbit.epoch = std::numeric_limits<double>::max();
+    manual.stations.push_back(station);
+    sim::Simulation manual_world(std::move(manual));
+    expect(!manual_world.toggle_stationkeeping(31) && !manual_world.stationkeeping_enabled(31) &&
+        (manual_world.find_station(31)->body.position - station.body.position).length() == 0,
+        "manual station rejects uncomputable phase without changing pose or control");
+    bool refused = false;
+    try {
+        Motion::orbit_velocity(station.target_orbit, 1e29, -station.target_orbit.epoch);
+    } catch (const std::domain_error&) {
+        refused = true;
+    }
+    expect(refused, "nonfinite difference between finite epochs is rejected");
+}
+
 void exit_at_physical_pair(double orbital_radius, bool blocked) {
     using graph_tests::expect;
     auto d = example(30, 1e17);
@@ -88,14 +278,18 @@ void exit_at_physical_pair(double orbital_radius, bool blocked) {
     gate.estimated_time = .25;
     gate.type = sim::RouteEdgeType::Interstellar;
     gate.travel_use.energy_j = 12;
+    gate.travel_use.fuel_kg = 7;
     graph.add_edge(gate);
     sim::Simulation world(std::move(d));
+    require_mass_properties(world.active_spacecraft());
     const auto energy = world.active_spacecraft().warp_energy_j;
+    const auto fuel = world.active_spacecraft().fuel_mass;
     const auto route = world.preview_warp_routes_to_beacon(13);
     expect(route.success && world.start_warp_route(route.routes.front()).success, "A26 begin actual physical crossing");
     for (unsigned i = 0; i < 1600; ++i) {
         world.step(sim::constants::fixed_time_step,{});
         const auto& ship = world.active_spacecraft();
+        require_mass_properties(ship);
         if (ship.warp_drive.issue == sim::WarpIssue::WaitingExit || ship.current_system_id == 10) break;
     }
     const auto& ship = world.active_spacecraft();
@@ -104,7 +298,7 @@ void exit_at_physical_pair(double orbital_radius, bool blocked) {
     expect(centre.position.length() > 400'000 &&
         std::abs((anchor->body.position - centre.position).length() - orbital_radius) < 1e-8,
         "A26 endpoint is anchored to the physical centre, not the reference orbit");
-    expect(ship.warp_energy_j == energy - 12 && (blocked ?
+    expect(ship.warp_energy_j == energy - 12 && ship.fuel_mass == fuel - 7 && (blocked ?
         !ship.physically_present() && ship.warp_drive.issue == sim::WarpIssue::WaitingExit :
         ship.physically_present_in(10)),
         "A26 exit test uses physical centre consistently on both sides of the hull threshold");
@@ -115,6 +309,8 @@ void exit_at_physical_pair(double orbital_radius, bool blocked) {
 int main() {
     return graph_tests::run([] {
         using graph_tests::expect;
+        check_weapons_and_mass();
+        check_orbit_boundaries();
         exit_at_physical_pair(900,true);
         exit_at_physical_pair(1100,false);
         auto orbital_case = example(9,1e24).universe.galaxies.front().star_systems.front();
@@ -522,6 +718,8 @@ int main() {
         docked.stations.front().ports.front().occupied_ship = 9;
         docked.stations.back().ports.front().occupied_ship = 10;
         sim::Simulation fleet(docked);
+        require_mass_properties(fleet.active_spacecraft());
+        require_mass_properties(*fleet.find_spacecraft(10));
         sim::WorldGeometryFixture::active_ship_for_setup(fleet).warp_energy_j = 0;
         sim::WorldGeometryFixture::active_ship_for_setup(fleet).hit_points *= 0.5;
         expect(fleet.find_spacecraft(10)->warp_energy_j == docked.spacecraft.back().warp_energy_j &&

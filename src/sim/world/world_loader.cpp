@@ -5,6 +5,7 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -14,6 +15,110 @@ namespace {
 
 bool finite_vector(Vec2 vector) {
     return std::isfinite(vector.x) && std::isfinite(vector.y);
+}
+
+bool positive(double value) {
+    return std::isfinite(value) && value > 0.0;
+}
+
+void require_ship_field(const Spacecraft& ship, bool valid, std::string_view field) {
+    if (!valid) throw std::invalid_argument("world: spacecraft " + std::to_string(ship.id)
+        + " invalid " + std::string(field));
+}
+
+void validate_weapons(const Spacecraft& ship) {
+    const auto validate_missile = [&](const MissileSpecification& missile, int ammo,
+                                      std::string_view name) {
+        const auto require = [&](bool ok, const char* field) {
+            if (!ok) require_ship_field(ship, false, std::string(name) + "." + field);
+        };
+        const auto quantity = [&](double value) {
+            return ammo > 0 ? positive(value) : travel::valid_quantity(value);
+        };
+        require(quantity(missile.wet_mass), "wet_mass");
+        require(travel::valid_quantity(missile.fuel_mass) &&
+            (missile.wet_mass == 0.0 ? missile.fuel_mass == 0.0 :
+                missile.fuel_mass < missile.wet_mass), "fuel_mass");
+        require(quantity(missile.maximum_thrust), "maximum_thrust");
+        require(quantity(missile.specific_impulse), "specific_impulse");
+        require(quantity(missile.collision_radius), "collision_radius");
+        require(quantity(missile.lifetime), "lifetime");
+        require(travel::valid_quantity(missile.seeker_range), "seeker_range");
+        require(travel::valid_quantity(missile.turn_rate), "turn_rate");
+        if (ammo == 0) return;
+        const double dry_mass = missile.dry_mass();
+        const double full_mass = dry_mass + missile.fuel_mass;
+        require(positive(full_mass), "mass");
+        require(positive(0.5 * full_mass * missile.collision_radius * missile.collision_radius),
+            "inertia");
+        const double exhaust_speed = missile.specific_impulse * constants::standard_gravity;
+        require(positive(exhaust_speed) && positive(missile.maximum_thrust / exhaust_speed),
+            "mass_flow");
+        require(positive(missile.maximum_thrust / dry_mass), "maximum_acceleration");
+    };
+    validate_missile(ship.standard_missile, ship.standard_ammo, "standard_missile");
+    validate_missile(ship.homing_missile, ship.homing_ammo, "homing_missile");
+
+    const auto& railgun = ship.railgun;
+    const bool armed = ship.railgun_ammo > 0 && !ship.turrets.empty();
+    const auto quantity = [&](double value) {
+        return armed ? positive(value) : travel::valid_quantity(value);
+    };
+    require_ship_field(ship, quantity(railgun.projectile_mass), "railgun.projectile_mass");
+    require_ship_field(ship, quantity(railgun.projectile_radius), "railgun.projectile_radius");
+    require_ship_field(ship, quantity(railgun.muzzle_velocity) &&
+        std::isfinite(railgun.muzzle_velocity * railgun.muzzle_velocity), "railgun.muzzle_velocity");
+    require_ship_field(ship, quantity(railgun.projectile_lifetime), "railgun.projectile_lifetime");
+    require_ship_field(ship, travel::valid_quantity(railgun.reload_time), "railgun.reload_time");
+    if (armed) {
+        require_ship_field(ship, positive(0.5 * railgun.projectile_mass *
+            railgun.projectile_radius * railgun.projectile_radius), "railgun.projectile_inertia");
+        require_ship_field(ship, positive(railgun.projectile_mass * railgun.muzzle_velocity),
+            "railgun.recoil");
+    }
+
+    for (std::size_t index = 0; index < ship.turrets.size(); ++index) {
+        const auto& turret = ship.turrets[index];
+        const auto require = [&](bool ok, const char* field) {
+            if (!ok) require_ship_field(ship, false,
+                "turrets[" + std::to_string(index) + "]." + field);
+        };
+        require(finite_vector(turret.local_position), "local_position");
+        require(std::isfinite(turret.local_angle), "local_angle");
+        require(std::isfinite(turret.desired_local_angle), "desired_local_angle");
+        require(std::isfinite(turret.desired_local_angle - turret.local_angle), "angle_difference");
+        require(travel::valid_quantity(turret.maximum_turn_rate), "maximum_turn_rate");
+        require(travel::valid_quantity(turret.aim_error) && turret.aim_error <= constants::pi,
+            "aim_error");
+        require(!turret.has_firing_solution, "has_firing_solution");
+        require(turret.reload_timer == 0.0, "reload_timer");
+        require(turret.muzzle_flash_timer == 0.0, "muzzle_flash_timer");
+    }
+}
+
+void validate_ship_configuration(const Spacecraft& ship) {
+    const auto require = [&](bool ok, const char* field) { require_ship_field(ship, ok, field); };
+    require(positive(ship.length), "length");
+    require(positive(ship.width), "width");
+    require(positive(ship.dry_mass), "dry_mass");
+    require(positive(ship.bounding_radius), "bounding_radius");
+    require(positive(ship.maximum_hit_points), "maximum_hit_points");
+    require(positive(ship.impact_energy_per_hit_point), "impact_energy_per_hit_point");
+    require(travel::valid_quantity(ship.hit_points) && ship.hit_points <= ship.maximum_hit_points,
+        "hit_points");
+    require(travel::valid_quantity(ship.maximum_fuel_mass), "maximum_fuel_mass");
+    require(travel::valid_quantity(ship.fuel_mass) && ship.fuel_mass <= ship.maximum_fuel_mass,
+        "fuel_mass");
+    require(travel::valid_quantity(ship.warp_energy_j), "warp_energy_j");
+    require(travel::valid_quantity(ship.radar_range), "radar_range");
+    require(travel::valid_quantity(ship.target_acquisition_range), "target_acquisition_range");
+    for (std::size_t index = 0; index < ship.colliders.size(); ++index) {
+        const auto& collider = ship.colliders[index];
+        if (!finite_vector(collider.local_center)) require_ship_field(ship, false,
+            "colliders[" + std::to_string(index) + "].local_center");
+        if (!positive(collider.radius)) require_ship_field(ship, false,
+            "colliders[" + std::to_string(index) + "].radius");
+    }
 }
 
 // Стартовый профиль не содержит событий и резервов незавершённого рейса.
@@ -84,8 +189,8 @@ void Simulation::validate_spacecraft_pose(const Spacecraft& ship) {
     require(finite_vector(ship.body.position), "body.position");
     require(finite_vector(ship.body.velocity), "body.velocity");
     require(std::isfinite(ship.body.angle) && std::isfinite(ship.body.angular_velocity), "body.rotation");
-    require(std::isfinite(ship.total_mass()) && ship.total_mass() > 0.0, "derived mass");
-    require(std::isfinite(ship.moment_of_inertia()) && ship.moment_of_inertia() > 0.0, "derived inertia");
+    require(positive(ship.body.mass), "body.mass");
+    require(positive(ship.body.inertia), "body.inertia");
 }
 
 Simulation::Simulation(WorldDefinition definition, std::uint32_t seed) {
@@ -132,25 +237,17 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
     for (const auto& station : station_list) account(station.id);
     for (const auto& rock : asteroid_list) account(rock.id);
     for (std::size_t n = 0; n < spacecraft_list.size(); ++n) {
-        const auto& ship = spacecraft_list[n];
+        auto& ship = spacecraft_list[n];
         validate_starting_flight(ship);
         validate_passive_engines(ship);
-        const auto positive = [](double x) { return std::isfinite(x) && x > 0.0; };
-        if (!positive(ship.length) || !positive(ship.width) || !positive(ship.dry_mass)
-            || !positive(ship.bounding_radius) || !positive(ship.maximum_hit_points)
-            || !positive(ship.impact_energy_per_hit_point) || !travel::valid_quantity(ship.hit_points)
-            || ship.hit_points > ship.maximum_hit_points || !travel::valid_quantity(ship.fuel_mass)
-            || !travel::valid_quantity(ship.maximum_fuel_mass) || ship.fuel_mass > ship.maximum_fuel_mass
-            || !travel::valid_quantity(ship.warp_energy_j) || !travel::valid_quantity(ship.radar_range)
-            || !travel::valid_quantity(ship.target_acquisition_range)
-            || std::ranges::any_of(ship.colliders, [&](const CircleCollider& collider) {
-                return !finite_vector(collider.local_center) || !positive(collider.radius);
-            })) throw std::invalid_argument("world: spacecraft " + std::to_string(ship.id) + " invalid configuration");
-        if (!travel::valid_quantity(ship.standard_missile.wet_mass) ||
-            !travel::valid_quantity(ship.homing_missile.wet_mass) ||
-            !travel::valid_quantity(ship.railgun.projectile_mass)) {
-            throw std::invalid_argument("world: spacecraft " + std::to_string(ship.id) + " invalid inventory mass");
-        }
+        validate_ship_configuration(ship);
+        validate_weapons(ship);
+        const double starting_fuel = ship.fuel_mass;
+        ship.fuel_mass = ship.maximum_fuel_mass;
+        require_ship_field(ship, positive(ship.total_mass()), "body.mass at maximum_fuel_mass");
+        require_ship_field(ship, positive(ship.moment_of_inertia()), "body.inertia at maximum_fuel_mass");
+        ship.fuel_mass = starting_fuel;
+        ship.update_mass_properties();
         validate_spacecraft_pose(ship);
         account(ship.id);
         if (!spacecraft_indices.emplace(ship.id, n).second)

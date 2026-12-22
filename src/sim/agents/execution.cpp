@@ -202,7 +202,7 @@ bool AgentSimulation::cancel_service(std::uint32_t ship) {
     auto& mission = found->second;
     const auto success = services.at(mission.reserved_station).cancel(mission.service_ticket);
     if (success) {
-        if (auto* object = simulation.find_spacecraft_mutable(ship)) object->docking_assist.reset();
+        simulation.cancel_docking_assist(ship);
         if (mission.pending) report(ship, mission, agents::ActionOutcome::Cancelled);
         mission.service_ticket = 0;
         mission.reserved_station = 0;
@@ -235,7 +235,7 @@ void AgentSimulation::report(std::uint32_t ship, Mission& mission, agents::Actio
 void AgentSimulation::apply_pending(std::uint32_t ship, Mission& mission) {
     using agents::ActionKind;
     using agents::ActionOutcome;
-    auto* object = simulation.find_spacecraft_mutable(ship);
+    const auto* object = simulation.find_spacecraft(ship);
     const auto action = mission.pending->action.kind;
     const auto target = mission.pending->action.target;
     if (!object || !object->alive()) {
@@ -270,14 +270,14 @@ void AgentSimulation::apply_pending(std::uint32_t ship, Mission& mission) {
             if (!simulation.station_access_for_ship(ship, target) &&
                 (!object->docking || object->docking->station_id != target)) {
                 services.at(target).cancel(mission.service_ticket);
-                object->docking_assist.reset();
+                simulation.cancel_docking_assist(ship);
                 report(ship, mission, ActionOutcome::Rejected);
                 return;
             }
             const auto outcome = services.at(target).result(mission.service_ticket);
             if (!outcome || outcome->status == agents::ServiceStatus::Unavailable ||
                 outcome->status == agents::ServiceStatus::Cancelled) {
-                object->docking_assist.reset();
+                simulation.cancel_docking_assist(ship);
                 report(ship, mission, ActionOutcome::Rejected);
             } else if (object->docking && object->docking->station_id == target) {
                 report(ship, mission, ActionOutcome::Succeeded);
@@ -309,11 +309,13 @@ void AgentSimulation::apply_pending(std::uint32_t ship, Mission& mission) {
                     report(ship, mission, ActionOutcome::Rejected);
                     return;
                 }
-                auto& quantity = action == ActionKind::Refuel ? object->fuel_mass : object->hit_points;
-                const auto maximum = action == ActionKind::Refuel
-                    ? object->maximum_fuel_mass : object->maximum_hit_points;
-                quantity = std::min(maximum, quantity + static_cast<double>(*amount));
-                if (quantity < maximum) {
+                const auto full = simulation.apply_station_service(
+                    ship, target, action == ActionKind::Refuel, *amount);
+                if (!full) {
+                    report(ship, mission, ActionOutcome::Rejected);
+                    return;
+                }
+                if (!*full) {
                     if (auto* agent = runtime.agents().find(ship)) agent->plan.request_replan();
                 }
                 report(ship, mission, ActionOutcome::Succeeded);

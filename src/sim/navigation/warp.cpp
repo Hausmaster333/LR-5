@@ -406,6 +406,7 @@ void Simulation::update_warp_drive(Spacecraft& ship) {
         warp.transit_id = ++warp_transit_sequence;
         warp.transit_duration = static_cast<double>(quote->metrics.duration) / travel::ticks_per_second;
         ship.fuel_mass -= quote->metrics.use.fuel_kg;
+        ship.update_mass_properties();
         ship.warp_energy_j -= quote->metrics.use.energy_j;
         warp.state = WarpState::Transit;
         reset_timer();

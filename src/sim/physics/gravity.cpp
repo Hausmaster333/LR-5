@@ -123,7 +123,7 @@ sim::Vec2 Simulation::gravity_acceleration_from_body_at_time(
         return {};
     }
 
-    // Пропускаем тела, чья гравитация отключена (Сатурн или Пан)
+    // Пропускаем тела, чья гравитация отключена
     if (disabled_gravity_sources.contains(body_id)) {
         return {};
     }
@@ -164,7 +164,7 @@ sim::Vec2 Simulation::gravity_acceleration_for_system_at_time(
             continue;
         }
 
-        // Пропускаем тела, чья гравитация отключена (Сатурн или Пан)
+        // Пропускаем тела, чья гравитация отключена
         if (disabled_gravity_sources.contains(body.id)) {
             continue;
         }
@@ -213,7 +213,7 @@ const CelestialBody* Simulation::dominant_celestial_body_at(
             continue;
         }
 
-        // Пропускаем тела, чья гравитация отключена (Сатурн или Пан),
+        // Пропускаем тела, чья гравитация отключена,
         // чтобы HUD и круговая орбита соответствовали интегратору
         if (disabled_gravity_sources.contains(body.id)) {
             continue;

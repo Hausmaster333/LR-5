@@ -92,6 +92,7 @@ struct Spacecraft { // Состояния одного корабля
 
     double total_mass() const;
     double moment_of_inertia() const;
+    void update_mass_properties();
 
     // Возвращает мировую координату кормы корабля, нужно для проверки стыковки
     Vec2 stern_point() const { return body.position - rotated({length * 0.5, 0.0}, body.angle); }
