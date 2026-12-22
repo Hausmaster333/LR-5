@@ -7,6 +7,16 @@
 #include <cmath>
 #include <limits>
 #include <string_view>
+#include <type_traits>
+#include <utility>
+
+static_assert(std::is_same_v<decltype(std::declval<sim::Simulation&>().find_station(0)),
+    const sim::OrbitalStation*>);
+
+static_assert(std::is_same_v<decltype(std::declval<sim::Simulation&>().find_spacecraft(0)),
+    const sim::Spacecraft*>);
+static_assert(std::is_same_v<decltype(std::declval<sim::Simulation&>().active_spacecraft()),
+    const sim::Spacecraft&>);
 
 namespace {
 sim::WorldDefinition example(std::uint32_t active, double mass) {
@@ -208,6 +218,112 @@ int main() {
             expect(refused && world.tick() == 1 && world.session_generation() == generation &&
                 world.active_spacecraft_id_value() == 9, "failed load cannot change the active world");
         };
+        for (double coordinate : {std::numeric_limits<double>::quiet_NaN(),
+                                  std::numeric_limits<double>::infinity(),
+                                  -std::numeric_limits<double>::infinity()}) {
+            auto bad_pose = example(11, 1e25);
+            auto another = bad_pose.spacecraft.front();
+            another.id = 12;
+            another.body.position.x = coordinate;
+            bad_pose.spacecraft.push_back(another);
+            invalid(std::move(bad_pose));
+        }
+        for (int fault : {0, 1, 2}) {
+            auto load = example(11, 1e25);
+            sim::Engine engine;
+            engine.specific_impulse = 100;
+            engine.maximum_thrust = fault == 0 ? std::numeric_limits<double>::quiet_NaN() : 1;
+            engine.active = fault == 1;
+            engine.actual_thrust = fault == 2 ? 1 : 0;
+            load.spacecraft.front().engines.push_back(engine);
+            invalid(std::move(load));
+            sim::Simulation::CivilianLoadout coast;
+            coast.engines.push_back(engine);
+            const auto prior = world.spacecrafts().size();
+            bool refused = false;
+            try { world.add_civilian_coaster(2, 2e7, 0, std::move(coast)); }
+            catch (const std::invalid_argument&) { refused = true; }
+            expect(refused && world.spacecrafts().size() == prior, "bad civilian engine is not published");
+        }
+        expect(world.add_civilian_coaster(2, 2e7, 0) == 10, "bad loads do not allocate an ID");
+        for (const double eccentricity : {0.0, .1, .9, .99, .999, .999999}) {
+            for (const double phase : {-2.78, 0.0, 2.78}) {
+                sim::Orbit orbit;
+                orbit.semi_major_axis = 1e8;
+                orbit.eccentricity = eccentricity;
+                orbit.initial_true_anomaly = phase;
+                constexpr double mass = 1e17;
+                const auto pose = sim::OrbitalMotionSystem::orbit_position(orbit, mass, 0);
+                const auto radius = orbit.semi_major_axis * (1-eccentricity)*(1+eccentricity) /
+                    (1+eccentricity*std::cos(phase));
+                const auto reference = sim::Vec2{std::cos(phase),std::sin(phase)} * radius;
+                expect((pose-reference).length() < 1e-7 + 1e-10*radius, "ellipse fixed-epoch polar oracle");
+            }
+        }
+        // Эталон на длинном double: бисекция от −π до π без шага Ньютона.
+        for (const double eccentricity : {0.0, .1, .9, .99, .999, .999999}) {
+            for (const double initial_phase : {-2.78, 0.0, 2.78}) {
+                sim::Orbit orbit;
+                orbit.semi_major_axis = 1e8;
+                orbit.eccentricity = eccentricity;
+                orbit.initial_true_anomaly = initial_phase;
+                orbit.epoch = 9.0;
+                constexpr double mass = 1e17;
+                constexpr long double pi = 3.14159265358979323846264338327950L;
+                const long double e = eccentricity;
+                const long double a = orbit.semi_major_axis;
+                const auto n = std::sqrt(static_cast<long double>(sim::constants::gravitational_constant) * mass / (a*a*a));
+                const auto epoch_e = std::atan2(std::sqrt(1-e*e)*std::sin(static_cast<long double>(initial_phase)),
+                    e+std::cos(static_cast<long double>(initial_phase)));
+                for (const long double span : {-2.1L*pi, -0.01L, 0.0L, 1e-10L, 0.9L, pi, 5*pi}) {
+                    const double time = orbit.epoch+static_cast<double>(span/n);
+                    const auto mean = std::remainder(epoch_e-e*std::sin(epoch_e)+n*(time-orbit.epoch), 2*pi);
+                    auto lo = -pi;
+                    auto hi = pi;
+                    for (int j=0;j<90;++j) {
+                        const auto mid = (lo+hi)/2;
+                        if (mid-e*std::sin(mid)<mean) lo=mid;
+                        else hi=mid;
+                    }
+                    const auto anomaly = (lo+hi)/2;
+                    const auto q = std::sqrt(1-e*e);
+                    const auto rate = n/(1-e*std::cos(anomaly));
+                    const sim::Vec2 expected{
+                        static_cast<double>(a*(std::cos(anomaly)-e)),
+                        static_cast<double>(a*q*std::sin(anomaly))
+                    };
+                    const sim::Vec2 velocity{
+                        static_cast<double>(-a*std::sin(anomaly)*rate),
+                        static_cast<double>(a*q*std::cos(anomaly)*rate)
+                    };
+                    expect((sim::OrbitalMotionSystem::orbit_position(orbit,mass,time)-expected).length() <
+                        0.01 + 2e-10*expected.length(), "independent ellipse position across phases");
+                    expect((sim::OrbitalMotionSystem::orbit_velocity(orbit,mass,time)-velocity).length() <
+                        1e-6 + 2e-8*velocity.length(), "independent ellipse velocity across phases");
+                }
+            }
+        }
+        auto manual = example(11, 1e25);
+        sim::OrbitalStation quiet;
+        quiet.id = 13;
+        quiet.current_system_id = 2;
+        quiet.orbit_parent_body_id = 3;
+        quiet.body.position = {1e8, 0};
+        quiet.stationkeeping_fuel_mass = 0;
+        manual.stations.push_back(quiet);
+        auto invalid_target = manual;
+        invalid_target.stations.front().stationkeeping_enabled = true;
+        invalid(invalid_target);
+        sim::Simulation no_target(manual);
+        expect(!no_target.toggle_stationkeeping(13) && !no_target.stationkeeping_enabled(13) &&
+            no_target.find_station(13)->body.position.x == 1e8, "manual pose without target rejects only enable");
+        manual.stations.front().target_orbit.semi_major_axis = 2e8;
+        sim::Simulation manual_valid(manual);
+        expect(manual_valid.toggle_stationkeeping(13) && manual_valid.find_station(13)->body.position.x == 1e8,
+            "valid target enables holding without teleporting the manual start");
+        auto invalid_duration = example(11,1e25);
+        invalid_duration.spacecraft.front().warp_drive.opening_duration = std::numeric_limits<double>::max();
+        invalid(std::move(invalid_duration));
         for (auto phase : {sim::WarpState::Preparing, sim::WarpState::Opening, sim::WarpState::Transit,
                            sim::WarpState::Exiting, sim::WarpState::Cooldown}) {
             auto interrupted = example(11, 1e25);
@@ -406,8 +522,8 @@ int main() {
         docked.stations.front().ports.front().occupied_ship = 9;
         docked.stations.back().ports.front().occupied_ship = 10;
         sim::Simulation fleet(docked);
-        fleet.active_spacecraft().warp_energy_j = 0;
-        fleet.active_spacecraft().hit_points *= 0.5;
+        sim::WorldGeometryFixture::active_ship_for_setup(fleet).warp_energy_j = 0;
+        sim::WorldGeometryFixture::active_ship_for_setup(fleet).hit_points *= 0.5;
         expect(fleet.find_spacecraft(10)->warp_energy_j == docked.spacecraft.back().warp_energy_j &&
             fleet.find_spacecraft(10)->hit_points == docked.spacecraft.back().hit_points &&
             fleet.find_station(12)->ports.front().occupied_ship == 9 &&
@@ -433,8 +549,8 @@ int main() {
         expect(field_one.find_nearest_station(2, field_one.find_station(12)->structural_origin())->id == 12 &&
             field_two.find_nearest_station(2, field_two.find_station(12)->structural_origin())->id == 12,
             "A28 nearest equidistant station resolves by ID");
-        sim::WorldGeometryFixture::rocks(field_one).clear();
-        sim::WorldGeometryFixture::rocks(field_two).clear();
+        sim::WorldGeometryFixture::clear_asteroids(field_one);
+        sim::WorldGeometryFixture::clear_asteroids(field_two);
         field_one.enable_station_asteroid_fields(true);
         field_two.enable_station_asteroid_fields(true);
         field_one.step(sim::constants::fixed_time_step,{});

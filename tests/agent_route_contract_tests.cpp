@@ -24,7 +24,7 @@ struct AgentRouteTestAccess {
         GateFixture f;
         auto &w = f.world;
         const auto a = f.add(0), b = f.add(0, 0.0001);
-        auto &ship = *w.find_spacecraft(a);
+        auto &ship = *sim::WorldGeometryFixture::find_ship_for_setup(w, a);
         center(f, 0, ship);
         const auto start = f.systems[0].beacon_id, target = f.systems[2].beacon_id;
         const auto edge = arc(f, 0, 2), remote = arc(f, 1, 2);
@@ -136,7 +136,7 @@ struct AgentRouteTestAccess {
         GateFixture f;
         auto &w = f.world;
         const auto id = f.add(0);
-        auto &ship = *w.find_spacecraft(id);
+        auto &ship = *sim::WorldGeometryFixture::find_ship_for_setup(w, id);
         center(f, 0, ship);
         const auto a = f.systems[0].beacon_id, b = f.systems[1].beacon_id, c = f.systems[2].beacon_id;
         for (const auto& [from, to, energy, time] :

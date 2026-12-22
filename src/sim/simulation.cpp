@@ -164,19 +164,19 @@ TargetSelectionResult Simulation::select_target(std::uint32_t target_id) {
         return {TargetSelectionStatus::OutOfRange, asteroid->id, distance};
     }
 
-    active_spacecraft().selected_target = asteroid->id;
+    active_spacecraft_mutable().selected_target = asteroid->id;
     return {TargetSelectionStatus::Acquired, asteroid->id, distance};
 }
 
 // Снимает захват цели
 void Simulation::clear_target() {
-    active_spacecraft().selected_target.reset();
+    active_spacecraft_mutable().selected_target.reset();
 }
 
 // Выбирает оружие корабля
 void Simulation::set_selected_weapon(WeaponType type) {
     if (active_spacecraft().supports_weapon(type)) {
-        active_spacecraft().selected_weapon = type;
+        active_spacecraft_mutable().selected_weapon = type;
     }
 }
 
@@ -227,8 +227,8 @@ const Spacecraft& Simulation::active_spacecraft() const {
 }
 
 // Возвращает активный корабль для изменения
-Spacecraft& Simulation::active_spacecraft() {
-    Spacecraft* found = find_spacecraft(active_spacecraft_id);
+Spacecraft& Simulation::active_spacecraft_mutable() {
+    Spacecraft* found = find_spacecraft_mutable(active_spacecraft_id);
 
     if (!found) {
         throw std::logic_error("Активный корабль не найден");
@@ -244,7 +244,7 @@ const Spacecraft* Simulation::find_spacecraft(std::uint32_t id) const {
 }
 
 // Ищет корабль по ID для изменения
-Spacecraft* Simulation::find_spacecraft(std::uint32_t id) {
+Spacecraft* Simulation::find_spacecraft_mutable(std::uint32_t id) {
     return const_cast<Spacecraft*>(static_cast<const Simulation&>(*this).find_spacecraft(id));
 }
 
@@ -260,7 +260,7 @@ const OrbitalStation* Simulation::find_station(std::uint32_t id) const {
     return iterator == station_list.end() ? nullptr : &*iterator;
 }
 
-OrbitalStation* Simulation::find_station(std::uint32_t id) {
+OrbitalStation* Simulation::find_station_mutable(std::uint32_t id) {
     return const_cast<OrbitalStation*>(
         static_cast<const Simulation&>(*this).find_station(id)
     );
@@ -348,12 +348,13 @@ bool Simulation::toggle_gravity_source(std::uint32_t body_id) {
 
 // Переключает коррекцию орбиты
 bool Simulation::toggle_stationkeeping(std::uint32_t station_id) {
-    OrbitalStation* station = find_station(station_id);
+    OrbitalStation* station = find_station_mutable(station_id);
 
     if (!station) {
         return false;
     }
 
+    if (!station->stationkeeping_enabled && !valid_stationkeeping_target(*station)) return false;
     station->stationkeeping_enabled = !station->stationkeeping_enabled;
     return station->stationkeeping_enabled;
 }

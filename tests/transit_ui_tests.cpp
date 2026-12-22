@@ -101,12 +101,12 @@ struct ApplicationTransitTest {
         presentation_reset(argv[1]);
         Application app(argv[1], ::app::lr5_presentation());
         auto &w = app.simulation_state;
-        sim::WorldGeometryFixture::rocks(w).clear();
+        sim::WorldGeometryFixture::clear_asteroids(w);
         worldgen::World cat;
         cat.systems = {{{1, {0, 0}}, 1, "UI A", false}, {{2, {5, 0}}, 1, "UI B", false}};
         cat.connections = {{1, 2, 25, true}};
         const auto refs = w.install_generated_region(cat);
-        auto &s = w.active_spacecraft();
+        auto &s = sim::WorldGeometryFixture::active_ship_for_setup(w);
         const auto id = s.id;
         if (s.docked())
             w.try_toggle_docking();

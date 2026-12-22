@@ -50,7 +50,7 @@ int main() {
     auto other = scenarios::make_lr5_simulation(831);
     const auto test_replenishment = [&](sim::Simulation& state) {
         state.enable_station_asteroid_fields(true);
-        sim::WorldGeometryFixture::rocks(state).clear();
+        sim::WorldGeometryFixture::clear_asteroids(state);
         for (int i = 0; i < 80; ++i) state.step(dt, {});
     };
     test_replenishment(world);

@@ -34,6 +34,7 @@ std::uint32_t Simulation::add_civilian_coaster(std::uint32_t system_id, double r
     ship.current_system_id = system_id;
     ship.name = "Civilian coast";
     ship.engines = std::move(loadout.engines);
+    validate_passive_engines(ship);
     ship.cargo_capacity_lots = loadout.cargo_capacity_lots;
     ship.standard_ammo = ship.homing_ammo = 0;
     ship.colliders.push_back({{}, ship.bounding_radius});
@@ -42,6 +43,7 @@ std::uint32_t Simulation::add_civilian_coaster(std::uint32_t system_id, double r
     ship.body.velocity = perpendicular(radial) * std::sqrt(constants::gravitational_constant * star.mass / radius);
     ship.body.mass = ship.total_mass();
     ship.body.inertia = ship.moment_of_inertia();
+    validate_spacecraft_pose(ship);
     if (!spacecraft_indices.emplace(ship.id, spacecraft_list.size()).second) {
         throw std::logic_error("duplicate civilian ship identity");
     }

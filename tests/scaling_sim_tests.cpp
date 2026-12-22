@@ -15,13 +15,13 @@ void require(bool condition, const char* message) {
 
 auto run(sim::CivilianSchedule schedule, double fps, double time_scale) {
     auto world = scenarios::make_lr5_simulation(871);
-    sim::WorldGeometryFixture::rocks(world).clear();
+    sim::WorldGeometryFixture::clear_asteroids(world);
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     const auto& beacons = world.active_star_system().navigation_beacons;
     const auto origin = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
     const auto destination = std::ranges::find(beacons, "Saturn: beacon 1", &sim::NavigationBeacon::name);
     require(origin != beacons.end() && destination != beacons.end(), "scene has no demo beacons");
-    auto& ship = world.active_spacecraft();
+    auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
     ship.body.position = ship.previous_position = origin->body.position;
     ship.body.velocity = origin->body.velocity;
     sim::AgentSimulation agents(world, schedule);
@@ -68,7 +68,7 @@ void docked_aggregate() {
     const auto* system = world.find_star_system(found->current_system_id);
     require(system && !system->navigation_beacons.empty(), "missing distant beacon");
     const auto beacon = system->navigation_beacons.front().id;
-    auto* ship = world.find_spacecraft(id);
+    auto* ship = sim::WorldGeometryFixture::find_ship_for_setup(world, id);
     ship->fuel_mass = 100;
     const auto original_dock = ship->docking;
     sim::AgentSimulation agents(world, {24, true});

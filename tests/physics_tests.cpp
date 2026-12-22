@@ -96,13 +96,13 @@ sim::Spacecraft& select_spacecraft(
 ) {
     for (std::size_t attempt = 0; attempt < simulation.spacecrafts().size(); attempt++) {
         if (simulation.active_spacecraft().spacecraft_class == spacecraft_class) {
-            return simulation.active_spacecraft();
+            return sim::WorldGeometryFixture::active_ship_for_setup(simulation);
         }
 
         simulation.cycle_active_spacecraft();
     }
 
-    return simulation.active_spacecraft();
+    return sim::WorldGeometryFixture::active_ship_for_setup(simulation);
 }
 
 // Отстыковывает активный корабль
@@ -254,11 +254,11 @@ void test_pan_motion_and_step_determinism() {
 void test_orbital_stability_end_to_end() {
     auto simulation = scenarios::make_lr5_simulation(42);
     undock_active_spacecraft(simulation);
-    sim::WorldGeometryFixture::rocks(simulation).clear();
+    sim::WorldGeometryFixture::clear_asteroids(simulation);
     // Отключаем коррекцию станции, чтобы фоновые манёвры не мешали измерению
     simulation.toggle_stationkeeping(scenarios::require_lr5_solar_station(simulation).id);
 
-    sim::Spacecraft& ship = simulation.active_spacecraft();
+    sim::Spacecraft& ship = sim::WorldGeometryFixture::active_ship_for_setup(simulation);
     // Круговая орбита над Сатурном, вдали от станции, Пана и колец
     const double orbit_radius = 60.0e6;
     const sim::Vec2 saturn_position = simulation.gravity_source(scenarios::lr5_solar_system, scenarios::lr5_saturn).value().position;
@@ -385,7 +385,7 @@ void test_stationkeeping_and_undocked_ship() {
     );
 
     auto correction = scenarios::make_lr5_simulation(42);
-    scenarios::require_lr5_solar_station(correction).body.position.x += 1'000.0;
+    sim::WorldGeometryFixture::station_for_setup(correction, scenarios::lr5_solar_station).body.position.x += 1'000.0;
     const double fuel_before = scenarios::require_lr5_solar_station(correction).stationkeeping_fuel_mass;
     correction.step(sim::constants::fixed_time_step, {});
 
@@ -396,7 +396,7 @@ void test_stationkeeping_and_undocked_ship() {
           "реальная тяга stationkeeping расходует топливо");
 
     auto attitude = scenarios::make_lr5_simulation(42);
-    scenarios::require_lr5_solar_station(attitude).body.angle = 0.20;
+    sim::WorldGeometryFixture::station_for_setup(attitude, scenarios::lr5_solar_station).body.angle = 0.20;
     const double attitude_fuel_before = scenarios::require_lr5_solar_station(attitude)
         .stationkeeping_fuel_mass;
     attitude.step(sim::constants::fixed_time_step, {});
@@ -416,7 +416,7 @@ void test_docking_and_undocking_conservation() {
     const double total_mass_before = scenarios::require_lr5_solar_station(undocking).body.mass;
     const sim::Vec2 momentum_before = scenarios::require_lr5_solar_station(undocking).body.velocity
         * total_mass_before;
-    sim::Spacecraft& ship = undocking.active_spacecraft();
+    sim::Spacecraft& ship = sim::WorldGeometryFixture::active_ship_for_setup(undocking);
     const sim::DockingResult result = undocking.try_toggle_docking();
     const double total_mass_after = scenarios::require_lr5_solar_station(undocking).body.mass + ship.total_mass();
     const sim::Vec2 momentum_after = scenarios::require_lr5_solar_station(undocking).body.velocity
@@ -428,7 +428,7 @@ void test_docking_and_undocking_conservation() {
               / std::max(1.0, momentum_before.length()) < 1e-12,
           "разделительный импульс сохраняет линейный импульс");
 
-    sim::DockingPort& port = scenarios::require_lr5_solar_station(undocking).ports[2];
+    const sim::DockingPort& port = scenarios::require_lr5_solar_station(undocking).ports[2];
     const sim::Vec2 port_position = scenarios::require_lr5_solar_station(undocking).world_point(
         port.local_position
     );
@@ -491,11 +491,11 @@ void test_dock_undock_roundtrip_conservation() {
     auto simulation = scenarios::make_lr5_simulation(42);
     // Отключаем коррекцию, чтобы фоновая тяга не мешала измерению
     simulation.toggle_stationkeeping(scenarios::require_lr5_solar_station(simulation).id);
-    sim::Spacecraft& ship = simulation.active_spacecraft();
+    sim::Spacecraft& ship = sim::WorldGeometryFixture::active_ship_for_setup(simulation);
     undock_active_spacecraft(simulation);
 
     // Ставим корабль в точную стыковочную позу порта ID 2
-    sim::DockingPort& port = scenarios::require_lr5_solar_station(simulation).ports[2];
+    const sim::DockingPort& port = scenarios::require_lr5_solar_station(simulation).ports[2];
     const sim::Vec2 port_position = scenarios::require_lr5_solar_station(simulation).world_point(
         port.local_position
     );
@@ -646,7 +646,7 @@ bool run_soft_capture_case(
     auto simulation = scenarios::make_lr5_simulation(42);
     sim::Spacecraft& ship = select_spacecraft(simulation, spacecraft_class);
     undock_active_spacecraft(simulation);
-    sim::WorldGeometryFixture::rocks(simulation).clear();
+    sim::WorldGeometryFixture::clear_asteroids(simulation);
 
     const sim::DockingPort& port = scenarios::require_lr5_solar_station(simulation).ports[port_id];
     const sim::Vec2 port_position = scenarios::require_lr5_solar_station(simulation).world_point(
@@ -737,7 +737,7 @@ void test_soft_capture_and_tab_isolation() {
         sim::SpacecraftClass::MediumCruiser
     );
     undock_active_spacecraft(simulation);
-    sim::WorldGeometryFixture::rocks(simulation).clear();
+    sim::WorldGeometryFixture::clear_asteroids(simulation);
 
     const sim::DockingPort& cruiser_port = scenarios::require_lr5_solar_station(simulation).ports[7];
     const sim::Vec2 cruiser_port_position = scenarios::require_lr5_solar_station(simulation).world_point(
@@ -755,7 +755,7 @@ void test_soft_capture_and_tab_isolation() {
 
     const sim::DockingResult cruiser_capture = simulation.try_toggle_docking();
     simulation.cycle_active_spacecraft();
-    sim::Spacecraft& battleship = simulation.active_spacecraft();
+    sim::Spacecraft& battleship = sim::WorldGeometryFixture::active_ship_for_setup(simulation);
     const sim::DockingResult battleship_undock = simulation.try_toggle_docking();
 
     simulation.step(sim::constants::fixed_time_step, {});
@@ -803,12 +803,12 @@ void test_railgun_relative_guidance() {
         sim::SpacecraftClass::MediumCruiser
     );
     undock_active_spacecraft(simulation);
-    sim::WorldGeometryFixture::rocks(simulation).clear();
+    sim::WorldGeometryFixture::clear_asteroids(simulation);
     cruiser.body.position += {20'000.0, 0.0};
     cruiser.previous_position = cruiser.body.position;
     cruiser.body.angle = 0.0;
 
-    sim::WorldGeometryFixture::rocks(simulation).push_back(make_railgun_target(
+    sim::WorldGeometryFixture::insert_asteroid(simulation, make_railgun_target(
         cruiser,
         70'001,
         {5'000.0, 1'000.0},
@@ -836,11 +836,11 @@ void test_railgun_relative_guidance() {
         sim::SpacecraftClass::MediumCruiser
     );
     undock_active_spacecraft(immediate_fire);
-    sim::WorldGeometryFixture::rocks(immediate_fire).clear();
+    sim::WorldGeometryFixture::clear_asteroids(immediate_fire);
     second_cruiser.body.position += {20'000.0, 0.0};
     second_cruiser.previous_position = second_cruiser.body.position;
     second_cruiser.body.angle = 0.0;
-    sim::WorldGeometryFixture::rocks(immediate_fire).push_back(make_railgun_target(
+    sim::WorldGeometryFixture::insert_asteroid(immediate_fire, make_railgun_target(
         second_cruiser,
         70'002,
         {4'000.0, 4'000.0},
@@ -919,13 +919,13 @@ void test_asteroid_volume_and_shield() {
     check(valid_mass, "масса и момент инерции астероидов вычисляются по объёму");
 
     auto baseline = scenarios::make_lr5_simulation(42);
-    sim::WorldGeometryFixture::rocks(simulation).clear();
-    sim::WorldGeometryFixture::rocks(baseline).clear();
-    scenarios::require_lr5_solar_station(simulation).stationkeeping_enabled = false;
-    scenarios::require_lr5_solar_station(baseline).stationkeeping_enabled = false;
-    scenarios::require_lr5_solar_station(baseline).shield_radius = 0.0;
-    scenarios::require_lr5_solar_station(simulation).colliders.clear();
-    scenarios::require_lr5_solar_station(baseline).colliders.clear();
+    sim::WorldGeometryFixture::clear_asteroids(simulation);
+    sim::WorldGeometryFixture::clear_asteroids(baseline);
+    sim::WorldGeometryFixture::station_for_setup(simulation, scenarios::lr5_solar_station).stationkeeping_enabled = false;
+    sim::WorldGeometryFixture::station_for_setup(baseline, scenarios::lr5_solar_station).stationkeeping_enabled = false;
+    sim::WorldGeometryFixture::station_for_setup(baseline, scenarios::lr5_solar_station).shield_radius = 0.0;
+    sim::WorldGeometryFixture::station_for_setup(simulation, scenarios::lr5_solar_station).colliders.clear();
+    sim::WorldGeometryFixture::station_for_setup(baseline, scenarios::lr5_solar_station).colliders.clear();
 
     sim::Asteroid asteroid;
     asteroid.id = 90'001;
@@ -941,8 +941,8 @@ void test_asteroid_volume_and_shield() {
         + sim::Vec2{0.0, 1'000.0};
     asteroid.previous_position = asteroid.body.position;
     asteroid.body.velocity = scenarios::require_lr5_solar_station(simulation).body.velocity;
-    sim::WorldGeometryFixture::rocks(simulation).push_back(asteroid);
-    sim::WorldGeometryFixture::rocks(baseline).push_back(asteroid);
+    sim::WorldGeometryFixture::insert_asteroid(simulation, asteroid);
+    sim::WorldGeometryFixture::insert_asteroid(baseline, asteroid);
 
     const sim::Vec2 velocity_before = simulation.asteroids().front().body.velocity;
     simulation.step(sim::constants::fixed_time_step, {});
@@ -1006,11 +1006,11 @@ sim::Asteroid make_impact_asteroid(
 void test_compound_collision_and_survivability() {
     auto light_simulation = scenarios::make_lr5_simulation(42);
     undock_active_spacecraft(light_simulation);
-    sim::WorldGeometryFixture::rocks(light_simulation).clear();
-    sim::Spacecraft& interceptor = light_simulation.active_spacecraft();
+    sim::WorldGeometryFixture::clear_asteroids(light_simulation);
+    sim::Spacecraft& interceptor = sim::WorldGeometryFixture::active_ship_for_setup(light_simulation);
     interceptor.body.position += {5'000.0, 0.0};
     interceptor.previous_position = interceptor.body.position;
-    sim::WorldGeometryFixture::rocks(light_simulation).push_back(
+    sim::WorldGeometryFixture::insert_asteroid(light_simulation,
         make_impact_asteroid(interceptor, 10.0, 3'000.0, 400.0)
     );
     const sim::Vec2 interceptor_velocity_before = interceptor.body.velocity;
@@ -1022,11 +1022,11 @@ void test_compound_collision_and_survivability() {
     auto heavy_simulation = scenarios::make_lr5_simulation(42);
     select_spacecraft(heavy_simulation, sim::SpacecraftClass::HeavyBattleship);
     undock_active_spacecraft(heavy_simulation);
-    sim::WorldGeometryFixture::rocks(heavy_simulation).clear();
-    sim::Spacecraft& battleship = heavy_simulation.active_spacecraft();
+    sim::WorldGeometryFixture::clear_asteroids(heavy_simulation);
+    sim::Spacecraft& battleship = sim::WorldGeometryFixture::active_ship_for_setup(heavy_simulation);
     battleship.body.position += {5'000.0, 0.0};
     battleship.previous_position = battleship.body.position;
-    sim::WorldGeometryFixture::rocks(heavy_simulation).push_back(
+    sim::WorldGeometryFixture::insert_asteroid(heavy_simulation,
         make_impact_asteroid(battleship, 10.0, 3'000.0, 400.0)
     );
     const sim::Vec2 battleship_velocity_before = battleship.body.velocity;
@@ -1048,9 +1048,9 @@ void test_compound_collision_and_survivability() {
 void test_spacecraft_asteroid_continuous_collision() {
     auto simulation = scenarios::make_lr5_simulation(42);
     undock_active_spacecraft(simulation);
-    sim::WorldGeometryFixture::rocks(simulation).clear();
+    sim::WorldGeometryFixture::clear_asteroids(simulation);
 
-    sim::Spacecraft& ship = simulation.active_spacecraft();
+    sim::Spacecraft& ship = sim::WorldGeometryFixture::active_ship_for_setup(simulation);
     ship.body.angle = 0.0;
     ship.body.angular_velocity = 0.0;
     ship.body.position += {5'000.0, 0.0};
@@ -1073,7 +1073,7 @@ void test_spacecraft_asteroid_continuous_collision() {
     asteroid.previous_position = asteroid.body.position;
     asteroid.body.velocity = ship.body.velocity + sim::Vec2{-12'000.0, 0.0};
     const sim::Vec2 asteroid_velocity_before = asteroid.body.velocity;
-    sim::WorldGeometryFixture::rocks(simulation).push_back(asteroid);
+    sim::WorldGeometryFixture::insert_asteroid(simulation, asteroid);
 
     simulation.step(sim::constants::fixed_time_step, {});
 
@@ -1092,7 +1092,7 @@ void test_battleship_impact_and_step_determinism() {
         sim::SpacecraftClass::HeavyBattleship
     );
     undock_active_spacecraft(initial);
-    sim::WorldGeometryFixture::rocks(initial).clear();
+    sim::WorldGeometryFixture::clear_asteroids(initial);
 
     ship.body.angle = 0.0;
     ship.body.angular_velocity = 0.0;
@@ -1117,11 +1117,11 @@ void test_battleship_impact_and_step_determinism() {
         + sim::Vec2{0.0, collider.radius + asteroid.radius - 0.5};
     asteroid.previous_position = asteroid.body.position;
     asteroid.body.velocity = ship.body.velocity + sim::Vec2{0.0, -30.0};
-    sim::WorldGeometryFixture::rocks(initial).push_back(asteroid);
+    sim::WorldGeometryFixture::insert_asteroid(initial, asteroid);
 
     sim::Simulation collision = initial;
     sim::Simulation baseline = initial;
-    sim::WorldGeometryFixture::rocks(baseline).front().radius = 0.0;
+    sim::WorldGeometryFixture::suppress_asteroid_contact(baseline, asteroid.current_system_id, asteroid.id);
 
     collision.step(sim::constants::fixed_time_step, {});
     baseline.step(sim::constants::fixed_time_step, {});
@@ -1175,7 +1175,7 @@ void test_static_asteroid_release_and_stable_contact() {
         sim::SpacecraftClass::MediumCruiser
     );
     undock_active_spacecraft(collision_simulation);
-    sim::WorldGeometryFixture::rocks(collision_simulation).clear();
+    sim::WorldGeometryFixture::clear_asteroids(collision_simulation);
 
     ship.body.angle = 0.0;
     ship.body.angular_velocity = 0.0;
@@ -1207,10 +1207,10 @@ void test_static_asteroid_release_and_stable_contact() {
     asteroid.orbital_anchor = asteroid.body.position
         - collision_simulation.gravity_source(scenarios::lr5_solar_system, scenarios::lr5_saturn).value().position;
     asteroid.anchor_time = collision_simulation.time();
-    sim::WorldGeometryFixture::rocks(collision_simulation).push_back(asteroid);
+    sim::WorldGeometryFixture::insert_asteroid(collision_simulation, asteroid);
 
     sim::Simulation baseline_simulation = collision_simulation;
-    sim::WorldGeometryFixture::rocks(baseline_simulation).front().radius = 0.0;
+    sim::WorldGeometryFixture::suppress_asteroid_contact(baseline_simulation, asteroid.current_system_id, asteroid.id);
 
     collision_simulation.step(sim::constants::fixed_time_step, {});
     baseline_simulation.step(sim::constants::fixed_time_step, {});
@@ -1263,7 +1263,7 @@ bool undock_medium_from_port_without_jump(std::size_t port_id) {
         simulation,
         sim::SpacecraftClass::MediumCruiser
     );
-    sim::WorldGeometryFixture::rocks(simulation).clear();
+    sim::WorldGeometryFixture::clear_asteroids(simulation);
 
     if (port_id != 7) {
         undock_active_spacecraft(simulation);
@@ -1330,7 +1330,7 @@ void test_docking_corridor_collision_masks() {
         sim::SpacecraftClass::MediumCruiser
     );
     undock_active_spacecraft(outside_simulation);
-    sim::WorldGeometryFixture::rocks(outside_simulation).clear();
+    sim::WorldGeometryFixture::clear_asteroids(outside_simulation);
     outside_ship.body.angle = 0.0;
     outside_ship.body.position = scenarios::require_lr5_solar_station(outside_simulation).structural_origin();
     outside_ship.previous_position = outside_ship.body.position;
@@ -1347,9 +1347,9 @@ void test_docking_corridor_collision_masks() {
           "вне докового коридора коллайдеры станции продолжают выталкивать корабль");
 
     auto occupied_simulation = scenarios::make_lr5_simulation(42);
-    sim::Spacecraft& interceptor = occupied_simulation.active_spacecraft();
+    sim::Spacecraft& interceptor = sim::WorldGeometryFixture::active_ship_for_setup(occupied_simulation);
     undock_active_spacecraft(occupied_simulation);
-    sim::WorldGeometryFixture::rocks(occupied_simulation).clear();
+    sim::WorldGeometryFixture::clear_asteroids(occupied_simulation);
     const sim::DockingPort& occupied_port = scenarios::require_lr5_solar_station(occupied_simulation).ports[7];
     const sim::Vec2 occupied_position = scenarios::require_lr5_solar_station(occupied_simulation).world_point(
         occupied_port.local_position
@@ -1417,7 +1417,7 @@ void test_battleship_parameters_and_weapons() {
 void test_missile_hits_enemy_but_not_owner() {
     // Сценарий 1: чужой крейсер на траектории получает урон, ракета погибает
     auto hit_simulation = scenarios::make_lr5_simulation(42);
-    sim::WorldGeometryFixture::rocks(hit_simulation).clear();
+    sim::WorldGeometryFixture::clear_asteroids(hit_simulation);
     sim::Spacecraft& target = select_spacecraft(
         hit_simulation,
         sim::SpacecraftClass::MediumCruiser
@@ -1466,7 +1466,7 @@ void test_missile_hits_enemy_but_not_owner() {
     // Сценарий 2: без чужих кораблей на траектории ракета пролетает
     // сквозь позицию владельца без урона и продолжает полёт
     auto owner_simulation = scenarios::make_lr5_simulation(42);
-    sim::WorldGeometryFixture::rocks(owner_simulation).clear();
+    sim::WorldGeometryFixture::clear_asteroids(owner_simulation);
     sim::Spacecraft& owner = select_spacecraft(
         owner_simulation,
         sim::SpacecraftClass::Interceptor
@@ -1498,8 +1498,8 @@ void test_missile_hits_enemy_but_not_owner() {
 void test_celestial_collision_and_camera() {
     auto simulation = scenarios::make_lr5_simulation(42);
     undock_active_spacecraft(simulation);
-    sim::WorldGeometryFixture::rocks(simulation).clear();
-    sim::Spacecraft& ship = simulation.active_spacecraft();
+    sim::WorldGeometryFixture::clear_asteroids(simulation);
+    sim::Spacecraft& ship = sim::WorldGeometryFixture::active_ship_for_setup(simulation);
     const sim::Vec2 saturn_position = simulation.gravity_source(scenarios::lr5_solar_system, scenarios::lr5_saturn).value().position;
     const sim::Vec2 saturn_velocity = simulation.gravity_source(scenarios::lr5_solar_system, scenarios::lr5_saturn).value().velocity;
     ship.body.position = saturn_position
@@ -1654,16 +1654,7 @@ void test_multi_system_local_scenes() {
         }
     }
 
-    sim::WorldGeometryFixture::rocks(simulation).erase(
-        std::remove_if(
-            sim::WorldGeometryFixture::rocks(simulation).begin(),
-            sim::WorldGeometryFixture::rocks(simulation).end(),
-            [&](const sim::Asteroid& asteroid) {
-                return asteroid.current_system_id == solar->id;
-            }
-        ),
-        sim::WorldGeometryFixture::rocks(simulation).end()
-    );
+    sim::WorldGeometryFixture::clear_asteroids(simulation, solar->id);
     simulation.enable_station_asteroid_fields(true);
     simulation.step(sim::constants::fixed_time_step, {});
     simulation.enable_station_asteroid_fields(false);
@@ -1738,7 +1729,7 @@ void test_system_gravity_and_celestial_collisions() {
         return;
     }
 
-    sim::Spacecraft& ship = collision_simulation.active_spacecraft();
+    sim::Spacecraft& ship = sim::WorldGeometryFixture::active_ship_for_setup(collision_simulation);
     ship.body.position = collision_earth->body.position;
     ship.previous_position = ship.body.position;
     ship.body.velocity = collision_earth->body.velocity;
@@ -1779,7 +1770,7 @@ void test_background_system_updates_and_warp_isolation() {
         return;
     }
 
-    sim::Spacecraft& traveling_ship = simulation.active_spacecraft();
+    sim::Spacecraft& traveling_ship = sim::WorldGeometryFixture::active_ship_for_setup(simulation);
     const std::uint32_t traveling_ship_id = traveling_ship.id;
     traveling_ship.body.position = saturn_beacon->body.position;
     traveling_ship.previous_position = traveling_ship.body.position;
@@ -1870,7 +1861,7 @@ void test_warp_state_validation() {
         return;
     }
 
-    sim::Spacecraft& wrong_system_ship = wrong_system_simulation.active_spacecraft();
+    sim::Spacecraft& wrong_system_ship = sim::WorldGeometryFixture::active_ship_for_setup(wrong_system_simulation);
     wrong_system_ship.body.position = saturn_beacon->body.position;
     wrong_system_ship.previous_position = wrong_system_ship.body.position;
     wrong_system_ship.body.velocity = saturn_beacon->body.velocity;
@@ -1896,7 +1887,7 @@ void test_warp_state_validation() {
         docked_simulation,
         "Earth: beacon 1"
     );
-    sim::Spacecraft& docked_ship = docked_simulation.active_spacecraft();
+    sim::Spacecraft& docked_ship = sim::WorldGeometryFixture::active_ship_for_setup(docked_simulation);
 
     if (!docked_saturn || !docked_earth) {
         check(false, "маяки доступны проверке отмены варпа");
@@ -2090,7 +2081,7 @@ void test_solar_system_navigation_and_warp() {
     check(route.success && route.beacon_ids.size() >= 2,
           "планировщик находит маршрут между дальними маяками");
 
-    sim::Spacecraft& ship = simulation.active_spacecraft();
+    sim::Spacecraft& ship = sim::WorldGeometryFixture::active_ship_for_setup(simulation);
 
     undock_active_spacecraft(simulation);
 
@@ -2288,7 +2279,7 @@ void test_solar_system_navigation_and_warp() {
     auto interstellar_simulation = scenarios::make_lr5_simulation(42);
     undock_active_spacecraft(interstellar_simulation);
 
-    sim::Spacecraft& interstellar_ship = interstellar_simulation.active_spacecraft();
+    sim::Spacecraft& interstellar_ship = sim::WorldGeometryFixture::active_ship_for_setup(interstellar_simulation);
     const sim::NavigationBeacon* interstellar_saturn = interstellar_simulation.find_beacon(
         saturn_beacon->id
     );

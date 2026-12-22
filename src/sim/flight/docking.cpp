@@ -70,7 +70,7 @@ void Simulation::apply_docking_assist(Spacecraft& ship) {
     }
 
     const DockingReference reference = *ship.docking_assist;
-    OrbitalStation* station = find_station(reference.station_id);
+    OrbitalStation* station = find_station_mutable(reference.station_id);
 
     if (!station || !station_access_for_ship(ship.id, reference.station_id)
         || station->current_system_id != ship.current_system_id) {
@@ -217,13 +217,14 @@ void Simulation::update_docked_ships() {
             continue;
         }
 
-        OrbitalStation* station = find_station(ship.docking->station_id);
+        OrbitalStation* station = find_station_mutable(ship.docking->station_id);
         const DockingPort* port = station
             ? find_port_by_id(*station, ship.docking->port_id)
             : nullptr;
 
         if (!port) {
             ship.docking.reset();
+            if (ship_telemetry.ship_id == ship.id) ship_telemetry = {};
             continue;
         }
 
@@ -398,7 +399,7 @@ DockingResult Simulation::try_toggle_docking() {
 
 DockingResult Simulation::try_toggle_docking_for_ship(std::uint32_t ship_id,
     std::optional<std::uint32_t> station_id, bool bounded_approach) {
-    auto* found = find_spacecraft(ship_id);
+    auto* found = find_spacecraft_mutable(ship_id);
     if (!found) {
         return {false, false, "Spacecraft not found"};
     }
@@ -417,7 +418,7 @@ DockingResult Simulation::try_toggle_docking_for_ship(std::uint32_t ship_id,
     }
 
     if (ship.docking) {
-        OrbitalStation* station = find_station(ship.docking->station_id);
+        OrbitalStation* station = find_station_mutable(ship.docking->station_id);
         DockingPort* port = station
             ? find_port_by_id(*station, ship.docking->port_id)
             : nullptr;
@@ -471,7 +472,7 @@ void Simulation::latch_spacecraft(
     Spacecraft& ship,
     const DockingReference& reference
 ) {
-    OrbitalStation* station = find_station(reference.station_id);
+    OrbitalStation* station = find_station_mutable(reference.station_id);
     DockingPort* port = station
         ? find_port_by_id(*station, reference.port_id)
         : nullptr;
@@ -508,6 +509,7 @@ void Simulation::latch_spacecraft(
     port->occupied_ship = ship.id;
     ship.current_system_id = station->current_system_id;
     ship.docking = reference;
+    if (ship_telemetry.ship_id == ship.id) ship_telemetry = {};
     ship.docking_assist.reset();
     station->body.position = new_center;
     station->body.velocity = new_velocity;
@@ -544,6 +546,7 @@ void Simulation::unlatch_spacecraft(
 
     port.occupied_ship.reset();
     ship.docking.reset();
+    if (ship_telemetry.ship_id == ship.id) ship_telemetry = {};
     ship.docking_assist.reset();
     update_station_composite_properties(station, true);
     station.body.position = structural_origin + rotated(

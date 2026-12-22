@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include <scenarios/strategy.hpp>
 #include <stdexcept>
@@ -44,8 +45,8 @@ int main() {
     const auto* source_system = world.find_star_system_for_beacon(demo.source);
     const auto far = world.add_civilian_coaster(source_system->id, 2.52e9, 0);
     world.set_ship_faction(far, 1);
-    world.find_spacecraft(far)->engines = copied_engines;
-    world.find_spacecraft(far)->cargo_capacity_lots = 8;
+    sim::WorldGeometryFixture::find_ship_for_setup(world, far)->engines = copied_engines;
+    sim::WorldGeometryFixture::find_ship_for_setup(world, far)->cargo_capacity_lots = 8;
     const auto off_beacon = agents.submit_delivery(far,demo.source,demo.target,1);
     const auto unauthorized = agents.submit_delivery(world.active_spacecraft_id_value(),demo.source,demo.target,1);
     const auto oversized = agents.submit_delivery(demo.ship,demo.source,demo.target,9);
@@ -96,7 +97,7 @@ int main() {
     require(origin != beacons.end() && end != beacons.end(), "station fixture points");
     const auto station = scenarios::require_lr5_solar_station(restricted).id;
     const auto npc = restricted.spacecrafts().at(1).id;
-    auto* carrier = restricted.find_spacecraft(npc);
+    auto* carrier = sim::WorldGeometryFixture::find_ship_for_setup(restricted, npc);
     if (carrier->docked()) restricted.try_toggle_docking_for_ship(npc);
     carrier->body.position = carrier->previous_position = origin->body.position;
     carrier->body.velocity = origin->body.velocity;

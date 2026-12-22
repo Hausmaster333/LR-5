@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include <scenarios/scaling.hpp>
 
@@ -52,19 +53,19 @@ int main() {
     step(aggregate, indexed);
     require(!aggregate.coasting(first) && !aggregate.coasting(collision_candidate),
             "second local body promotes both before any interaction");
-    detailed.find_spacecraft(first)->hit_points = 0;
-    aggregate.find_spacecraft(first)->hit_points = 0;
+    sim::WorldGeometryFixture::find_ship_for_setup(detailed, first)->hit_points = 0;
+    sim::WorldGeometryFixture::find_ship_for_setup(aggregate, first)->hit_points = 0;
     step(detailed, oracle);
     step(aggregate, indexed);
     require(!oracle.inspect(first) && !indexed.inspect(first), "dead mission removed without invalid lookup");
     for (const auto id : b) require(aggregate.find_spacecraft(id)->id == id,
         "reallocation keeps prior ID mappings valid");
     const auto retro = b[1];
-    aggregate.find_spacecraft(retro)->body.velocity *= -1;
+    sim::WorldGeometryFixture::find_ship_for_setup(aggregate, retro)->body.velocity *= -1;
     step(aggregate, indexed);
     require(aggregate.coasting(retro), "retrograde circular orbit remains valid");
     const auto radial = b[2];
-    auto* body = aggregate.find_spacecraft(radial);
+    auto* body = sim::WorldGeometryFixture::find_ship_for_setup(aggregate, radial);
     body->body.velocity += body->body.position.normalized();
     step(aggregate, indexed);
     require(!aggregate.coasting(radial), "actual radial motion uses detailed fallback");

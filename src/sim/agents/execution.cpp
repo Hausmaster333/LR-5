@@ -202,7 +202,7 @@ bool AgentSimulation::cancel_service(std::uint32_t ship) {
     auto& mission = found->second;
     const auto success = services.at(mission.reserved_station).cancel(mission.service_ticket);
     if (success) {
-        if (auto* object = simulation.find_spacecraft(ship)) object->docking_assist.reset();
+        if (auto* object = simulation.find_spacecraft_mutable(ship)) object->docking_assist.reset();
         if (mission.pending) report(ship, mission, agents::ActionOutcome::Cancelled);
         mission.service_ticket = 0;
         mission.reserved_station = 0;
@@ -235,7 +235,7 @@ void AgentSimulation::report(std::uint32_t ship, Mission& mission, agents::Actio
 void AgentSimulation::apply_pending(std::uint32_t ship, Mission& mission) {
     using agents::ActionKind;
     using agents::ActionOutcome;
-    auto* object = simulation.find_spacecraft(ship);
+    auto* object = simulation.find_spacecraft_mutable(ship);
     const auto action = mission.pending->action.kind;
     const auto target = mission.pending->action.target;
     if (!object || !object->alive()) {

@@ -44,6 +44,7 @@ class Simulation : private WorldState {
     friend struct ::SimulationTravelTestAccess;
     friend struct AgentRouteTestAccess;
     friend struct WorldGeometryFixture;
+    friend class AgentSimulation;
 public:
     explicit Simulation(WorldDefinition definition, std::uint32_t seed = 42);
     void reset(WorldDefinition definition, std::uint32_t seed);
@@ -103,16 +104,13 @@ public:
     const std::vector<Spacecraft>& spacecrafts() const { return spacecraft_list; }
 
     const Spacecraft& active_spacecraft() const;
-    Spacecraft& active_spacecraft();
 
     const Spacecraft* find_spacecraft(std::uint32_t id) const;
-    Spacecraft* find_spacecraft(std::uint32_t id);
 
     std::uint32_t active_spacecraft_id_value() const { return active_spacecraft_id; }
 
     const std::vector<OrbitalStation>& stations() const { return station_list; }
     const OrbitalStation* find_station(std::uint32_t id) const;
-    OrbitalStation* find_station(std::uint32_t id);
     const OrbitalStation* find_nearest_station(
         std::uint32_t system_id,
         const Vec2& position
@@ -305,6 +303,12 @@ private:
     bool sample_static_asteroid(Asteroid& asteroid, double time) const;
     void update_docked_ships();
 
+    Spacecraft& active_spacecraft_mutable();
+    Spacecraft* find_spacecraft_mutable(std::uint32_t id);
+    OrbitalStation* find_station_mutable(std::uint32_t id);
+    static void validate_passive_engines(const Spacecraft& ship);
+    static void validate_spacecraft_pose(const Spacecraft& ship);
+    bool valid_stationkeeping_target(const OrbitalStation& station) const;
     void apply_stationkeeping(OrbitalStation& station, double time_step);
     void apply_station_attitude_control(OrbitalStation& station, double time_step);
     void update_station_composite_properties(

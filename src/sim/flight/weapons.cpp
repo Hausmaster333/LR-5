@@ -326,7 +326,7 @@ FireResult Simulation::try_fire(WeaponType type) {
     if (!has_entity_ids(next_entity_id)) {
         return {false, {}, {}, "Диапазон идентификаторов объектов исчерпан"};
     }
-    Spacecraft& ship = active_spacecraft();
+    Spacecraft& ship = active_spacecraft_mutable();
 
     if (!ship.supports_weapon(type)) {
         return {false, {}, {}, "Оружие недоступно на этом корабле"};
@@ -394,7 +394,8 @@ FireResult Simulation::fire_missile(Spacecraft& ship, MissileType type) {
 
     // Создаем ракету в выбранной шахте корабля
     Missile missile;
-    missile.id = next_id();
+    auto reserved = next_entity_id;
+    missile.id = claim_entity_id(reserved);
     missile.owner_ship_id = ship.id;
     missile.current_system_id = ship.current_system_id;
     missile.type = type;
@@ -402,9 +403,9 @@ FireResult Simulation::fire_missile(Spacecraft& ship, MissileType type) {
     double hatch_offset = 0.0;
 
     if (ship.spacecraft_class == SpacecraftClass::MediumCruiser) {
-        hatch_offset = ship.next_missile_hatch++ % 2 == 0 ? 12.0 : -12.0;
+        hatch_offset = ship.next_missile_hatch == 0 ? 12.0 : -12.0;
     } else if (ship.spacecraft_class == SpacecraftClass::HeavyBattleship) {
-        hatch_offset = ship.next_missile_hatch++ % 2 == 0 ? 55.0 : -55.0;
+        hatch_offset = ship.next_missile_hatch == 0 ? 55.0 : -55.0;
     }
 
     // Ракета наследует положение, скорость и направление корабля
@@ -430,14 +431,18 @@ FireResult Simulation::fire_missile(Spacecraft& ship, MissileType type) {
     // Самонаводящейся ракете передаем выбранную цель
     if (type == MissileType::Standard) {
         missile.guidance_state = GuidanceState::None;
-        ship.standard_ammo--;
     } else {
         missile.target = ship.selected_target;
         missile.guidance_state = GuidanceState::Tracking;
-        ship.homing_ammo--;
     }
 
     missile_list.push_back(missile);
+    next_entity_id = reserved;
+    if (type == MissileType::Standard) --ship.standard_ammo;
+    else --ship.homing_ammo;
+    if (ship.spacecraft_class != SpacecraftClass::Interceptor) {
+        ship.next_missile_hatch = ship.next_missile_hatch == 0 ? 1 : 0;
+    }
     ship.body.mass = ship.total_mass();
     ship.weapon_cooldown = ship.spacecraft_class == SpacecraftClass::HeavyBattleship
         ? 0.8

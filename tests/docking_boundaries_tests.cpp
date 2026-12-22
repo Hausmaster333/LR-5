@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "sim/simulation.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -30,7 +31,7 @@ sim::WorldDefinition profile(bool occupied=false) {
 }
 
 void setup(sim::Simulation& world,double distance,double speed,double angle,double rate,std::uint32_t id=12) {
-    auto& ship=world.active_spacecraft();const auto* station=world.find_station(id);
+    auto& ship=sim::WorldGeometryFixture::active_ship_for_setup(world);const auto* station=world.find_station(id);
     const auto offset=sim::rotated({ship.length/2,0},angle);
     const auto stern=station->world_point(station->ports.front().local_position)+sim::Vec2{distance,0};
     ship.body.angle=angle; ship.body.angular_velocity=rate;

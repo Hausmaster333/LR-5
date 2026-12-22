@@ -51,6 +51,15 @@ struct WarpDrive {
     std::uint32_t reserved_gate{};
     std::uint64_t request_order{};
 
+    // Настройки принадлежат борту; сбрасывается только заявка.
+    WarpDrive idle_with_settings() const {
+        WarpDrive idle;
+        idle.opening_duration = opening_duration;
+        idle.exit_duration = exit_duration;
+        idle.cooldown_duration = cooldown_duration;
+        return idle;
+    }
+
     double elapsed_seconds(travel::Tick now) const noexcept {
         if (state != WarpState::Transit || now < admitted_tick) return state_timer;
         return static_cast<double>(now - admitted_tick) / travel::ticks_per_second;

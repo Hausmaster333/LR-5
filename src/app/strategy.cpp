@@ -46,7 +46,7 @@ int Application::run_strategy_demo() {
     }
     if (!shortcut) return 1;
     const auto second_ship = scenarios::lr5_scout_ship;
-    auto* demo_ship = simulation_state.find_spacecraft(second_ship);
+    const auto* demo_ship = simulation_state.find_spacecraft(second_ship);
     if (!demo_ship || demo_ship->engines.empty() || second_ship == pilot || second_ship == cargo) return 1;
     simulation_state.set_ship_faction(second_ship, 1);
     handle_observer_key(sf::Keyboard::F7);

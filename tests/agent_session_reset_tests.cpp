@@ -17,8 +17,8 @@ enum class ResetCase { None, NewApproach, NewTicket };
 
 void cancellation(ResetCase mode) {
     auto world = scenarios::make_lr5_simulation(871);
-    sim::WorldGeometryFixture::rocks(world).clear();
-    auto &ship = world.active_spacecraft();
+    sim::WorldGeometryFixture::clear_asteroids(world);
+    auto &ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
     require(ship.docking.has_value(), "initial physical dock");
     const auto station = ship.docking->station_id;
     const auto beacon = world.active_star_system().navigation_beacons.front().id;
@@ -42,7 +42,7 @@ void cancellation(ResetCase mode) {
     }
     const auto id = ship.id;
     scenarios::reset_lr5(world, 871);
-    auto *fresh = world.find_spacecraft(id);
+    auto *fresh = sim::WorldGeometryFixture::find_ship_for_setup(world, id);
     require(fresh && fresh->docked(), "new ship");
     if (mode == ResetCase::NewTicket) {
         sim::AgentSimulation next(world);

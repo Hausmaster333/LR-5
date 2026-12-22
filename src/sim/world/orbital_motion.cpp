@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <vector>
 #include <unordered_map>
@@ -17,17 +19,49 @@ static double eccentric_anomaly_from_true(double true_anomaly, double eccentrici
     );
 }
 
+static long double kepler_mean(long double eccentric, long double anomaly) {
+    // Здесь прямое E - e*sin(E) теряет значащие разряды при e → 1.
+    const auto square = anomaly * anomaly;
+    const auto defect = std::abs(anomaly) < 0.125L
+        ? anomaly * square * (1.0L/6.0L + square * (-1.0L/120.0L + square *
+            (1.0L/5040.0L + square * (-1.0L/362880.0L + square *
+             (1.0L/39916800.0L - square/6227020800.0L)))))
+        : anomaly - std::sin(anomaly);
+    return (1.0L - eccentric) * anomaly + eccentric * defect;
+}
+
 static double solve_eccentric_anomaly(double mean_anomaly, double eccentricity) {
-    double anomaly = mean_anomaly;
-
-    for (int iteration = 0; iteration < 8; iteration++) {
-        const double function = anomaly - eccentricity * std::sin(anomaly) - mean_anomaly;
-        const double derivative = 1.0 - eccentricity * std::cos(anomaly);
-
-        anomaly -= function / derivative;
+    if (eccentricity < 0.5) {
+        double anomaly = mean_anomaly;
+        for (int iteration = 0; iteration < 8; ++iteration) {
+            const double function = anomaly - eccentricity * std::sin(anomaly) - mean_anomaly;
+            const double derivative = 1.0 - eccentricity * std::cos(anomaly);
+            anomaly -= function / derivative;
+        }
+        // При умеренном e производная ≥ 0.5: невязка ограничивает ошибку E.
+        if (std::abs(anomaly - eccentricity * std::sin(anomaly) - mean_anomaly) <=
+            4 * std::numeric_limits<double>::epsilon()) return anomaly;
     }
-
-    return anomaly;
+    const long double mean = mean_anomaly;
+    const long double eccentric = eccentricity;
+    long double lo = -std::numbers::pi_v<long double>;
+    long double hi = std::numbers::pi_v<long double>;
+    long double anomaly = mean;
+    for (int iteration = 0; iteration < 160; ++iteration) {
+        const auto residual = kepler_mean(eccentric, anomaly) - mean;
+        if (residual == 0) return static_cast<double>(anomaly);
+        if (residual < 0) lo = anomaly;
+        else hi = anomaly;
+        const auto midpoint = lo + (hi - lo) / 2;
+        if (midpoint == lo || midpoint == hi ||
+            static_cast<double>(lo) == static_cast<double>(hi)) return static_cast<double>(midpoint);
+        const auto sine_half = std::sin(anomaly / 2);
+        const auto derivative = 1 - eccentric + 2 * eccentric * sine_half * sine_half;
+        const auto candidate = anomaly - residual / derivative;
+        // Принудительное сужение скобки не позволяет Ньютону застрять на краю.
+        anomaly = candidate > lo + (hi-lo)/4 && candidate < hi - (hi-lo)/4 ? candidate : midpoint;
+    }
+    throw std::domain_error("orbit: eccentric anomaly did not converge");
 }
 
 namespace {
@@ -47,8 +81,9 @@ OrbitSample sample_orbit(const Orbit& orbit, double parent_mass, double time) {
     const double initial_eccentric_anomaly = eccentric_anomaly_from_true(
         orbit.initial_true_anomaly, orbit.eccentricity
     );
-    const double initial_mean_anomaly = initial_eccentric_anomaly
-        - orbit.eccentricity * std::sin(initial_eccentric_anomaly);
+    const double initial_mean_anomaly = orbit.eccentricity < 0.5
+        ? initial_eccentric_anomaly - orbit.eccentricity * std::sin(initial_eccentric_anomaly)
+        : static_cast<double>(kepler_mean(orbit.eccentricity, initial_eccentric_anomaly));
     const double mean_anomaly = std::remainder(
         initial_mean_anomaly + mean_motion * (time - orbit.epoch), 2.0 * constants::pi
     );

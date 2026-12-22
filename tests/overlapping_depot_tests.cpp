@@ -20,7 +20,7 @@ static void reject_false_source_presence() {
         const auto source = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
         const auto target = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
         require(source != beacons.end() && target != beacons.end(), "F3 source fixture");
-        auto &ship = *world.find_spacecraft(world.spacecrafts().at(1).id);
+        auto &ship = *sim::WorldGeometryFixture::find_ship_for_setup(world, world.spacecrafts().at(1).id);
         if (ship.docked())
             world.try_toggle_docking_for_ship(ship.id);
         ship.cargo_capacity_lots = 2;
@@ -45,7 +45,7 @@ static void ordinary_deadhead() {
     for (bool blocked : {false, true}) {
         GateFixture f;
         const auto id = f.add(1);
-        auto &ship = *f.world.find_spacecraft(id);
+        auto &ship = *sim::WorldGeometryFixture::find_ship_for_setup(f.world, id);
         const auto start = f.systems[1].beacon_id;
         const auto source = f.systems[0].beacon_id;
         const auto target = f.systems[2].beacon_id;
@@ -95,7 +95,7 @@ int main() {
         require(origin != beacons.end() && end != beacons.end(), "station fixture points");
         const auto station = scenarios::require_lr5_solar_station(restricted).id;
         const auto npc = restricted.spacecrafts().at(1).id;
-        auto *carrier = restricted.find_spacecraft(npc);
+        auto *carrier = sim::WorldGeometryFixture::find_ship_for_setup(restricted, npc);
         if (carrier->docked())
             restricted.try_toggle_docking_for_ship(npc);
         carrier->body.position = carrier->previous_position = origin->body.position;

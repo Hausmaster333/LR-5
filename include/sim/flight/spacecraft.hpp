@@ -76,7 +76,7 @@ struct Spacecraft { // Состояния одного корабля
     double weapon_cooldown{0.0}; // Задержка следующего пуска, с
     double radar_range{10000.0}; // Дальность РЛС, м
     double target_acquisition_range{6000.0}; // Дальность захвата цели, м
-    int next_missile_hatch{0}; // Счётчик чередования точек пуска
+    int next_missile_hatch{0}; // Индекс игровой стороны: только 0 или 1
     std::size_t next_turret{0}; // Индекс следующей турели
     std::vector<Engine> engines;
     std::vector<GunTurret> turrets;

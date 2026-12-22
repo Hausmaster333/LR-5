@@ -33,7 +33,7 @@ int Application::run_world_demo(const std::filesystem::path& catalog_path) {
     const auto system_ref = [&](std::uint32_t source) -> const sim::Simulation::GeneratedSystemRef& {
         return *std::ranges::find(installed, source, &sim::Simulation::GeneratedSystemRef::source_id);
     };
-    auto& ship = simulation_state.active_spacecraft();
+    const auto& ship = simulation_state.active_spacecraft();
     const auto fly = [&](sim::RoutePreviewResult preview, std::uint32_t expected_system) {
         if (!preview.success || preview.routes.empty()) return false;
         pending_routes = std::move(preview.routes);

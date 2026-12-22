@@ -674,6 +674,7 @@ OrbitalStation Lr5Builder::create_station(
     station.current_system_id = system_id;
     station.orbit_parent_body_id = parent_body_id;
     station.target_orbit = orbit;
+    station.stationkeeping_enabled = true;
 
     if (station_class == StationModel::SaturnComplex) {
         station.name = "Saturn Orbital Complex";

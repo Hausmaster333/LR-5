@@ -5,6 +5,22 @@
 
 namespace sim {
 
+bool Simulation::valid_stationkeeping_target(const OrbitalStation& station) const {
+    const auto* system = find_star_system(station.current_system_id);
+    const auto* parent = system ? find_celestial_body(*system, station.orbit_parent_body_id) : nullptr;
+    if (!parent || !OrbitalMotionSystem::valid_orbit(station.target_orbit, parent->mass)) return false;
+    double extent = std::hypot(station.width * 0.5, station.height * 0.5);
+    for (const auto& collider : station.colliders) {
+        extent = std::max(extent, collider.local_center.length() + collider.radius);
+    }
+    const auto& orbit = station.target_orbit;
+    if (!(orbit.semi_major_axis * (1.0-orbit.eccentricity) > parent->radius + extent)) return false;
+    const auto position = OrbitalMotionSystem::orbit_position(orbit, parent->mass, clock.time());
+    const auto velocity = OrbitalMotionSystem::orbit_velocity(orbit, parent->mass, clock.time());
+    return std::isfinite(position.x) && std::isfinite(position.y) &&
+        std::isfinite(velocity.x) && std::isfinite(velocity.y);
+}
+
 // Корректирует орбиту станции относительно ее родительского тела
 void Simulation::apply_stationkeeping(
     OrbitalStation& station,

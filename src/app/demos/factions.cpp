@@ -18,7 +18,7 @@ int Application::run_factions_demo() {
     if (!presentation.lr5_demonstrations) return fail("profile has no Factions roles");
     scenarios::reset_lr5_at_beacon(simulation_state, simulation_state.seed(), scenarios::lr5_interstellar_entry);
     refresh_session_beacon_labels();
-    auto& ship = simulation_state.active_spacecraft();
+    const auto& ship = simulation_state.active_spacecraft();
     const auto& beacons = simulation_state.active_star_system().navigation_beacons;
     const auto source = std::find_if(beacons.begin(), beacons.end(), [](const auto& beacon) {
         return beacon.id == scenarios::lr5_interstellar_entry;

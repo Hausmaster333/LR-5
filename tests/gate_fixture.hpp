@@ -13,7 +13,7 @@ struct GateFixture {
     std::vector<sim::Simulation::GeneratedSystemRef> systems;
 
     GateFixture() {
-        sim::WorldGeometryFixture::rocks(world).clear();
+        sim::WorldGeometryFixture::clear_asteroids(world);
         worldgen::World catalog;
         catalog.seed = 871;
         catalog.systems = {

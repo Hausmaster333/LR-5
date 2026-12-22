@@ -51,6 +51,10 @@ void require(bool condition, const char* message) {
 Run execute(unsigned seed, unsigned zones, bool scaled) {
     auto profile = scenarios::make_lr5();
     profile.keep_starting_asteroids = false;
+    const auto client_profile = std::ranges::find(profile.spacecraft, profile.active_ship, &sim::Spacecraft::id);
+    require(client_profile != profile.spacecraft.end(), "mixed benchmark active client");
+    client_profile->fuel_mass = 10;
+
     sim::Simulation world(std::move(profile), seed);
     world.enable_isolated_coasting(scaled);
     sim::AgentSimulation agents(world, scaled ? sim::CivilianSchedule{24, true, true} : sim::CivilianSchedule{});
@@ -58,20 +62,18 @@ Run execute(unsigned seed, unsigned zones, bool scaled) {
     auto observed = sim::populate_scale_world(world, agents, zones);
 
     // Один клиент действительной станции и второй корабль у общих ворот.
-    auto& client = world.active_spacecraft();
     const auto station = scenarios::require_lr5_solar_station(world).id;
     const auto local = scenarios::lr5_mercury_beacon;
-    const auto client_id = client.id;
-    client.fuel_mass = 10;
+    const auto client_id = world.active_spacecraft_id_value();
     require(agents.add_service({station, local, 40, 0}), "mixed benchmark station service");
     require(agents.assign(client_id, {client_id, agents::Role::Cargo, local, {local}}, local),
         "mixed benchmark station customer");
     const auto* anchor = world.find_beacon(demo.source);
     const auto* origin = world.find_star_system_for_beacon(demo.source);
+    sim::Simulation::CivilianLoadout peer_loadout;
+    peer_loadout.engines = world.active_spacecraft().engines;
     const auto peer = world.add_civilian_coaster(origin->id, anchor->orbit.semi_major_axis + 2.5e6,
-        std::atan2(anchor->body.position.y, anchor->body.position.x));
-    const auto engines = world.active_spacecraft().engines;
-    world.find_spacecraft(peer)->engines = engines;
+        std::atan2(anchor->body.position.y, anchor->body.position.x), std::move(peer_loadout));
     world.set_ship_faction(peer, 1);
     sim::HierarchicalNavigation planner;
     const auto peer_plan = world.preview_hierarchical_for_ship(peer, demo.source, demo.target, planner);

@@ -772,7 +772,7 @@ void Simulation::damage_spacecraft(
     }
 
     ship.docking_assist.reset();
-    ship.warp_drive = {};
+    ship.warp_drive = ship.warp_drive.idle_with_settings();
     push_event(
         SimulationEventType::SpacecraftDestroyed,
         ship.current_system_id,

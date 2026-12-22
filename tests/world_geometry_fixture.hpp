@@ -11,9 +11,52 @@ namespace sim {
 // Управляемые изменения между тиками для регрессий, не публичные команды игры.
 struct WorldGeometryFixture {
 
-    static std::vector<Asteroid>& rocks(Simulation& world) {
-        return world.asteroid_list;
+    // Переходная точка только для физических тестов, выполняющих перестройку между фазами.
+    static Spacecraft* find_ship_for_setup(Simulation& world, std::uint32_t id) {
+        return world.find_spacecraft_mutable(id);
     }
+
+    static Spacecraft& active_ship_for_setup(Simulation& world) {
+        return world.active_spacecraft_mutable();
+    }
+
+    static OrbitalStation& station_for_setup(Simulation& world, std::uint32_t id) {
+        auto* station = world.find_station_mutable(id);
+        if (!station) throw std::invalid_argument("fixture: unknown station");
+        return *station;
+    }
+
+    static void clear_asteroids(Simulation& world, std::optional<std::uint32_t> system = {}) {
+        if (!system) world.asteroid_list.clear();
+        else {
+            if (!world.find_star_system(*system)) throw std::invalid_argument("fixture: unknown asteroid system");
+            std::erase_if(world.asteroid_list, [&](const Asteroid& rock) {
+                return rock.current_system_id == *system;
+            });
+        }
+    }
+
+    static void insert_asteroid(Simulation& world, Asteroid rock) {
+        if (!rock.id || !world.find_star_system(rock.current_system_id) ||
+            std::ranges::any_of(world.asteroid_list, [&](const Asteroid& other) { return other.id == rock.id; }))
+            throw std::invalid_argument("fixture: invalid asteroid identity");
+        world.asteroid_list.push_back(std::move(rock));
+    }
+
+    static void place_asteroid(Simulation& world, std::uint32_t system, std::uint32_t id,
+        Vec2 position, std::optional<Vec2> velocity = {}) {
+        if (!finite(position) || (velocity && !finite(*velocity)))
+            throw std::invalid_argument("fixture: invalid asteroid pose");
+        auto& rock = located_asteroid(world, system, id);
+        rock.body.position = rock.previous_position = position;
+        if (velocity) rock.body.velocity = *velocity;
+    }
+
+    // Намеренно оставляет положение и массу для контрольной сцены без контакта.
+    static void suppress_asteroid_contact(Simulation& world, std::uint32_t system, std::uint32_t id) {
+        located_asteroid(world, system, id).radius = 0.0;
+    }
+
     static void set_body_radius(Simulation& world, std::uint32_t system_id, std::uint32_t body_id, double radius) {
         auto* system = world.find_star_system_mutable(system_id);
         auto* body = system ? find_celestial_body(*system, body_id) : nullptr;
@@ -53,6 +96,17 @@ struct WorldGeometryFixture {
     }
 
     private:
+        static bool finite(Vec2 vector) {
+            return std::isfinite(vector.x) && std::isfinite(vector.y);
+        }
+
+        static Asteroid& located_asteroid(Simulation& world, std::uint32_t system, std::uint32_t id) {
+            const auto found = std::ranges::find(world.asteroid_list, id, &Asteroid::id);
+            if (found == world.asteroid_list.end() || found->current_system_id != system)
+                throw std::invalid_argument("fixture: asteroid is not in the requested system");
+            return *found;
+        }
+
         static NavigationBeacon& located_beacon(Simulation& world, std::uint32_t id) {
             const auto found = world.world_lookup.beacons.find(id);
             if (found == world.world_lookup.beacons.end()) {

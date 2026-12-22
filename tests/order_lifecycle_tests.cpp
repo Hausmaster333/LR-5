@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include <agents/execution.hpp>
 #include <scenarios/strategy.hpp>
@@ -74,7 +75,7 @@ void queued_and_reserved_cancellation() {
     flight.step();
     require(flight.state(reserved) == DeliveryStatus::Reserved, "expected pre-pickup reservation");
     flight.counts(16, 0, 1, 1);
-    flight.world.find_spacecraft(flight.route.ship)->fuel_mass = 5;
+    sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship)->fuel_mass = 5;
     flight.controller.configure_strategy(2);
     const auto foreign = flight.controller.cancel_delivery(reserved);
     flight.controller.configure_strategy(1);
@@ -97,7 +98,7 @@ void queued_and_reserved_cancellation() {
             "critical ship rejected before reserve even on zero-energy warp");
     for (unsigned i = 0; i != 480; ++i) flight.step();
     flight.counts(16, 0, 0, 0);
-    flight.world.find_spacecraft(flight.route.ship)->fuel_mass = 24'000;
+    sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship)->fuel_mass = 24'000;
     const auto new_order = flight.submit();
     flight.run_until(new_order, DeliveryStatus::Delivered);
     flight.counts(15, 1, 0, 0);
@@ -140,7 +141,7 @@ void cancel_accepted_approach() {
     Flight flight;
     require(flight.controller.add_depot(flight.route.transfer,2,8,2,0,sim::CargoKind::Propellant),
             "deadhead source depot");
-    auto* ship = flight.world.find_spacecraft(flight.route.ship);
+    auto* ship = sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship);
     ship->body.velocity.x += 8.0;
     const auto initial_fuel = ship->fuel_mass;
     const auto old = flight.controller.submit_delivery(flight.route.ship,
@@ -189,7 +190,7 @@ void independent_orders_and_competition() {
     const auto engines = flight.world.find_spacecraft(flight.route.ship)->engines;
     const auto second = flight.world.add_civilian_coaster(system->id, anchor->orbit.semi_major_axis,
         std::atan2(anchor->body.position.y, anchor->body.position.x) + 1e-4);
-    auto* carrier = flight.world.find_spacecraft(second);
+    auto* carrier = sim::WorldGeometryFixture::find_ship_for_setup(flight.world, second);
     carrier->cargo_capacity_lots = 8;
     carrier->engines = engines;
     flight.world.set_ship_faction(second,1);
@@ -222,7 +223,7 @@ void orders_require_physical_presence() {
     require(flight.state(order) == DeliveryStatus::Reserved, "pre-load order reserved");
     const auto place = [&](std::uint32_t beacon, bool outside) {
         const auto* point = flight.world.find_beacon(beacon);
-        auto* ship = flight.world.find_spacecraft(id);
+        auto* ship = sim::WorldGeometryFixture::find_ship_for_setup(flight.world, id);
         const sim::Vec2 offset{outside ? point->activation_radius + 10000.0 : 0.0, 0.0};
         ship->body.position = ship->previous_position = point->body.position + offset;
         ship->body.velocity = point->body.velocity;
@@ -252,7 +253,7 @@ void cancel_during_transit() {
     Flight flight;
     require(flight.controller.add_depot(flight.route.transfer,2,8,2,0,sim::CargoKind::Propellant),
             "deadhead source depot");
-    auto* ship = flight.world.find_spacecraft(flight.route.ship);
+    auto* ship = sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship);
 
     const auto old=flight.controller.submit_delivery(flight.route.ship,flight.route.transfer,flight.route.target,1);
     for (unsigned i=0;i<2400 && ship->warp_drive.state!=sim::WarpState::Transit;++i) flight.step();
@@ -276,7 +277,7 @@ void destruction_releases_commitments() {
         Flight flight;
         const auto order = flight.submit();
         flight.run_until(order, after_pickup ? DeliveryStatus::InCargo : DeliveryStatus::Reserved);
-        flight.world.find_spacecraft(flight.route.ship)->hit_points = 0;
+        sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship)->hit_points = 0;
         flight.step();
         flight.step();
         require(flight.state(order) == (after_pickup ? DeliveryStatus::Lost : DeliveryStatus::Cancelled),

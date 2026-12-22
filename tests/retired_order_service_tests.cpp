@@ -16,7 +16,7 @@ void finish_service_and_dispatch(bool delivered) {
     GateFixture f;
     auto &world = f.world;
     const auto id = f.add(0);
-    auto &courier = *world.find_spacecraft(id);
+    auto &courier = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
     courier.engines = world.active_spacecraft().engines;
     courier.cargo_capacity_lots = 2;
     world.set_ship_faction(id, 1);
@@ -57,7 +57,7 @@ void finish_service_and_dispatch(bool delivered) {
                 controller.depots().at(start).reserved_in == 0 && !courier.warp_drive.active() &&
                 courier.fuel_mass == 10,
             "F2 no speculative cargo lease while service unavailable");
-    auto &station = scenarios::require_lr5_solar_station(world);
+    auto &station = sim::WorldGeometryFixture::station_for_setup(world, scenarios::lr5_solar_station);
     const auto &beacon = *world.find_beacon(service_beacon);
     sim::WorldGeometryFixture::set_beacon_exit_radius(world, service_beacon, 350);
     const double sign = delivered ? -1.0 : 1.0;

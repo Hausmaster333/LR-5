@@ -1,3 +1,4 @@
+#include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include <iostream>
 #include <scenarios/strategy.hpp>
@@ -31,7 +32,7 @@ int main() {
         const auto end = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
         require(origin != beacons.end() && end != beacons.end(), "station fixture points");
         const auto npc = restricted.spacecrafts().at(1).id;
-        auto *carrier = restricted.find_spacecraft(npc);
+        auto *carrier = sim::WorldGeometryFixture::find_ship_for_setup(restricted, npc);
         if (carrier->docked())
             restricted.try_toggle_docking_for_ship(npc);
         carrier->body.position = carrier->previous_position = origin->body.position;

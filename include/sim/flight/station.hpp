@@ -61,7 +61,7 @@ struct OrbitalStation {
     double width{constants::station_width}; // Ширина, м
     double height{constants::station_height}; // Высота, м
     double shield_radius{constants::station_shield_radius}; // Радиус силового щита, м
-    bool stationkeeping_enabled{true};
+    bool stationkeeping_enabled{false};
     StationTelemetry telemetry;
     std::vector<StationCollider> colliders; // Круги конструкции станции
     std::vector<DockingPort> ports;

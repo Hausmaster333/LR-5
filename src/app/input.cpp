@@ -392,7 +392,12 @@ void Application::handle_key(sf::Keyboard::Key key) {
             return;
         }
 
+        const bool was_enabled = station->stationkeeping_enabled;
         const bool enabled = simulation_state.toggle_stationkeeping(station->id);
+        if (!enabled && !was_enabled) {
+            show_status("Stationkeeping недоступен: некорректная цель орбиты");
+            return;
+        }
         show_status(enabled
             ? "Stationkeeping включён"
             : "Stationkeeping отключён");
