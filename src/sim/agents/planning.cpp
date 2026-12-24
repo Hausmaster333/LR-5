@@ -214,12 +214,14 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRead& agent,
                 bool valid = true;
                 for (auto& leg : validated.legs) {
                     --budget.remaining;
-                    const auto* edge = snapshot.find_edge(leg.edge);
+                    const auto* edge = snapshot.network.find_edge(leg.edge);
                     if (!edge || edge->from_node_id != leg.from.value || edge->to_node_id != leg.to.value) {
                         valid = false;
                         break;
                     }
-                    const auto quote = travel::TravelModel::estimate(travel_link(*edge),
+                    const auto link = snapshot.link(*edge);
+                    if (!link) { valid = false; break; }
+                    const auto quote = travel::TravelModel::estimate(*link,
                         travel_profile(RouteCostMode::EarliestArrival));
                     if (!quote) { valid = false; break; }
                     leg.quote = *quote;

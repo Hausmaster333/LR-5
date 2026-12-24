@@ -21,5 +21,6 @@ inline constexpr std::uint32_t lr5_saturn_beacon = 31;
 inline constexpr std::uint32_t lr5_andromeda_beacon = 58;
 inline constexpr std::uint32_t lr5_cargo_ship = 87;
 inline constexpr std::uint32_t lr5_scout_ship = 88;
+inline constexpr std::uint32_t lr5_heavy_ship = 89;
 
 } // namespace scenarios

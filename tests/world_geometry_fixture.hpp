@@ -149,7 +149,7 @@ struct WorldGeometryFixture {
 
     static void set_edge_cost(Simulation& world, graph::EdgeId id, double seconds,
         std::optional<double> energy = {}) {
-        auto& graph = world.universe_state.navigation_network.route_graph;
+        auto& graph = world.universe_state.navigation_network;
         auto edge = std::ranges::find(graph.route_edges, id, &RouteEdge::id);
         if (edge == graph.route_edges.end() || !travel::valid_quantity(seconds) ||
             (energy && !travel::valid_quantity(*energy))) {
@@ -170,7 +170,7 @@ struct WorldGeometryFixture {
             }
             return world.find_beacon(id) || world.find_spacecraft(id) || world.find_station(id) ||
                 world.find_asteroid(id) || world.route_graph().find_node(id) ||
-                std::ranges::find(world.route_graph().edges(), id, &RouteEdge::gate_id) !=
+                std::ranges::find(world.route_graph().edges(), id, &RouteEdge::departure_gate_id) !=
                     world.route_graph().edges().end() ||
                 world.world_entities().resolve(id) != ecs::null_entity;
         }

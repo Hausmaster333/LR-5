@@ -93,10 +93,11 @@ std::vector<Link> expand(const std::map<Id, Site>& sites, Id home, const Settlem
     return result;
 }
 
-void connect(RouteGraph& graph, Id from, Id to, Id gate, double distance) {
+void connect(NavigationNetwork& graph, Id from, Id to, Id departure, Id arrival, double distance) {
     RouteEdge edge;
     edge.type = RouteEdgeType::Interstellar;
-    edge.gate_id = gate;
+    edge.departure_gate_id = departure;
+    edge.arrival_gate_id = arrival;
     edge.estimated_time = std::max(1.0, distance);
     edge.distance_light_years = distance;
     edge.distance = distance * constants::light_year;
@@ -104,6 +105,7 @@ void connect(RouteGraph& graph, Id from, Id to, Id gate, double distance) {
     edge.to_node_id = to;
     graph.add_edge(edge);
     std::swap(edge.from_node_id, edge.to_node_id);
+    std::swap(edge.departure_gate_id, edge.arrival_gate_id);
     graph.add_edge(edge);
 }
 
@@ -172,8 +174,8 @@ Frontier::InitialState Frontier::prepare(const UniversePlan& plan, const Settlem
         pilot_model = define_spacecraft_model(*catalog, transport);
     }
     world.catalog = catalog;
-    auto& graph = world.universe.navigation_network.route_graph;
-    std::map<Id, Id> nodes;
+    auto& graph = world.universe.navigation_network;
+    std::map<Id, Id> nodes, gates;
     double round_trip = 0;
     for (const auto& link : links) {
         auto& system = *sites.at(link.system).system;
@@ -193,7 +195,8 @@ Frontier::InitialState Frontier::prepare(const UniversePlan& plan, const Settlem
         nodes[system.id] = node;
         graph.add_node({node, beacon.id});
         if (link.parent) {
-            connect(graph, nodes.at(link.parent), node, settings.build_gates ? allocate() : 0, link.distance);
+            // Сохраняем ID входной установки, станций и флота для прежних seed.
+            gates[system.id] = settings.build_gates ? allocate() : 0;
             round_trip += 2 * (std::max(1.0, link.distance) + transport.warp_drive.preparation_duration +
                 transport.warp_drive.opening_duration + transport.warp_drive.exit_duration +
                 transport.warp_drive.cooldown_duration);
@@ -239,6 +242,12 @@ Frontier::InitialState Frontier::prepare(const UniversePlan& plan, const Settlem
             world.observer_system.reset();
         }
         outpost.ships.push_back(ship);
+    }
+    // У домашнего узла нет входной линии. Выделяем ему установку после размещения флота.
+    if (links.size() > 1) gates[home.system_id] = settings.build_gates ? allocate() : 0;
+    for (const auto& link : links) {
+        if (link.parent) connect(graph, nodes.at(link.parent), nodes.at(link.system),
+            gates.at(link.parent), gates.at(link.system), link.distance);
     }
     return state;
 }

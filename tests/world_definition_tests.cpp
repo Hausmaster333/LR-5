@@ -268,13 +268,14 @@ void exit_at_physical_pair(double orbital_radius, bool blocked) {
     galaxy.star_systems.push_back(std::move(destination));
     d.circular_pair = sim::CircularPairDefinition{10,11,12,1e6,0.0,{},{}};
     d.beacon_placements.push_back({30,6});
-    auto& graph = d.universe.navigation_network.route_graph;
+    auto& graph = d.universe.navigation_network;
     graph.add_node({20,6});
     graph.add_node({21,13});
     sim::RouteEdge gate;
     gate.from_node_id = 20;
     gate.to_node_id = 21;
-    gate.gate_id = 22;
+    gate.departure_gate_id = 22;
+    gate.arrival_gate_id = 23;
     gate.estimated_time = .25;
     gate.type = sim::RouteEdgeType::Interstellar;
     gate.travel_use.energy_j = 12;

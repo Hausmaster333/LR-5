@@ -14,7 +14,7 @@ void require(bool result, const char* message) {
 
 void explicit_routes() {
     using namespace sim;
-    RouteGraph graph;
+    NavigationNetwork graph;
     graph.add_node({1, 1});
     graph.add_node({2, 2});
     const auto add = [&](double seconds, double fuel) {
@@ -109,13 +109,14 @@ void sum_and_invalidation() {
     require(!refused.success && refused.search.hierarchy_refusal == RouteRefusal::HierarchyUnpayable &&
             refused.search.expanded >= proof.abstract_expanded, "T27: reserve fallback preserves both causes/work");
 
-    const auto middle = std::find_if(graph.nodes().begin(), graph.nodes().end(), [&](const auto& node) {
+    const auto nodes = graph.nodes();
+    const auto middle = std::find_if(nodes.begin(), nodes.end(), [&](const auto& node) {
         return node.beacon_id != fixture.source && node.beacon_id != fixture.target;
     });
-    require(middle != graph.nodes().end(), "known hybrid fixture midpoint");
-    RouteGraph hybrid;
+    require(middle != nodes.end(), "known hybrid fixture midpoint");
+    NavigationNetwork hybrid;
     hybrid.add_node({1, fixture.source});
-    hybrid.add_node({2, middle->beacon_id});
+    hybrid.add_node({2, (*middle).beacon_id});
     hybrid.add_node({3, fixture.target});
     const auto add = [&](std::uint32_t from, std::uint32_t to, double seconds, double energy) {
         RouteEdge edge;
@@ -145,7 +146,7 @@ void sum_and_invalidation() {
 
     hybrid.clear();
     hybrid.add_node({1, fixture.source});
-    hybrid.add_node({2, middle->beacon_id});
+    hybrid.add_node({2, (*middle).beacon_id});
     hybrid.add_node({3, fixture.target});
     add(1, 2, 1e17, 0);
     add(2, 3, 1e17, 0);

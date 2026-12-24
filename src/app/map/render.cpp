@@ -487,7 +487,7 @@ void Application::draw_strategic_map() {
 }
 
 void Application::draw_universe_map() {
-    const sim::RouteGraph& graph = simulation_state.route_graph();
+    const sim::NavigationNetwork& graph = simulation_state.route_graph();
 
     for (const sim::RouteEdge& edge : graph.edges()) {
         if (!navigation_links_layer && !(game.frontier() && observer_mode == ObserverMode::Strategy)) continue;
@@ -579,7 +579,7 @@ void Application::draw_interstellar_map() {
     const sim::WorldGalaxy& galaxy = *selected_galaxy;
     const bool overview = game.frontier() && zoom < galaxy_map_zoom(galaxy) *
         (observer_mode == ObserverMode::Strategy ? 3.0 : 1.25);
-    const sim::RouteGraph& graph = simulation_state.route_graph();
+    const sim::NavigationNetwork& graph = simulation_state.route_graph();
 
     for (const sim::RouteEdge& edge : graph.edges()) {
         if (!navigation_links_layer && !(game.frontier() && observer_mode == ObserverMode::Strategy)) continue;
@@ -718,7 +718,7 @@ void Application::draw_system_map() {
     }
 
     const sim::WorldSystem& system = *map_system;
-    const sim::RouteGraph& graph = simulation_state.route_graph();
+    const sim::NavigationNetwork& graph = simulation_state.route_graph();
     std::vector<LabelCandidate> labels;
 
     for (const sim::CelestialRead& body : system.celestial_bodies) {

@@ -178,10 +178,10 @@ void Application::confirm_pending_route() {
     for (std::size_t index = 0; index < route.legs.size(); ++index) {
         if (route.implicit_at(index)) continue;
         const auto* edge = simulation_state.route_graph().find_edge(route.legs[index].edge);
-        if (edge && edge->open() && simulation_state.edge_access_for_ship(ship, *edge)) continue;
+        if (edge && simulation_state.passage_open(*edge) && simulation_state.edge_access_for_ship(ship, *edge)) continue;
         navigation_previous_route = route;
         navigation_refusal = !edge ? "Связь маршрута недоступна" :
-            !edge->open() ? "Переход закрыт" : "Нет допуска для этого корабля";
+            !simulation_state.passage_open(*edge) ? "Переход закрыт" : "Нет допуска для этого корабля";
         navigation_focus_beacon = pending_target_beacon;
         clear_route_preview();
         show_status(navigation_refusal);

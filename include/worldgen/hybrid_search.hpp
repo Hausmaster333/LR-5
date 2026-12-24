@@ -4,6 +4,7 @@
 #include "worldgen/free_warp.hpp"
 
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -29,16 +30,21 @@ struct HybridLeg {
 };
 
 class HybridNetwork {
+    public:
+        using NearbySystems = std::function<std::vector<std::uint32_t>(std::uint32_t, double)>;
     private:
         std::vector<WarpNode> nodes;
         std::map<spatial::Id, search::StateIndex> by_id;
         std::vector<std::vector<HybridLeg>> fixed;
         std::map<std::uint32_t, FreeWarpIndex> local;
         std::map<std::uint32_t, FreeWarpIndex> distant;
+        NearbySystems nearby;
+        std::map<std::uint32_t, std::vector<search::StateIndex>> ports;
 
     public:
-        HybridNetwork(std::vector<WarpNode> input, const std::vector<HybridLeg>& explicit_legs)
-            : nodes(std::move(input)), fixed(nodes.size()) {
+        HybridNetwork(std::vector<WarpNode> input, const std::vector<HybridLeg>& explicit_legs,
+            NearbySystems systems = {})
+            : nodes(std::move(input)), fixed(nodes.size()), nearby(std::move(systems)) {
             if (nodes.size() >= search::invalid_index) throw std::length_error("hybrid nodes");
             std::map<std::uint32_t, std::vector<WarpPoint>> local_points, global_points;
             for (search::StateIndex i = 0; i < nodes.size(); ++i) {
@@ -46,19 +52,22 @@ class HybridNetwork {
                 if (!by_id.emplace(node.id, i).second || !spatial::valid(node.local)
                     || !spatial::valid(node.interstellar)) throw std::invalid_argument("hybrid node");
                 local_points[node.system].push_back({{node.id, node.local}, node.system});
-                if (node.long_range_beacon)
-                    global_points[node.galaxy].push_back({{node.id, node.interstellar}, node.galaxy});
+                if (!node.long_range_beacon) continue;
+                if (nearby) ports[node.system].push_back(i);
+                else global_points[node.galaxy].push_back({{node.id, node.interstellar}, node.galaxy});
             }
             for (const auto& [scope, points] : local_points)
-                local.try_emplace(scope, WarpScale::Local, scope, points);
+                if (points.size() > 1) local.try_emplace(scope, WarpScale::Local, scope, points);
             for (const auto& [scope, points] : global_points)
                 distant.try_emplace(scope, WarpScale::Interstellar, scope, points);
-            for (const auto& leg : explicit_legs) {
-                if (!leg.edge || leg.implicit || !by_id.contains(leg.to) || !by_id.contains(leg.from)
-                    || !travel::valid_quantity(leg.quote.cost) || leg.quote.metrics.duration == 0)
-                    throw std::invalid_argument("hybrid explicit leg");
-                fixed[by_id.at(leg.from)].push_back(leg);
-            }
+            for (const auto& leg : explicit_legs) add_leg(leg);
+        }
+
+        void add_leg(const HybridLeg& leg) {
+            if (!leg.edge || leg.implicit || !by_id.contains(leg.to) || !by_id.contains(leg.from)
+                || !travel::valid_quantity(leg.quote.cost) || leg.quote.metrics.duration == 0)
+                throw std::invalid_argument("hybrid explicit leg");
+            fixed[by_id.at(leg.from)].push_back(leg);
         }
 
         struct Cursor {
@@ -94,9 +103,28 @@ class HybridNetwork {
                     for (const auto& leg : provider.candidates(origin, caps, available))
                         append({node.id, leg.arrival, std::nullopt, leg, leg.quote});
                 };
-                generate(network.local.at(node.system), {{node.id, node.local}, node.system}, profile.local);
-                if (node.long_range_beacon)
-                    generate(network.distant.at(node.galaxy), {{node.id, node.interstellar}, node.galaxy}, profile.interstellar);
+                if (auto it = network.local.find(node.system); it != network.local.end())
+                    generate(it->second, {{node.id, node.local}, node.system}, profile.local);
+                if (!node.long_range_beacon || profile.interstellar.range == 0) return result;
+                const WarpPoint origin{{node.id, node.interstellar}, node.galaxy};
+                if (!network.nearby) {
+                    generate(network.distant.at(node.galaxy), origin, profile.interstellar);
+                } else {
+                    // Индекс мира знает системы, но выбор портов остаётся в границах карты агента.
+                    std::vector<FreeWarpLeg> legs;
+                    for (auto system : network.nearby(node.system, profile.interstellar.range)) {
+                        const auto found = network.ports.find(system);
+                        if (found == network.ports.end()) continue;
+                        for (auto pos : found->second) {
+                            const auto& to = network.nodes[pos];
+                            const WarpPoint end{{to.id, to.interstellar}, to.galaxy};
+                            if (auto leg = quote_warp(WarpScale::Interstellar, origin, end,
+                                    profile.interstellar, available)) legs.push_back(*leg);
+                        }
+                    }
+                    std::ranges::sort(legs, {}, &FreeWarpLeg::arrival);
+                    for (const auto& leg : legs) append({node.id, leg.arrival, std::nullopt, leg, leg.quote});
+                }
                 return result;
             }
         };

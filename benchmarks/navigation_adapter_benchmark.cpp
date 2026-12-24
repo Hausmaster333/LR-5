@@ -1,5 +1,6 @@
 #include "scenarios/lr5.hpp"
 #include <sim/simulation.hpp>
+#include <sim/agents/agent_simulation.hpp>
 #include <sim/navigation/hierarchical_navigation.hpp>
 #include <worldgen/world.hpp>
 
@@ -9,6 +10,39 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+
+namespace sim {
+
+// Доступ к той же карте, которую строит планировщик ИИ.
+struct AgentRouteTestAccess {
+    static double measure_chart(Simulation& world, AgentSimulation& controller,
+        std::uint32_t actor, std::uint32_t from, std::uint32_t to, bool local) {
+        auto mission = controller.missions.at(actor);
+        mission.assignment.task.local_charts = local;
+        auto& policies = mission.knowledge.known_edge_policy;
+        policies.clear();
+        auto agent = *controller.runtime.agents().find(actor);
+        const auto start = world.route_graph().find_node_by_beacon(from)->id;
+        for (const auto& edge : world.route_graph().edges()) {
+            if (local && edge.from_node_id != start) continue;
+            agent.navigation.publish_edge(edge.id);
+            policies.emplace(edge.id.value, std::pair{true, edge.risk});
+        }
+        const agents::AgentRead reader = agent;
+        const auto before = std::chrono::steady_clock::now();
+        for (unsigned i = 0; i < 10; ++i) {
+            const auto view = controller.knowledge_graph(reader, true);
+            const auto route = world.preview_known_routes_for_ship(actor, from, to, view,
+                {24000, 1e9}, RouteCostMode::Fast, {}, 1);
+            if (!route.success || route.routes.front().legs.size() != 1 ||
+                route.routes.front().legs.front().quote.metrics.duration != travel::ticks_per_second)
+                throw std::runtime_error("agent chart route changed");
+        }
+        return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - before).count() / 10;
+    }
+};
+
+} // namespace sim
 
 namespace {
 
@@ -112,6 +146,21 @@ void measure(std::uint32_t count, unsigned repeat) {
     const auto lookup_us = elapsed_us(lookup_start);
     sample("lookup_pass", {lookup_us, checksum, world.route_graph().edges().size(), 0, false},
         world.route_graph().edges().size() * 3);
+    const travel::Resources budget{1e15, 1e15};
+    const auto prepare = Clock::now();
+    const auto chart = world.live_navigation_for_ship(ship);
+    const auto prepared = Clock::now();
+    const auto direct = world.preview_known_routes_for_ship(ship, first, second, chart, budget,
+        sim::RouteCostMode::Balanced, {}, 1);
+    const auto search_us = elapsed_us(prepared);
+    if (!direct.success) throw std::runtime_error("short route");
+    sample("prepare", {std::chrono::duration<double, std::micro>(prepared - prepare).count(), 0, 0, 0, false});
+    sample("direct", {search_us, direct.routes.front().legs.front().edge.value, 1, 0, false});
+    const auto hybrid_start = Clock::now();
+    const auto hybrid = world.preview_known_hybrid_for_ship(ship, first, second, chart, budget,
+        {{}, {1.1, 0.1, 1}}, {});
+    if (!hybrid.success) throw std::runtime_error("hybrid route");
+    sample("hybrid", {elapsed_us(hybrid_start), hybrid.routes.front().legs.front().edge.value, 1, 0, false});
     sim::HierarchicalNavigation hierarchy;
     const auto cold = preview(world, hierarchy, ship, first, last);
     const auto warm = preview(world, hierarchy, ship, first, last);
@@ -138,6 +187,16 @@ void measure(std::uint32_t count, unsigned repeat) {
     const auto revised = preview(world, hierarchy, ship, first, last);
     sample("revised", revised);
     if (revised.duration != switching.duration) throw std::runtime_error("revision bypass differs");
+
+    // Устаревшие сведения о закрытой линии допустимы до следующего наблюдения.
+    const auto actor = world.add_civilian_coaster(systems.front().system_id, 2.5e9, 0);
+    sim::AgentSimulation controller(world);
+    if (!controller.assign(actor, {1, agents::Role::Scout, 0, {second}}, first))
+        throw std::runtime_error("scout assignment");
+    for (bool local : {false, true}) {
+        const auto us = sim::AgentRouteTestAccess::measure_chart(world, controller, actor, first, second, local);
+        sample(local ? "agent_local" : "agent_full", {us, travel::ticks_per_second, 1, 0, false});
+    }
 }
 
 } // namespace

@@ -43,7 +43,7 @@ void Simulation::set_edge_policy(graph::EdgeId edge, factions::AccessRule rule) 
 
 void Simulation::set_gate_policy(std::uint32_t gate, factions::AccessRule rule) {
     const auto entity = world_entities().resolve(gate);
-    if (world_entities().try_get<GateEndpoints>(entity)) set_facility_access(world_entities(), entity, rule);
+    if (world_entities().try_get<GateInstallation>(entity)) set_facility_access(world_entities(), entity, rule);
 }
 
 void Simulation::set_station_policy(std::uint32_t station, factions::AccessRule rule) {
@@ -60,10 +60,8 @@ std::optional<factions::FactionId> Simulation::ship_faction(std::uint32_t ship) 
     return member ? std::optional{member->id} : std::nullopt;
 }
 
-std::optional<factions::FactionId> Simulation::gate_owner(const RouteEdge& edge) const {
-    const auto exact = edge_policies.find(edge.id.value);
-    if (exact != edge_policies.end() && exact->second.owner) return exact->second.owner;
-    return facility_access(world_entities(), edge.gate_id).owner;
+std::optional<factions::FactionId> Simulation::gate_owner(std::uint32_t gate) const {
+    return facility_access(world_entities(), gate).owner;
 }
 
 std::optional<factions::FactionId> Simulation::system_controller(std::uint32_t system) const {
@@ -77,9 +75,11 @@ bool Simulation::edge_access_for_ship(std::uint32_t ship, const RouteEdge& edge)
     const auto exact = edge_policies.find(edge.id.value);
     if (!factions::allows(exact == edge_policies.end() ? factions::AccessRule{factions::AccessPolicy::PublicAccess, std::nullopt} : exact->second,
         actor, ship, {factions::ObjectKind::Edge, edge.id.value}, faction_diplomacy, passage_permits)) return false;
-    if (!edge.gate_id) return true;
-    return factions::allows(facility_access(world_entities(), edge.gate_id),
-        actor, ship, {factions::ObjectKind::Gate, edge.gate_id}, faction_diplomacy, passage_permits);
+    if (!edge.departure_gate_id) return true;
+    for (const auto gate : {edge.departure_gate_id, edge.arrival_gate_id})
+        if (!factions::allows(facility_access(world_entities(), gate),
+            actor, ship, {factions::ObjectKind::Gate, gate}, faction_diplomacy, passage_permits)) return false;
+    return true;
 }
 
 bool Simulation::station_access_for_ship(std::uint32_t ship, std::uint32_t station) const {
@@ -90,12 +90,18 @@ bool Simulation::station_access_for_ship(std::uint32_t ship, std::uint32_t stati
 }
 
 double Simulation::edge_risk_for_ship(std::uint32_t ship, const RouteEdge& edge) const {
+    return adjusted_risk(ship, edge, passage_integrity(edge));
+}
+
+double Simulation::adjusted_risk(std::uint32_t ship, const RouteEdge& edge, double integrity) const {
+    const auto risk = edge.hazard() + (1 - integrity);
+    if (system_controllers.empty()) return risk;
     const auto* node = route_graph().find_node(edge.to_node_id);
     const auto* system = node ? find_star_system_for_beacon(node->beacon_id) : nullptr;
-    if (!system) return edge.hazard();
+    if (!system) return risk;
     const auto found = system_controllers.find(system->id);
-    if (found == system_controllers.end()) return edge.hazard();
-    return factions::hazard({edge.hazard(), 0.0, 1.0}, ship_faction(ship), found->second, faction_diplomacy);
+    if (found == system_controllers.end()) return risk;
+    return factions::hazard({risk, 0.0, 1.0}, ship_faction(ship), found->second, faction_diplomacy);
 }
 
 factions::InfluenceField Simulation::faction_influence(
@@ -106,23 +112,27 @@ factions::InfluenceField Simulation::faction_influence(
     std::vector<factions::InfluenceEdge> edges;
     edges.reserve(route_graph().edges().size());
     for (const auto& edge : route_graph().edges()) {
-        const auto rule = facility_access(world_entities(), edge.gate_id);
+        const auto rule = facility_access(world_entities(), edge.departure_gate_id);
         const auto exact = edge_policies.find(edge.id.value);
-        const bool closed = (edge.gate_id && rule.policy == factions::AccessPolicy::Closed) ||
+        const bool closed = (edge.departure_gate_id && (rule.policy == factions::AccessPolicy::Closed ||
+            facility_access(world_entities(), edge.arrival_gate_id).policy == factions::AccessPolicy::Closed)) ||
             (exact != edge_policies.end() && exact->second.policy == factions::AccessPolicy::Closed);
         const double seconds = edge.estimated_time;
         edges.push_back({index.at(edge.from_node_id), index.at(edge.to_node_id), seconds,
-            edge.available && edge.access_allowed && !closed && route_edge_available(edge)});
+            passage_open(edge) && edge.access_allowed && !closed && route_beacons_available(edge)});
     }
     return factions::compute_influence(index.size(), edges, sources, lambda);
 }
 
-RouteGraph Simulation::live_navigation_for_ship(std::uint32_t ship) const {
-    auto snapshot = route_graph();
-    for (const auto& edge : route_graph().edges()) {
-        snapshot.set_edge_snapshot(edge.id, edge.open(), edge_access_for_ship(ship, edge),
-            edge_risk_for_ship(ship, edge));
-    }
+NavigationView Simulation::live_navigation_for_ship(std::uint32_t ship) const & {
+    NavigationView snapshot(route_graph());
+    snapshot.evaluate = [this, ship](const RouteEdge& edge, travel::Link& link) {
+        const auto integrity = passage_integrity(edge);
+        link.open = edge.available && integrity > 0;
+        link.allowed = edge_access_for_ship(ship, edge);
+        link.metrics.hazard = adjusted_risk(ship, edge, integrity);
+        return true;
+    };
     return snapshot;
 }
 

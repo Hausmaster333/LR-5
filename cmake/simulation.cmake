@@ -20,7 +20,7 @@ add_library(sim_core STATIC
     src/sim/navigation/hierarchical_navigation.cpp
     src/sim/navigation/hierarchical_preview.cpp
     src/sim/navigation/hybrid_routes.cpp
-    src/sim/navigation/route_graph.cpp
+    src/sim/navigation/navigation_network.cpp
     src/sim/navigation/route_planner.cpp
     src/sim/navigation/warp.cpp
     src/sim/physics/collision_geometry.cpp

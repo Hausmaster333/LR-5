@@ -34,11 +34,10 @@ struct LocalOrbit {
     Orbit elements;
 };
 
-struct GateEndpoints {
+struct GateInstallation {
     using SnapshotStorage = void;
 
-    ecs::Entity first;
-    ecs::Entity second;
+    double integrity{1};
 };
 
 struct ParentBodyId {

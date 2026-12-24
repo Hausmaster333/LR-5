@@ -1,7 +1,7 @@
 #pragma once
 
 #include "sim/navigation/route.hpp"
-#include "sim/navigation/route_graph.hpp"
+#include "sim/navigation/navigation_network.hpp"
 #include "search/types.hpp"
 #include <functional>
 #include <limits>
@@ -49,13 +49,13 @@ struct RoutePreviewResult {
 class RoutePlanner {
 public:
     Route find_route(
-        const RouteGraph& graph,
+        const NavigationNetwork& graph,
         std::uint32_t start_node_id,
         std::uint32_t target_node_id
     ) const;
 
     std::vector<Route> find_routes(
-        const RouteGraph& graph,
+        const NavigationView& view,
         std::uint32_t start_node_id,
         std::uint32_t target_node_id,
         RouteCostMode mode = RouteCostMode::Balanced,

@@ -13,8 +13,8 @@ const WorldSystem& Simulation::active_star_system() const {
     throw std::logic_error("Активная звёздная система не найдена");
 }
 
-const RouteGraph& Simulation::route_graph() const {
-    return universe_state.navigation_network.route_graph;
+const NavigationNetwork& Simulation::route_graph() const {
+    return universe_state.navigation_network;
 }
 
 const Route* Simulation::active_route() const {
@@ -48,13 +48,13 @@ Simulation::WorldLookup Simulation::build_world_lookup(const WorldUniverse& univ
             }
         }
     }
-    const auto& graph = universe.navigation_network.route_graph;
+    const auto& graph = universe.navigation_network;
     for (const auto& node : graph.nodes()) {
         if (!lookup.beacons.contains(node.beacon_id)) {
             throw std::invalid_argument("world: route node refers to an unknown beacon");
         }
     }
-    std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> gate_ends;
+    std::unordered_map<std::uint32_t, std::uint32_t> gate_sites;
     for (const auto& edge : graph.edges()) {
         const auto* from = graph.find_node(edge.from_node_id);
         const auto* to = graph.find_node(edge.to_node_id);
@@ -73,43 +73,65 @@ Simulation::WorldLookup Simulation::build_world_lookup(const WorldUniverse& univ
             (edge.type != RouteEdgeType::Intergalactic && edge.type != RouteEdgeType::Interstellar && !same_system)) {
             throw std::invalid_argument("world: route edge scale disagrees with beacon systems");
         }
-        if (edge.gate_id != 0) {
-            const auto ends = std::pair{std::min(from->id, to->id), std::max(from->id, to->id)};
-            const auto [gate, new_gate] = gate_ends.try_emplace(edge.gate_id, ends);
-            if (!new_gate && gate->second != ends) {
-                throw std::invalid_argument("world: conflicting endpoints for a shared gate ID");
-            }
+        if (edge.departure_gate_id != 0) {
+            const auto check_site = [&](std::uint32_t gate, std::uint32_t node) {
+                const auto [it, added] = gate_sites.try_emplace(gate, node);
+                if (!added && it->second != node)
+                    throw std::invalid_argument("world: gate assigned to two locations");
+            };
+            check_site(edge.departure_gate_id, from->id);
+            check_site(edge.arrival_gate_id, to->id);
         }
     }
     return lookup;
 }
 
-void Simulation::register_gates(const RouteGraph& graph) {
-    for (const auto& edge : graph.edges()) {
-        if (!edge.gate_id) continue;
-        const auto existing = world_entities().resolve(edge.gate_id);
+void Simulation::register_gates(const NavigationNetwork& graph) {
+    auto& world = world_entities();
+    const auto install = [&](std::uint32_t id, std::uint32_t node) {
+        const auto anchor = world.resolve(graph.find_node(node)->beacon_id);
+        const auto existing = world.resolve(id);
         if (existing != ecs::null_entity) {
-            if (!world_entities().try_get<GateEndpoints>(existing))
-                throw std::invalid_argument("world: gate ID conflicts with a physical object");
-            continue;
+            if (!world.try_get<GateInstallation>(existing))
+                throw std::invalid_argument("world: gate ID conflicts with another object");
+            return;
         }
-        const auto first = world_entities().resolve(graph.find_node(edge.from_node_id)->beacon_id);
-        const auto second = world_entities().resolve(graph.find_node(edge.to_node_id)->beacon_id);
-        const auto gate = world_entities().create(edge.gate_id);
-        world_entities().emplace<Location>(gate, Location{Contained{first}});
-        world_entities().emplace<GateEndpoints>(gate, GateEndpoints{first, second});
+        // Маяк задаёт положение установки. Соединения связывают сами установки.
+        const auto gate = world.create(id);
+        world.emplace<Location>(gate, Location{Contained{anchor}});
+        world.emplace<GateInstallation>(gate);
+    };
+    for (const auto& edge : graph.edges()) {
+        if (!edge.departure_gate_id) continue;
+        install(edge.departure_gate_id, edge.from_node_id);
+        install(edge.arrival_gate_id, edge.to_node_id);
     }
 }
 
-bool Simulation::gate_connects(std::uint32_t gate, std::uint32_t from, std::uint32_t to) const {
-    if (!gate) return true;
+bool Simulation::set_gate_integrity(std::uint32_t gate, double integrity) {
+    if (!(integrity >= 0 && integrity <= 1)) return false;
+    auto& world = world_entities();
+    auto* installation = world.try_get<GateInstallation>(world.resolve(gate));
+    if (!installation) return false;
+    if (installation->integrity != integrity) {
+        installation->integrity = integrity;
+        ++universe_state.navigation_network.graph_revision;
+    }
+    return true;
+}
+
+double Simulation::passage_integrity(const RouteEdge& edge) const {
+    if (!edge.departure_gate_id) return 1;
     const auto& world = world_entities();
-    const auto* endpoints = world.try_get<GateEndpoints>(world.resolve(gate));
-    if (!endpoints) return false;
-    const auto first = world.resolve(from);
-    const auto second = world.resolve(to);
-    return (endpoints->first == first && endpoints->second == second) ||
-        (endpoints->first == second && endpoints->second == first);
+    const auto integrity = [&](std::uint32_t gate) {
+        const auto* installation = world.try_get<GateInstallation>(world.resolve(gate));
+        return installation ? installation->integrity : 0.0;
+    };
+    return std::min(integrity(edge.departure_gate_id), integrity(edge.arrival_gate_id));
+}
+
+bool Simulation::passage_open(const RouteEdge& edge) const {
+    return edge.available && passage_integrity(edge) > 0;
 }
 
 void WorldData::OrbitSchedule::initialize(const WorldUniverse& universe, const WorldLookup& lookup,
@@ -235,7 +257,7 @@ const BeaconRead* Simulation::find_nearest_beacon(
 }
 
 const RouteNode* Simulation::route_node_for_beacon(std::uint32_t beacon_id) const {
-    return universe_state.navigation_network.route_graph.find_node_by_beacon(beacon_id);
+    return universe_state.navigation_network.find_node_by_beacon(beacon_id);
 }
 
 bool Simulation::route_is_valid(const Route& route) const {

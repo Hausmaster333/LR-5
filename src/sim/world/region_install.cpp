@@ -30,7 +30,7 @@ std::vector<Simulation::GeneratedSystemRef> Simulation::install_generated_region
     WorldUniverse next(world_entities(), universe_state);
     auto serial = next_entity_id;
     const auto allocate_id = [&] { return claim_entity_id(serial); };
-    auto& graph = next.navigation_network.route_graph;
+    auto& graph = next.navigation_network;
     std::vector<GeneratedSystemRef> result;
     std::map<std::uint32_t, std::size_t> galleries;
     std::map<spatial::Id, std::uint32_t> nodes;
@@ -86,6 +86,12 @@ std::vector<Simulation::GeneratedSystemRef> Simulation::install_generated_region
         result.push_back({item.location.id, system.id, beacon.id});
         next.galaxies[galleries.at(item.galaxy)].star_systems.emplace_back(world_entities(), std::move(system));
     }
+    std::map<std::uint32_t, std::uint32_t> installations;
+    const auto gate_at = [&](std::uint32_t node) {
+        auto [it, added] = installations.try_emplace(node);
+        if (added) it->second = allocate_id();
+        return it->second;
+    };
     for (const auto& link : region.connections) {
         if (source_galaxies.at(link.a) != source_galaxies.at(link.b)) {
             throw std::invalid_argument("generated connection crosses galaxies without an explicit entry");
@@ -98,18 +104,21 @@ std::vector<Simulation::GeneratedSystemRef> Simulation::install_generated_region
         if (!travel::valid_quantity(edge.distance) || !travel::valid_quantity(edge.estimated_time)) {
             throw std::invalid_argument("generated connection exceeds time or distance range");
         }
-        edge.gate_id = allocate_id();
         edge.type = RouteEdgeType::Interstellar;
         edge.available = link.enabled;
         edge.name = "Generated gate";
         if (link.a_to_b) {
             edge.from_node_id = nodes.at(link.a);
             edge.to_node_id = nodes.at(link.b);
+            edge.departure_gate_id = gate_at(edge.from_node_id);
+            edge.arrival_gate_id = gate_at(edge.to_node_id);
             graph.add_edge(edge);
         }
         if (link.b_to_a) {
             edge.from_node_id = nodes.at(link.b);
             edge.to_node_id = nodes.at(link.a);
+            edge.departure_gate_id = gate_at(edge.from_node_id);
+            edge.arrival_gate_id = gate_at(edge.to_node_id);
             graph.add_edge(edge);
         }
     }
@@ -132,12 +141,14 @@ std::vector<Simulation::GeneratedSystemRef> Simulation::install_generated_region
         gate.distance = entry.distance_ly * constants::light_year;
         gate.risk = entry.risk;
         gate.travel_use = entry.use;
-        gate.gate_id = allocate_id();
+        gate.departure_gate_id = gate_at(gate.from_node_id);
+        gate.arrival_gate_id = gate_at(gate.to_node_id);
         gate.type = RouteEdgeType::Intergalactic;
         gate.name = "Generated region entry " + std::to_string(entry.target_galaxy);
         graph.add_edge(gate);
         if (entry.reverse) {
             std::swap(gate.from_node_id, gate.to_node_id);
+            std::swap(gate.departure_gate_id, gate.arrival_gate_id);
             graph.add_edge(gate);
         }
     }

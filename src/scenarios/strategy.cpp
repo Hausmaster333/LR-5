@@ -50,7 +50,7 @@ StrategyScenario create_strategy_scenario(Simulation& world, AgentSimulation& ag
     const auto* from = world.route_graph().find_node_by_beacon(source);
     const auto* to = world.route_graph().find_node_by_beacon(destination);
     for (const auto& edge : world.route_graph().edges()) {
-        if (edge.from_node_id == from->id && edge.to_node_id == to->id && edge.gate_id) {
+        if (edge.from_node_id == from->id && edge.to_node_id == to->id && edge.departure_gate_id) {
             return {ship, scout, source, relay, destination, edge.id};
         }
     }

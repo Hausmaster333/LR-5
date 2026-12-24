@@ -160,7 +160,7 @@ class Simulation : private WorldState {
         std::vector<std::uint32_t> nearby_systems(std::uint32_t source, double range_ly) const;
         const WorldSystem& active_star_system() const;
         std::uint32_t active_star_system_id_value() const { return active_star_system_id; }
-        const RouteGraph& route_graph() const;
+        const NavigationNetwork& route_graph() const;
         struct GeneratedSystemRef {
             spatial::Id source_id;
             std::uint32_t system_id;
@@ -170,6 +170,10 @@ class Simulation : private WorldState {
             GeneratedRegionProfile profile = {}, std::span<const GeneratedRegionEntry> entries = {});
         RoutePreviewResult preview_free_warp(std::uint32_t target, worldgen::FreeWarpProfile profile) const;
         RoutePreviewResult preview_hybrid_warp(std::uint32_t target, worldgen::HybridProfile profile) const;
+        NavigationView live_navigation_for_ship(std::uint32_t ship) const &;
+        NavigationView live_navigation_for_ship(std::uint32_t ship) const && = delete;
+        bool set_gate_integrity(std::uint32_t gate, double integrity);
+        bool passage_open(const RouteEdge& edge) const;
         bool set_warp_conditions(graph::EdgeId id, WarpConditions conditions);
         bool set_warp_edge_status(graph::EdgeId id, bool open, bool allowed);
         bool cancel_warp_route();
@@ -190,14 +194,14 @@ class Simulation : private WorldState {
             bool automatic_replan = true);
         RoutePreviewResult preview_known_routes_for_ship(
             std::uint32_t ship_id, std::uint32_t source_beacon_id, std::uint32_t target_beacon_id,
-            const RouteGraph& known, travel::Resources resources,
+            const NavigationView& known, travel::Resources resources,
             RouteCostMode mode = RouteCostMode::Balanced, search::SearchLimits limits = {},
             std::size_t maximum_routes = 3, bool conservative = false
         ) const;
 
         RoutePreviewResult preview_known_hybrid_for_ship(
             std::uint32_t ship_id, std::uint32_t from, std::uint32_t to,
-            const RouteGraph& known, travel::Resources resources,
+            const NavigationView& known, travel::Resources resources,
             worldgen::HybridProfile profile, search::SearchLimits limits
         ) const;
 
@@ -212,7 +216,7 @@ class Simulation : private WorldState {
         void set_gate_policy(std::uint32_t gate, factions::AccessRule rule);
         void set_station_policy(std::uint32_t station, factions::AccessRule rule);
         void set_system_controller(std::uint32_t system, factions::FactionId faction);
-        std::optional<factions::FactionId> gate_owner(const RouteEdge& edge) const;
+        std::optional<factions::FactionId> gate_owner(std::uint32_t gate) const;
         std::optional<factions::FactionId> system_controller(std::uint32_t system) const;
         bool edge_access_for_ship(std::uint32_t ship, const RouteEdge& edge) const;
         bool station_access_for_ship(std::uint32_t ship, std::uint32_t station) const;
@@ -228,7 +232,6 @@ class Simulation : private WorldState {
         friend class WorldAgentStore;
 
 
-        RouteGraph live_navigation_for_ship(std::uint32_t ship) const;
 
         // Ограничивает длину вектора без изменения его направления
         static Vec2 limited(const Vec2& value, double maximum_length);
@@ -415,12 +418,13 @@ class Simulation : private WorldState {
         bool route_is_valid(const Route& route) const;
         RoutePreviewResult plan_hybrid_warp(const FlightRead& ship, std::uint32_t from,
             std::uint32_t to, worldgen::HybridProfile profile,
-            const RouteGraph* knowledge = nullptr, std::optional<travel::Resources> available = {},
+            const NavigationView* knowledge = nullptr, std::optional<travel::Resources> available = {},
             search::SearchLimits limits = {.max_expansions = 20000}) const;
         std::optional<worldgen::FreeWarpLeg> free_warp_quote(
             const FlightRead& ship, std::uint32_t from, std::uint32_t to, worldgen::FreeWarpProfile profile,
             std::optional<travel::Resources> available = {}) const;
-        bool route_edge_available(const RouteEdge& edge) const;
+        double adjusted_risk(std::uint32_t ship, const RouteEdge& edge, double integrity) const;
+        bool route_beacons_available(const RouteEdge& edge) const;
         void validate_world() const;
         struct WarpAdmission {
             WarpIssue issue{WarpIssue::None};
@@ -452,8 +456,8 @@ class Simulation : private WorldState {
         void update_isolated_coast_owners(double time_step);
         void step_isolated_coast(std::uint32_t system, BodyView<false> body, PreviousTransform& previous,
             double time_step);
-        void register_gates(const RouteGraph& graph);
-        bool gate_connects(std::uint32_t gate, std::uint32_t from, std::uint32_t to) const;
+        void register_gates(const NavigationNetwork& graph);
+        double passage_integrity(const RouteEdge& edge) const;
         static WorldLookup build_world_lookup(const WorldUniverse& universe);
         const WorldSystem& system_at(SystemPosition position) const;
 

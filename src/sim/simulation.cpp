@@ -580,9 +580,8 @@ void Simulation::validate_world() const {
 
     std::unordered_set<std::uint32_t> gates;
     for (const auto& edge : route_graph().edges()) {
-        if (edge.gate_id != 0 && gates.insert(edge.gate_id).second) {
-            require_unique_id(edge.gate_id, "gate");
-        }
+        for (auto gate : {edge.departure_gate_id, edge.arrival_gate_id})
+            if (gate && gates.insert(gate).second) require_unique_id(gate, "gate");
     }
 
     if (!find_star_system(active_star_system_id)

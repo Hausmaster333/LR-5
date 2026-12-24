@@ -19,6 +19,82 @@ struct AgentRouteTestAccess {
                 return id;
         throw std::runtime_error("no arc");
     }
+    static void hub_and_charts() {
+        using graph_tests::expect;
+        GateFixture f;
+        auto& world = f.world;
+        const auto ship = f.add(0);
+        const auto& network = world.route_graph();
+        const auto& ab = *network.find_edge(arc(f, 0, 1));
+        const auto& ba = *network.find_edge(arc(f, 1, 0));
+        const auto& ac = *network.find_edge(arc(f, 0, 2));
+        const auto& bc = *network.find_edge(arc(f, 1, 2));
+        const auto hub = ab.departure_gate_id;
+        const auto terminal = ab.arrival_gate_id;
+        expect(hub && terminal && hub != terminal && hub == ac.departure_gate_id &&
+            terminal == ba.departure_gate_id && hub == ba.arrival_gate_id &&
+            hub != f.systems[0].beacon_id && terminal != f.systems[1].beacon_id, "two gates, one hub");
+        const auto topology = network.topology_revision();
+        auto copy = world;
+        expect(!world.set_gate_integrity(hub, -1) && !world.set_gate_integrity(f.systems[0].beacon_id, 0),
+            "gate identity and range");
+        expect(world.set_warp_edge_status(ab.id, false, true) && !world.passage_open(ab) &&
+            world.passage_open(ba) && world.passage_open(ac), "directed outage");
+        expect(world.set_warp_edge_status(ab.id, true, true) && world.set_gate_integrity(hub, 0) &&
+            !world.passage_open(ab) && !world.passage_open(ba) && !world.passage_open(ac) &&
+            world.passage_open(bc) && copy.passage_open(*copy.route_graph().find_edge(ab.id)),
+            "hub outage affects incident routes only and preserves world copies");
+        expect(world.set_gate_integrity(terminal, 0) && world.set_gate_integrity(hub, 1) &&
+            !world.passage_open(ab) && world.passage_open(ac) && !world.passage_open(bc),
+            "repair does not restore another installation");
+        expect(world.set_gate_integrity(terminal, 1) && topology == network.topology_revision(),
+            "maintenance leaves topology intact");
+        world.set_gate_policy(terminal, {factions::AccessPolicy::Closed, {}});
+        expect(!world.edge_access_for_ship(ship, ab) && !world.edge_access_for_ship(ship, ba) &&
+            world.edge_access_for_ship(ship, ac), "both terminals authorize passage");
+
+        const auto from = f.systems[0].beacon_id;
+        const auto to = f.systems[2].beacon_id;
+        const auto query = [&](const NavigationView& chart) {
+            return world.preview_known_routes_for_ship(ship, from, to, chart, {24000, 1e9});
+        };
+        // Сравниваем ленивый допуск с материализованной картой при всех комбинациях отказа.
+        world.set_gate_policy(terminal, {factions::AccessPolicy::PublicAccess, {}});
+        for (unsigned mask = 0; mask < 8; ++mask) {
+            unsigned bit = 1;
+            for (auto gate : {hub, terminal, ac.arrival_gate_id}) {
+                world.set_gate_integrity(gate, mask & bit ? 0 : 0.75);
+                bit <<= 1;
+            }
+            auto materialized = network;
+            for (const auto& edge : network.edges())
+                materialized.set_edge_snapshot(edge.id, world.passage_open(edge),
+                    world.edge_access_for_ship(ship, edge), world.edge_risk_for_ship(ship, edge));
+            const auto expected = query(materialized);
+            const auto actual = query(world.live_navigation_for_ship(ship));
+            expect(expected.success == actual.success && expected.routes.size() == actual.routes.size() &&
+                expected.search.status == actual.search.status, "chart feasibility");
+            for (std::size_t i = 0; i < actual.routes.size(); ++i) {
+                const auto& a = actual.routes[i];
+                const auto& b = expected.routes[i];
+                expect(a.total_cost == b.total_cost && a.legs.size() == b.legs.size(), "chart cost");
+                for (std::size_t j = 0; j < a.legs.size(); ++j)
+                    expect(a.legs[j].edge == b.legs[j].edge, "same ordered EdgeIds");
+            }
+        }
+        // Общий KD-индекс не должен открывать неизвестный промежуточный порт.
+        NavigationView limited(network);
+        limited.visible_nodes.emplace().insert({ab.from_node_id, ac.to_node_id});
+        limited.evaluate = [](const auto&, auto&) { return false; };
+        const auto hidden = world.preview_known_hybrid_for_ship(ship, from, to, limited,
+            {24000, 1e9}, {{}, {6, 1, 1}}, {});
+        expect(!hidden.success, "hybrid search respects partial chart");
+        limited.visible_nodes->insert(ab.to_node_id);
+        const auto visible = world.preview_known_hybrid_for_ship(ship, from, to, limited,
+            {24000, 1e9}, {{}, {6, 1, 1}}, {});
+        expect(visible.success && visible.routes.front().legs.size() == 2, "visible intermediate port");
+    }
+
     static void knowledge_and_budget() {
         using graph_tests::expect;
         GateFixture f;
@@ -49,12 +125,12 @@ struct AgentRouteTestAccess {
             const auto actual = w.live_navigation_for_ship(ship_id);
             s.revision = w.route_graph().revision();
             s.context = context;
-            for (const auto &n : actual.nodes())
+            for (const auto &n : actual.network.nodes())
                 s.nodes.push_back({n.id, w.find_star_system_for_beacon(n.beacon_id)->id});
-            for (const auto &e : actual.edges())
-                if (e.available && e.access_allowed) {
+            for (const auto &e : actual.network.edges())
+                if (actual.link(e)->open && actual.link(e)->allowed) {
                     const auto quote = travel::TravelModel::estimate(
-                        sim::travel_link(e), sim::travel_profile(sim::RouteCostMode::EarliestArrival));
+                        *actual.link(e), sim::travel_profile(sim::RouteCostMode::EarliestArrival));
                     if (quote)
                         s.edges.push_back(
                             {e.id, e.from_node_id, e.to_node_id, static_cast<double>(quote->metrics.duration)});
@@ -103,7 +179,7 @@ struct AgentRouteTestAccess {
         controller.observe(one, 1);
         expect(one.navigation.known(edge, 1, 360).last_status == agents::GateStatus::Closed &&
                    one.navigation.known(remote, 1, 360).last_status != agents::GateStatus::Closed &&
-                   controller.knowledge_graph(two, true).find_edge(edge)->available,
+                   controller.knowledge_graph(two, true).link(*w.route_graph().find_edge(edge))->open,
                "T39 only actor's urgent subscription observed");
         expect(w.set_warp_edge_status(remote, true, true), "T12 allow real detour");
         controller.apply_events(2);
@@ -178,6 +254,7 @@ struct AgentRouteTestAccess {
 } // namespace sim
 int main(int argc, char **argv) {
     return graph_tests::run([&] {
+        if (argc == 1) sim::AgentRouteTestAccess::hub_and_charts();
         if (argc == 1 || std::string(argv[1]) == "12-39")
             sim::AgentRouteTestAccess::knowledge_and_budget();
         if (argc == 1 || std::string(argv[1]) == "27")

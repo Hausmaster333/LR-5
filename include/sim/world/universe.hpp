@@ -1,16 +1,12 @@
 #pragma once
 
 #include "sim/world/star_system.hpp"
-#include "sim/navigation/route_graph.hpp"
+#include "sim/navigation/navigation_network.hpp"
 #include <vector>
 #include <string>
 #include <cstdint>
 
 namespace sim {
-
-struct NavigationNetwork {
-    RouteGraph route_graph;
-};
 
 struct Galaxy {
     std::uint32_t id{0};

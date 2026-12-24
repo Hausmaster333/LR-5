@@ -14,8 +14,8 @@ namespace sim {
 travel::Link travel_link(const RouteEdge& edge) {
     const auto duration = travel::duration_ticks(edge.estimated_time);
     return {
-        edge.gate_id ? travel::Passage::Gate : travel::Passage::Corridor,
-        edge.gate_id, edge.open(), edge.access_allowed,
+        edge.departure_gate_id ? travel::Passage::Gate : travel::Passage::Corridor,
+        edge.departure_gate_id, edge.available, edge.access_allowed,
         {duration.value_or(0), edge.travel_use, edge.hazard()},
         !duration && std::isfinite(edge.estimated_time) && edge.estimated_time > 0.0
     };
@@ -26,57 +26,72 @@ travel::Profile travel_profile(RouteCostMode mode) {
     return {1.0, 0.0, 0.0, mode == RouteCostMode::Fast ? 3.0 : mode == RouteCostMode::Safe ? 160.0 : 90.0};
 }
 
-void RouteGraph::clear() {
-    route_nodes.clear();
+// Полная независимая копия нужна при публикации региона и копировании мира.
+NavigationNetwork::NavigationNetwork(const NavigationNetwork& other) {
+    for (const auto& node : other.nodes()) add_node(node);
+    for (const auto& edge : other.edges()) {
+        next_edge_id = edge.id.value;
+        add_edge(edge);
+    }
+    next_edge_id = other.next_edge_id;
+    graph_revision = other.graph_revision;
+    topology_generation = other.topology_generation;
+}
+
+NavigationNetwork& NavigationNetwork::operator=(const NavigationNetwork& other) {
+    if (this != &other) *this = NavigationNetwork(other);
+    return *this;
+}
+
+void NavigationNetwork::clear() {
+    topology->clear();
     route_edges.clear();
-    outgoing_by_position.clear();
     nodes_by_id.clear();
     nodes_by_beacon.clear();
     ++graph_revision;
     ++topology_generation;
 }
 
-void RouteGraph::add_node(const RouteNode& node) {
+void NavigationNetwork::add_node(const RouteNode& node) {
     const auto id = node.id;
     const auto beacon = node.beacon_id;
-    const auto position = route_nodes.size();
     if (nodes_by_id.contains(id) || nodes_by_beacon.contains(beacon)) {
-        throw std::invalid_argument("RouteGraph: duplicate node or beacon ID");
+        throw std::invalid_argument("NavigationNetwork: duplicate node or beacon ID");
     }
     try {
-        nodes_by_id.emplace(id, position);
-        nodes_by_beacon.emplace(beacon, position);
-        outgoing_by_position.emplace_back();
-        route_nodes.push_back(node);
+        auto& by_id = nodes_by_id[id];
+        auto& by_beacon = nodes_by_beacon[beacon];
+        by_id = by_beacon = topology->add_vertex(node);
     } catch (...) {
         // Все ключи выше новые; ни один существующий узел не изменён.
         nodes_by_id.erase(id);
         nodes_by_beacon.erase(beacon);
-        if (outgoing_by_position.size() > position) outgoing_by_position.pop_back();
         throw;
     }
     ++graph_revision;
     ++topology_generation;
 }
 
-void RouteGraph::add_edge(const RouteEdge& edge) {
-    if (!edge.conditions.valid(edge.gate_id != 0))
-        throw std::invalid_argument("RouteGraph: invalid warp conditions");
+void NavigationNetwork::add_edge(const RouteEdge& edge) {
+    if ((edge.departure_gate_id == 0) != (edge.arrival_gate_id == 0) ||
+        (edge.departure_gate_id && edge.departure_gate_id == edge.arrival_gate_id))
+        throw std::invalid_argument("NavigationNetwork: expected two distinct gates or a corridor");
+    if (!edge.conditions.valid())
+        throw std::invalid_argument("NavigationNetwork: invalid warp conditions");
     if (next_edge_id == std::numeric_limits<std::uint32_t>::max()) {
-        throw std::length_error("RouteGraph: edge IDs exhausted");
+        throw std::length_error("NavigationNetwork: edge IDs exhausted");
     }
     const auto source = nodes_by_id.find(edge.from_node_id);
     if (source == nodes_by_id.end() || !nodes_by_id.contains(edge.to_node_id)) {
-        throw std::invalid_argument("RouteGraph: missing edge endpoint");
+        throw std::invalid_argument("NavigationNetwork: missing edge endpoint");
     }
     auto stored = edge;
     stored.id = graph::EdgeId{next_edge_id};
-    auto& outgoing = outgoing_by_position[source->second];
-    outgoing.push_back(stored.id);
+    route_edges.push_back(std::move(stored));
     try {
-        route_edges.push_back(std::move(stored));
+        topology->add_edge(source->second, nodes_by_id.at(route_edges.back().to_node_id), route_edges.back().id);
     } catch (...) {
-        outgoing.pop_back();
+        route_edges.pop_back();
         throw;
     }
     ++next_edge_id;
@@ -84,8 +99,8 @@ void RouteGraph::add_edge(const RouteEdge& edge) {
     ++topology_generation;
 }
 
-RouteGraph RouteGraph::subset(std::span<const graph::EdgeId> selected) const {
-    RouteGraph result;
+NavigationNetwork NavigationNetwork::subset(std::span<const graph::EdgeId> selected) const {
+    NavigationNetwork result;
     std::vector<graph::EdgeId> ordered(selected.begin(), selected.end());
     std::ranges::sort(ordered, {}, &graph::EdgeId::value);
     for (auto id : ordered) {
@@ -102,7 +117,7 @@ RouteGraph RouteGraph::subset(std::span<const graph::EdgeId> selected) const {
     return result;
 }
 
-const RouteEdge* RouteGraph::find_edge(graph::EdgeId id) const {
+const RouteEdge* NavigationNetwork::find_edge(graph::EdgeId id) const {
     if (route_edges.empty() || id.value < route_edges.front().id.value) return nullptr;
     const auto offset = id.value - route_edges.front().id.value;
     if (offset < route_edges.size() && route_edges[offset].id == id) return &route_edges[offset];
@@ -113,7 +128,7 @@ const RouteEdge* RouteGraph::find_edge(graph::EdgeId id) const {
     return found != route_edges.end() && found->id == id ? &*found : nullptr;
 }
 
-bool RouteGraph::set_edge_snapshot(graph::EdgeId id, bool open, bool allowed, double risk) {
+bool NavigationNetwork::set_edge_snapshot(graph::EdgeId id, bool open, bool allowed, double risk) {
     const auto* existing = find_edge(id);
     if (!std::isfinite(risk) || risk < 0.0 || !existing) return false;
     auto& edge = route_edges[existing - route_edges.data()];
@@ -129,47 +144,32 @@ bool RouteGraph::set_edge_snapshot(graph::EdgeId id, bool open, bool allowed, do
 }
 
 
-bool RouteGraph::set_conditions(graph::EdgeId id, WarpConditions conditions) {
+bool NavigationNetwork::set_conditions(graph::EdgeId id, WarpConditions conditions) {
     const auto* edge = find_edge(id);
-    if (!edge || !conditions.valid(edge->gate_id != 0)) return false;
-    for (auto& direction : route_edges) {
-        if (direction.id == id) direction.conditions = conditions;
-        else if (edge->gate_id && direction.gate_id == edge->gate_id)
-            direction.conditions.gate_integrity = conditions.gate_integrity;
-    }
+    if (!edge || !conditions.valid()) return false;
+    route_edges[edge - route_edges.data()].conditions = conditions;
     ++graph_revision;
     return true;
 }
 
-bool RouteGraph::set_edge_status(graph::EdgeId id, bool open, bool allowed) {
+bool NavigationNetwork::set_edge_status(graph::EdgeId id, bool open, bool allowed) {
     const auto* existing = find_edge(id);
     if (!existing) return false;
     auto& edge = route_edges[existing - route_edges.data()];
     edge.available = open;
     edge.access_allowed = allowed;
-    if (edge.gate_id) {
-        for (auto& direction : route_edges) {
-            if (direction.gate_id == edge.gate_id) direction.available = open;
-        }
-    }
     ++graph_revision;
     return true;
 }
 
-const RouteNode* RouteGraph::find_node(std::uint32_t node_id) const {
+const RouteNode* NavigationNetwork::find_node(std::uint32_t node_id) const {
     const auto found = nodes_by_id.find(node_id);
-    return found == nodes_by_id.end() ? nullptr : &route_nodes[found->second];
+    return found == nodes_by_id.end() ? nullptr : &topology->vertex(found->second);
 }
 
-std::span<const graph::EdgeId> RouteGraph::outgoing_edges(std::uint32_t node_id) const {
-    const auto found = nodes_by_id.find(node_id);
-    return found == nodes_by_id.end() ? std::span<const graph::EdgeId>{}
-        : std::span<const graph::EdgeId>{outgoing_by_position[found->second]};
-}
-
-const RouteNode* RouteGraph::find_node_by_beacon(std::uint32_t beacon_id) const {
+const RouteNode* NavigationNetwork::find_node_by_beacon(std::uint32_t beacon_id) const {
     const auto found = nodes_by_beacon.find(beacon_id);
-    return found == nodes_by_beacon.end() ? nullptr : &route_nodes[found->second];
+    return found == nodes_by_beacon.end() ? nullptr : &topology->vertex(found->second);
 }
 
 } // namespace sim

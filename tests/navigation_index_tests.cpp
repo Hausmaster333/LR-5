@@ -14,7 +14,7 @@ namespace {
 using graph_tests::expect;
 
 void graph_positions() {
-    sim::RouteGraph graph;
+    sim::NavigationNetwork graph;
     for (std::uint32_t i = 0; i < 2048; ++i) graph.add_node({10007 + i * 19, 40003 + i * 29});
     const auto& nodes = graph.nodes();
     for (const auto& node : nodes) {

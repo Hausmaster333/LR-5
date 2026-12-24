@@ -97,7 +97,7 @@ void parallel_transit_and_closure() {
     const auto gate = std::ranges::find_if(graph.edges(), [&](const auto& edge) {
         const auto* node = graph.find_node(edge.from_node_id);
         const auto* scene = node ? world.find_star_system_for_beacon(node->beacon_id) : nullptr;
-        return edge.gate_id && edge.available && edge.access_allowed && scene &&
+        return edge.departure_gate_id && edge.available && edge.access_allowed && scene &&
             scene->id == first.current_system_id;
     });
     require(gate != graph.edges().end(), "M2 gate not present");

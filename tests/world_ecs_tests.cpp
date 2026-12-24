@@ -224,11 +224,13 @@ void import_preserves_reservations() {
         "service reservation survives publication and takes effect once");
 
     const auto& edges = world.route_graph().edges();
-    expect(edges.size() == 2 && edges.front().gate_id == edges.back().gate_id,
-        "both directions share an infrastructure identity");
-    world.set_gate_policy(edges.front().gate_id, {factions::AccessPolicy::OwnerOnly, 1});
+    expect(edges.size() == 2 && edges.front().departure_gate_id != edges.back().departure_gate_id &&
+        edges.front().departure_gate_id == edges.back().arrival_gate_id &&
+        edges.front().arrival_gate_id == edges.back().departure_gate_id,
+        "both directions connect the same two installations");
+    world.set_gate_policy(edges.front().departure_gate_id, {factions::AccessPolicy::OwnerOnly, 1});
     world.set_ship_faction(client_id, 2);
-    expect(world.gate_owner(edges.front()) == 1 && world.gate_owner(edges.back()) == 1 &&
+    expect(world.gate_owner(edges.front().departure_gate_id) == 1 && !world.gate_owner(edges.back().departure_gate_id) &&
         !world.edge_access_for_ship(client_id, edges.front()) && !world.edge_access_for_ship(client_id, edges.back()),
         "gate component controls access in both directions");
 }

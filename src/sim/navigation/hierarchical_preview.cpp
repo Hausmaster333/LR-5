@@ -11,7 +11,8 @@ RoutePreviewResult Simulation::preview_hierarchical_for_ship(std::uint32_t ship_
     std::optional<travel::Resources> reserve) const {
     if (diagnostics) *diagnostics = {};
     const auto* ship = find_spacecraft(ship_id);
-    const auto graph = live_navigation_for_ship(ship_id);
+    const auto view = live_navigation_for_ship(ship_id);
+    const auto& graph = view.network;
     const auto* source = graph.find_node_by_beacon(from);
     const auto* target = graph.find_node_by_beacon(to);
     RouteSearchDiagnostics info;
@@ -31,16 +32,22 @@ RoutePreviewResult Simulation::preview_hierarchical_for_ship(std::uint32_t ship_
     HierarchySnapshot snapshot;
     snapshot.revision = graph.revision();
     snapshot.context = ship_id;
+    snapshot.nodes.reserve(graph.nodes().size());
+    snapshot.edges.reserve(graph.edges().size());
+    // Оценки живут один запрос. Повторный обход ECS при раскрытии пути не нужен.
+    std::vector<std::optional<travel::Quote>> quotes;
+    quotes.reserve(graph.edges().size());
     for (const auto& node : graph.nodes()) {
         const auto* cluster = find_star_system_for_beacon(node.beacon_id);
         if (!cluster) return {false, "Неизвестная система маяка", {}};
         snapshot.nodes.push_back({node.id, cluster->id});
     }
     for (const auto& edge : graph.edges()) {
-        if (!route_edge_available(edge)) continue;
-        const auto link = travel_link(edge);
+        auto& quote = quotes.emplace_back();
+        if (!route_beacons_available(edge)) continue;
+        const auto link = *view.link(edge);
         if (!link.open || !link.allowed) continue;
-        const auto quote = travel::TravelModel::estimate(link, profile);
+        quote = travel::TravelModel::estimate(link, profile);
         if (!quote) {
             snapshot.single_label_safe = false;
             continue;
@@ -59,6 +66,9 @@ RoutePreviewResult Simulation::preview_hierarchical_for_ship(std::uint32_t ship_
         route.cost_mode = RouteCostMode::EarliestArrival;
         route.graph_revision = graph.revision();
         travel::Tick duration{};
+        route.node_ids.reserve(path.edges.size() + 1);
+        route.beacon_ids.reserve(path.edges.size() + 1);
+        route.legs.reserve(path.edges.size());
         route.node_ids.push_back(source->id);
         route.beacon_ids.push_back(from);
         for (const auto id : path.edges) {
@@ -66,7 +76,7 @@ RoutePreviewResult Simulation::preview_hierarchical_for_ship(std::uint32_t ship_
             if (!edge || edge->from_node_id != route.node_ids.back()) {
                 return {false, "Некорректное раскрытие портала", {}};
             }
-            const auto quote = travel::TravelModel::estimate(travel_link(*edge), profile);
+            const auto& quote = quotes[edge - graph.edges().data()];
             if (!quote) return {false, "Портал недоступен", {}};
             const auto* next = graph.find_node(edge->to_node_id);
             if (!next) return {false, "Портал не привязан к узлу", {}};
@@ -91,8 +101,8 @@ RoutePreviewResult Simulation::preview_hierarchical_for_ship(std::uint32_t ship_
     }
     // Один минимум по времени не доказывает недостижимость при ограниченных ресурсах.
     RouteSearchDiagnostics fallback;
-    auto alternatives = route_planner.find_routes(graph, source->id, target->id, RouteCostMode::EarliestArrival,
-        3, available, [&](const RouteEdge& edge) { return route_edge_available(edge); }, {}, &fallback, true);
+    auto alternatives = route_planner.find_routes(view, source->id, target->id, RouteCostMode::EarliestArrival,
+        3, available, [&](const RouteEdge& edge) { return route_beacons_available(edge); }, {}, &fallback, true);
     fallback.hierarchy_refusal = path.status == HierarchyStatus::Found
         ? RouteRefusal::HierarchyUnpayable : RouteRefusal::HierarchyInapplicable;
     fallback.expanded += hierarchy_work;

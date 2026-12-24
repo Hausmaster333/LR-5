@@ -179,7 +179,7 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
             if (policy.first) mission.knowledge.denied_access.erase(edge.id.value);
             ++mission.progress.revision;
         }
-        const auto status = edge.open() ? agents::GateStatus::Open : agents::GateStatus::Closed;
+        const auto status = simulation.passage_open(edge) ? agents::GateStatus::Open : agents::GateStatus::Closed;
         const auto prior = agent.navigation.known(edge.id, tick, status_lifetime);
         const auto prohibited = [](auto fact) { return fact == agents::GateStatus::Closed; };
         if (agent.navigation.observe(edge.id, {status, tick, tick}, tick) &&
@@ -238,24 +238,32 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
     return own;
 }
 
-RouteGraph AgentSimulation::knowledge_graph(const agents::AgentRead& agent, bool reserve) const {
+NavigationView AgentSimulation::knowledge_graph(const agents::AgentRead& agent, bool reserve) const {
     const auto mission = missions.at(agent.ship);
     const auto& policies = mission.knowledge.known_edge_policy;
     const auto& network = simulation.route_graph();
-    std::vector<graph::EdgeId> known;
-    if (mission.assignment.task.local_charts) {
-        known.reserve(policies.size());
-        for (const auto& [id, policy] : policies) known.push_back(graph::EdgeId{id});
+    NavigationView snapshot(network);
+    const bool local = mission.assignment.task.local_charts;
+    if (local) {
+        auto& visible = snapshot.visible_nodes.emplace();
+        for (const auto& [id, policy] : policies) {
+            if (const auto* edge = network.find_edge({id})) {
+                visible.insert(edge->from_node_id);
+                visible.insert(edge->to_node_id);
+            }
+        }
     }
-    auto snapshot = mission.assignment.task.local_charts ? network.subset(known) : network;
-    for (const auto& edge : snapshot.edges()) {
+    const auto& denied = mission.knowledge.denied_access;
+    snapshot.evaluate = [this, &navigation = agent.navigation, &policies, &denied, local, reserve](const RouteEdge& edge, travel::Link& link) {
         const auto policy = policies.find(edge.id.value);
-        const bool allowed = policy == policies.end() ? reserve : policy->second.first;
-        snapshot.set_edge_snapshot(edge.id,
-            agent.navigation.route_use(edge.id, now, status_lifetime, reserve) != agents::RouteUse::Excluded &&
-            !mission.knowledge.denied_access.contains(edge.id.value), allowed,
-            policy == policies.end() ? 0.0 : policy->second.second);
-    }
+        if (local && policy == policies.end()) return false;
+        // Фактическое состояние ворот проверяется только при допуске.
+        link.open = navigation.route_use(edge.id, now, status_lifetime, reserve) != agents::RouteUse::Excluded &&
+            !denied.contains(edge.id.value);
+        link.allowed = policy == policies.end() ? reserve : policy->second.first;
+        link.metrics.hazard = policy == policies.end() ? 0.0 : policy->second.second;
+        return true;
+    };
     return snapshot;
 }
 

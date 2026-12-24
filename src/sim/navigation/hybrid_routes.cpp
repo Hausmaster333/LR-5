@@ -29,19 +29,8 @@ std::optional<worldgen::FreeWarpLeg> Simulation::free_warp_quote(
         const auto p = local ? beacon.body.position / meters_per_local_unit : system.interstellar_position_ly;
         return worldgen::WarpPoint{{beacon.id, {p.x, p.y}}, region};
     };
-    std::vector<worldgen::WarpPoint> points;
-    for (const auto& system : galaxy->star_systems) {
-        if (local && system.id != source_system->id) continue;
-        for (const auto& beacon : system.navigation_beacons) {
-            if (local || beacon.type == NavigationBeaconType::Interstellar)
-                points.push_back(position(system, beacon));
-        }
-    }
-    const worldgen::FreeWarpIndex index(level, region, points);
-    const auto candidates = index.candidates(position(*source_system, *from), profile,
-        available.value_or(travel::Resources{ship.fuel_mass, ship.warp_energy_j}));
-    for (const auto& candidate : candidates) if (candidate.arrival == to_id) return candidate;
-    return std::nullopt;
+    return worldgen::quote_warp(level, position(*source_system, *from), position(*target_system, *to),
+        profile, available.value_or(travel::Resources{ship.fuel_mass, ship.warp_energy_j}));
 }
 
 RoutePreviewResult Simulation::preview_free_warp(std::uint32_t target, worldgen::FreeWarpProfile profile) const {
@@ -80,7 +69,7 @@ RoutePreviewResult Simulation::preview_hybrid_warp(std::uint32_t target, worldge
 
 RoutePreviewResult Simulation::preview_known_hybrid_for_ship(
     std::uint32_t ship_id, std::uint32_t from, std::uint32_t to,
-    const RouteGraph& known, travel::Resources resources,
+    const NavigationView& known, travel::Resources resources,
     worldgen::HybridProfile profile, search::SearchLimits limits
 ) const {
     const auto* ship = find_spacecraft(ship_id);
@@ -89,33 +78,37 @@ RoutePreviewResult Simulation::preview_known_hybrid_for_ship(
 }
 
 RoutePreviewResult Simulation::plan_hybrid_warp(const FlightRead& ship, std::uint32_t from,
-    std::uint32_t to, worldgen::HybridProfile profile, const RouteGraph* knowledge,
+    std::uint32_t to, worldgen::HybridProfile profile, const NavigationView* knowledge,
     std::optional<travel::Resources> available, search::SearchLimits limits) const {
     if (!ship.warp_available()) return {false, "Варп-привод недоступен", {}, search::SearchStatus::InvalidQuery};
-    const auto graph = knowledge ? *knowledge : live_navigation_for_ship(ship.id);
+    const auto live = live_navigation_for_ship(ship.id);
+    const auto& view = knowledge ? *knowledge : live;
+    const auto& graph = view.network;
     constexpr double local_unit = 1.0e6;
     std::vector<worldgen::WarpNode> nodes;
     for (const auto& galaxy : universe_state.galaxies)
         for (const auto& system : galaxy.star_systems)
             for (const auto& beacon : system.navigation_beacons)
-                if (knowledge ? graph.find_node_by_beacon(beacon.id) != nullptr : beacon.jump_available) nodes.push_back({beacon.id, system.id, galaxy.id,
+                if (knowledge ? view.find_node_by_beacon(beacon.id) != nullptr : beacon.jump_available) nodes.push_back({beacon.id, system.id, galaxy.id,
                     {beacon.body.position.x / local_unit, beacon.body.position.y / local_unit},
                     {system.interstellar_position_ly.x, system.interstellar_position_ly.y},
                     beacon.type == NavigationBeaconType::Interstellar});
     RouteSearchDiagnostics info;
-    std::vector<worldgen::HybridLeg> edges;
+    worldgen::HybridNetwork network(std::move(nodes), {},
+        [this](std::uint32_t system, double radius) { return nearby_systems(system, radius); });
     for (const auto& edge : graph.edges()) {
-        const auto link = travel_link(edge);
-        if (!link.open || !link.allowed || (!knowledge && !route_edge_available(edge))) continue;
+        const auto candidate = view.link(edge);
+        if (!candidate) continue;
+        const auto& link = *candidate;
+        if (!link.open || !link.allowed || (!knowledge && !route_beacons_available(edge))) continue;
         const auto quote = travel::TravelModel::estimate(link, travel_profile(RouteCostMode::Balanced));
         if (!quote) {
             info.status = link.duration_overflow ? search::SearchStatus::CostLimitReached : search::SearchStatus::InvalidCost;
             return {false, route_search_error(info), {}, info.status, 0, info};
         }
-        edges.push_back({graph.find_node(edge.from_node_id)->beacon_id,
+        network.add_leg({graph.find_node(edge.from_node_id)->beacon_id,
             graph.find_node(edge.to_node_id)->beacon_id, edge.id, {}, *quote});
     }
-    const worldgen::HybridNetwork network(std::move(nodes), edges);
     auto remaining = available.value_or(travel::Resources{ship.fuel_mass, ship.warp_energy_j});
     if (!travel::can_pay(remaining, {})) {
         info.status = search::SearchStatus::InvalidQuery;

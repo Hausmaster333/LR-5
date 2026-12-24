@@ -40,7 +40,7 @@ int Application::run_strategy_demo() {
     const auto* delivery_node = simulation_state.route_graph().find_node_by_beacon(target);
     std::optional<graph::EdgeId> shortcut;
     for (const auto& edge : simulation_state.route_graph().edges()) {
-        if (edge.from_node_id == depot_node->id && edge.to_node_id == delivery_node->id && edge.gate_id) {
+        if (edge.from_node_id == depot_node->id && edge.to_node_id == delivery_node->id && edge.departure_gate_id) {
             shortcut = edge.id;
         }
     }

@@ -76,7 +76,11 @@ struct Lr5Builder {
     void initialize_trappist_cruiser();
     void initialize_andromeda_battleship();
 
-    std::uint32_t next_id() { return next_entity_id++; }
+    std::uint32_t next_id() {
+        // Диапазон каталога станций и кораблей не зависит от числа узлов и ворот.
+        if (next_entity_id == lr5_solar_station) next_entity_id = lr5_andromeda_ship + 1;
+        return next_entity_id++;
+    }
     std::uint32_t add_body(StarSystem& system, const std::string& name,
                               CelestialBodyType type,
                               std::optional<std::uint32_t> parent_body_id,
@@ -454,7 +458,7 @@ void Lr5Builder::initialize_andromeda_system(Galaxy& galaxy) {
 }
 
 void Lr5Builder::initialize_navigation_graph(Universe& universe) {
-    RouteGraph& graph = universe.navigation_network.route_graph;
+    NavigationNetwork& graph = universe.navigation_network;
 
     graph.clear();
 
@@ -509,13 +513,15 @@ void Lr5Builder::initialize_navigation_graph(Universe& universe) {
         forward.name = name;
         forward.type = type;
         if (type == RouteEdgeType::Intergalactic) {
-            forward.gate_id = next_id();
+            forward.departure_gate_id = next_id();
+            forward.arrival_gate_id = next_id();
         } else {
             forward.travel_use.energy_j = estimated_time * 1.0e6;
         }
 
 
         RouteEdge backward = forward;
+        std::swap(backward.departure_gate_id, backward.arrival_gate_id);
         backward.from_node_id = right_node->id;
         backward.to_node_id = left_node->id;
 
@@ -680,14 +686,6 @@ OrbitalStation Lr5Builder::create_station(
 // Создает станции всех локальных систем
 void Lr5Builder::initialize_stations() {
     station_list.clear();
-    // Роли сохраняют номера независимо от порядка деклараций станций.
-    for (auto expected : {lr5_solar_station, lr5_trappist_station, lr5_andromeda_station}) {
-        if (next_id() != expected) {
-            throw std::logic_error("LR-5 fixed station identities conflict with the catalog");
-        }
-    }
-
-
     Orbit saturn_orbit;
     saturn_orbit.semi_major_axis = scenarios::lr5_parameters::pan_orbital_radius;
     saturn_orbit.initial_true_anomaly = 206'000.0 / scenarios::lr5_parameters::pan_orbital_radius;
@@ -738,7 +736,7 @@ void Lr5Builder::initialize_interceptor() {
     Spacecraft ship;
 
     // Задаем корпус, двигатели и начальный док
-    ship.id = next_id();
+    ship.id = lr5_cargo_ship;
     ship.current_system_id = solar_system_id;
     ship.name = "INTERCEPTOR";
     ship.cargo_capacity_lots = 1;
@@ -766,7 +764,7 @@ void Lr5Builder::initialize_medium_cruiser() {
     Spacecraft ship;
 
     // Настраиваем массу, вооружение и коллайдеры крейсера
-    ship.id = next_id();
+    ship.id = lr5_scout_ship;
     ship.current_system_id = solar_system_id;
     ship.spacecraft_class = SpacecraftClass::MediumCruiser;
     ship.launchers = {
@@ -824,7 +822,7 @@ void Lr5Builder::initialize_heavy_battleship() {
     Spacecraft ship;
 
     // Настраиваем тяжелый линкор и его вооружение
-    ship.id = next_id();
+    ship.id = lr5_heavy_ship;
     ship.current_system_id = solar_system_id;
     ship.spacecraft_class = SpacecraftClass::HeavyBattleship;
     ship.launchers = {
@@ -896,7 +894,7 @@ void Lr5Builder::initialize_trappist_cruiser() {
     auto* station = station_for(lr5_trappist_station);
     if (!station) throw std::logic_error("LR-5 station role not linked");
     Spacecraft ship = medium_design;
-    ship.id = next_id();
+    ship.id = lr5_trappist_ship;
     source_design.emplace(ship.id, medium_design.id);
     ship.name = "TRAPPIST RESEARCH CRUISER";
     ship.current_system_id = station->current_system_id;
@@ -916,7 +914,7 @@ void Lr5Builder::initialize_andromeda_battleship() {
     auto* station = station_for(lr5_andromeda_station);
     if (!station) throw std::logic_error("LR-5 station role not linked");
     Spacecraft ship = heavy_design;
-    ship.id = next_id();
+    ship.id = lr5_andromeda_ship;
     source_design.emplace(ship.id, heavy_design.id);
     ship.name = "ANDROMEDA GUARD BATTLESHIP";
     ship.current_system_id = station->current_system_id;

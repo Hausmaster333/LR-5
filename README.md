@@ -84,14 +84,14 @@ Universe
       OrbitalStation
       Spacecraft
   NavigationNetwork
-    RouteGraph
+    graph::DirectedGraph
 ```
 
 `CelestialBody` хранит тип тела, массу, радиус, родителя и параметры орбиты. Солнце не имеет родителя, планеты обращаются вокруг Солнца, спутники — вокруг своих планет. Все небесные тела, включая Сатурн и Пан, рисуются через общий слой `CelestialBody`. Старый список `gravity_sources` сохранён только как переключаемое представление пары Сатурн—Пан для локальной диагностики; визуал карты строится по `CelestialBody`. Кольцо A Сатурна и орбита Пана остаются отдельной локальной детализацией.
 
 Навигационный маяк — самостоятельный объект мира. Он не является частью планеты, но имеет `parent_body_id`, потому что движется по орбите вокруг выбранного тела. Обычный и межзвёздный маяк различаются явным `NavigationBeaconType`, а не поиском текста в имени. Все маяки называются единообразно, например `Earth: beacon 1`, `Saturn: beacon 1` и `TRAPPIST-1 e: beacon 1`. У Солнечной системы, TRAPPIST-1 и Andromeda Gateway есть отдельные `interstellar beacon 1`. Между системами используются межзвёздные рёбра, между галактиками — межгалактические.
 
-Маршруты между маяками хранятся в общем `Universe::NavigationNetwork::RouteGraph`. Граф не заменяет физику: локальный полёт, стыковка, бой и астероиды остаются обычной симуляцией. В текущей версии сеть содержит 21 узел и 27 двусторонних связей:
+Топология хранится в `Universe::navigation_network`. [Каждая связь ворот соединяет две установки ECS](docs/domain/TRAVEL.md#adr-067). Граф не заменяет физику: локальный полёт, стыковка, бой и астероиды остаются обычной симуляцией. В сценарии LR-5 сеть содержит 21 узел и 27 двусторонних связей:
 
 ```text
 Mercury <-> Venus <-> Earth <-> Mars <-> Jupiter <-> Saturn <-> Uranus <-> Neptune
@@ -581,7 +581,7 @@ CTest проверяет круговую, эллиптическую и пов�
 - `include/sim/physics/rigid_body.hpp`, `SimulationTypes.hpp`, `Entities.hpp`, `Station.hpp` — базовые типы физики, сущностей и станции;
 - `include/sim/world/star_system.hpp`, `Navigation.hpp`, `Warp.hpp` — звёздные системы, маяки, граф маршрутов и состояния варпа;
 - `src/Simulation*.cpp` — координатор, физика, сцена, корабли, станция, стыковка, оружие и столкновения;
-- `src/sim/world/orbital_motion.cpp`, `src/sim/navigation/route_graph.cpp`, `src/sim/world/universe.cpp`, `src/sim/navigation/warp.cpp` — кеплеровское движение систем, Дейкстра/Yen, модель мира и варп-автомат;
+- `src/sim/world/orbital_motion.cpp`, `src/sim/navigation/navigation_network.cpp`, `src/sim/world/universe.cpp`, `src/sim/navigation/warp.cpp` — кеплеровское движение систем, Дейкстра/Yen, модель мира и варп-автомат;
 - `include/app/application.hpp` — единое объявление класса приложения и его состояния;
 - `src/app/application.cpp` — запуск, главный цикл, загрузка ресурсов и визуальные события;
 - `src/app/input.cpp` — события SFML, клавиатура, мышь и команды маршрута;

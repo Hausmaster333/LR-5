@@ -226,7 +226,7 @@ void Application::draw_route_focus() {
             if (!edge) continue;
             const auto ship = simulation_state.active_spacecraft_id_value();
             const bool denied = !simulation_state.edge_access_for_ship(ship, *edge);
-            if (!edge->open() || denied) {
+            if (!simulation_state.passage_open(*edge) || denied) {
                 const auto mid = (*a + *b) * 0.5f;
                 draw_text(denied ? "× Нет допуска" : "× Закрыто", mid.x + 8, mid.y - 24, 15 * ui_scale(), amber);
             }
@@ -299,18 +299,19 @@ void Application::draw_navigation_ui() {
         if (navigation_previous_route) inspect(*navigation_previous_route);
         else if (route_preview_active()) inspect(pending_routes[selected_pending_route]);
         if (!selected && node) for (const auto& edge : graph.edges()) {
-            if (edge.to_node_id == node->id && (!selected || edge.gate_id)) selected = &edge;
-            if (selected && selected->gate_id) break;
+            if (edge.to_node_id == node->id && (!selected || edge.departure_gate_id)) selected = &edge;
+            if (selected && selected->departure_gate_id) break;
         }
         const auto top = 144 * scale;
         plate(14 * scale, top, 356 * scale, 91 * scale);
         draw_text(beacon_short_name(*navigation_focus_beacon), 26 * scale, top + 5 * scale, 17 * scale, paper);
         if (selected) {
             const auto actor = simulation_state.active_spacecraft_id_value();
-            const auto owner = simulation_state.gate_owner(*selected);
+            const auto owner = simulation_state.gate_owner(selected->arrival_gate_id);
             const bool allowed = simulation_state.edge_access_for_ship(actor, *selected);
-            draw_text(!selected->available ? "Закрыт для всех" : allowed ? "Допуск есть" : "Нет допуска",
-                26 * scale, top + 30 * scale, 16 * scale, allowed && selected->available ? paper : amber);
+            const bool open = simulation_state.passage_open(*selected);
+            draw_text(!open ? "Закрыт для всех" : allowed ? "Допуск есть" : "Нет допуска",
+                26 * scale, top + 30 * scale, 16 * scale, allowed && open ? paper : amber);
             const auto name = [](std::optional<factions::FactionId> id) {
                 return id ? "№" + std::to_string(*id) : std::string("не указан");
             };

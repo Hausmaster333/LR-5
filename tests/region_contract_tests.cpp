@@ -53,14 +53,14 @@ int main() {
             const auto match = [&](auto ids, std::uint32_t to) {
                 for (auto k : ids) {
                     const auto* edge = graph.find_edge(k);
-                    if (edge->to_node_id == to) return edge->gate_id;
+                    if (edge->to_node_id == to) return edge->departure_gate_id;
                 }
                 return 0U;
             };
             const auto gate = match(graph.outgoing_edges(origin), target);
-            expect(gate && gate == match(graph.outgoing_edges(target), origin) &&
+            expect(gate && match(graph.outgoing_edges(target), origin) && gate != match(graph.outgoing_edges(target), origin) &&
                 point->beacon_id != autonomous.front().beacon_id && world.session_generation() == generation,
-                "same source ID binds independent installations and shares one gate ID for both directions");
+                "same source ID binds independent installations and uses two gate IDs");
         }
         auto underway = scenarios::make_lr5_simulation(42);
         scenarios::reset_lr5_at_beacon(underway, 42, source);

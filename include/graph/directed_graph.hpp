@@ -10,6 +10,8 @@
 #include <optional>
 #include <type_traits>
 #include <vector>
+#include <ranges>
+#include <span>
 
 namespace graph {
 
@@ -105,6 +107,12 @@ class DirectedGraph {
         Vertices vertices() const noexcept;
         Edges edges() const noexcept;
         Neighbors neighbors(VertexId id) const;
+        // Порядок совпадает с neighbors_at, ссылки живут до изменения топологии.
+        auto outgoing_data(std::optional<VertexId> id) const {
+            std::span<const Edge> records;
+            if (id) records = vertex_storage.get(*id).outgoing;
+            return records | std::views::transform(&Edge::data);
+        }
         IndexedNeighbors neighbors_at(VertexIndex index) const;
         VertexIndex index_of(VertexId id) const;
         VertexId id_at(VertexIndex index) const;

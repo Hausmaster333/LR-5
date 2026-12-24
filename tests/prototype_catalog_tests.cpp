@@ -459,8 +459,8 @@ void publication_and_tick() {
         !simulation.active_spacecraft().warp_available() && !simulation.try_fire(WeaponType::StandardMissile).success,
         "published model spawns a controllable ship with its declared abilities");
     expect(!simulation.start_warp_route({}).success, "ship without drive refuses warp");
-    const auto unavailable = simulation.preview_known_routes_for_ship(11, 1, 2, {}, {});
-    const auto unknown = simulation.preview_known_routes_for_ship(99, 1, 2, {}, {});
+    const auto unavailable = simulation.preview_known_routes_for_ship(11, 1, 2, simulation.route_graph(), {});
+    const auto unknown = simulation.preview_known_routes_for_ship(99, 1, 2, simulation.route_graph(), {});
     expect(!unavailable.success && !unknown.success && unavailable.error != unknown.error,
         "route preview distinguishes an absent ship from an absent drive");
     near(simulation.active_spacecraft().fuel_mass, 400);

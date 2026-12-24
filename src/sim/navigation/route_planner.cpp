@@ -14,53 +14,55 @@ namespace {
 // каждого просмотренного ребра, включая повторные проходы алгоритма Йена.
 struct RouteNetwork {
     using EdgeDataType = travel::Link;
-    const RouteGraph& source;
+    const NavigationView& view;
     const std::function<bool(const RouteEdge&)>& allow;
     mutable std::unordered_map<std::uint32_t, travel::Link> links;
 
-    std::size_t vertex_count() const { return source.nodes().size(); }
+    std::size_t vertex_count() const { return view.network.nodes().size(); }
 
     graph::VertexIndex index_of(graph::VertexId id) const {
-        const auto* node = source.find_node(id.value);
-        if (!node) throw std::out_of_range("unknown route node");
-        return static_cast<graph::VertexIndex>(node - source.nodes().data());
+        return view.network.index_of(id.value);
     }
 
     graph::Endpoints endpoints(graph::EdgeId id) const {
-        const auto& original = *source.find_edge(id);
+        const auto& original = *view.network.find_edge(id);
         return {{original.from_node_id}, {original.to_node_id}};
     }
 
     const travel::Link& edge(graph::EdgeId id) const {
-        if (const auto found = links.find(id.value); found != links.end()) return found->second;
-        const auto& original = *source.find_edge(id);
-        auto link = travel_link(original);
-        link.open = link.open && (!allow || allow(original));
-        return links.emplace(id.value, link).first->second;
+        return links.at(id.value);
     }
 
     struct Cursor {
         const RouteNetwork& network;
-        std::span<const graph::EdgeId> remaining;
+        NavigationNetwork::Topology::IndexedNeighbors remaining;
 
         std::optional<graph::Neighbor<travel::Link, graph::VertexIndex>> next() {
-            if (remaining.empty()) return {};
-            const auto id = remaining.front();
-            remaining = remaining.subspan(1);
-            return graph::Neighbor<travel::Link, graph::VertexIndex>{
-                id, network.index_of(network.endpoints(id).to), network.edge(id)};
+            while (auto entry = remaining.next()) {
+                const auto id = entry->data;
+                auto found = network.links.find(id.value);
+                if (found == network.links.end()) {
+                    const auto& original = *network.view.network.find_edge(id);
+                    auto link = network.view.link(original);
+                    if (!link) continue;
+                    if (network.allow && !network.allow(original)) link->open = false;
+                    found = network.links.emplace(id.value, *link).first;
+                }
+                return graph::Neighbor<travel::Link, graph::VertexIndex>{id, entry->to, found->second};
+            }
+            return std::nullopt;
         }
     };
 
     Cursor neighbors_at(graph::VertexIndex index) const {
-        return {*this, source.outgoing_edges(source.nodes().at(index).id)};
+        return {*this, view.network.neighbors_at(index)};
     }
 };
 
 } // namespace
 
 Route RoutePlanner::find_route(
-    const RouteGraph& graph,
+    const NavigationNetwork& graph,
     std::uint32_t start_node_id,
     std::uint32_t target_node_id
 ) const {
@@ -84,7 +86,7 @@ Route RoutePlanner::find_route(
 }
 
 std::vector<Route> RoutePlanner::find_routes(
-    const RouteGraph& graph,
+    const NavigationView& view,
     std::uint32_t start_node_id,
     std::uint32_t target_node_id,
     RouteCostMode mode,
@@ -103,8 +105,9 @@ std::vector<Route> RoutePlanner::find_routes(
         if (diagnostics) diagnostics->coverage = RouteCoverage::SampleLimit;
         return {};
     }
+    const auto& graph = view.network;
     if (!graph.find_node(start_node_id) || !graph.find_node(target_node_id)) return {};
-    const RouteNetwork network{graph, allow_edge, {}};
+    const RouteNetwork network{view, allow_edge, {}};
     const auto result = travel::plan(network, {start_node_id}, {target_node_id},
         travel_profile(mode), available, graph.revision(), maximum_routes, limits, conservative);
     if (diagnostics) {

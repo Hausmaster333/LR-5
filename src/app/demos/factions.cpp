@@ -28,14 +28,14 @@ int Application::run_factions_demo() {
         const auto* node = graph.find_node(item.from_node_id);
         const auto* to = graph.find_node(item.to_node_id);
         return source != beacons.end() && node && node->beacon_id == source->id &&
-            to && to->beacon_id == scenarios::lr5_andromeda_beacon && item.gate_id != 0;
+            to && to->beacon_id == scenarios::lr5_andromeda_beacon && item.departure_gate_id != 0;
     });
     if (source == beacons.end() || edge == graph.edges().end()) return fail("missing gateway");
     const auto* destination = graph.find_node(edge->to_node_id);
     const auto* system = destination ? simulation_state.find_star_system_for_beacon(destination->beacon_id) : nullptr;
     if (!destination || !system) return fail("missing destination");
     const auto target = destination->beacon_id;
-    const auto gate = edge->gate_id;
+    const auto gate = edge->departure_gate_id;
     const auto chosen_edge = edge->id;
     const factions::AccessObject object{factions::ObjectKind::Gate, gate};
 

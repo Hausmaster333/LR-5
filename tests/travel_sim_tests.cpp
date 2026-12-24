@@ -88,8 +88,8 @@ void parallel_gate_two_directions() {
     const auto reverse = fixture.add(1, 0.0);
     const auto forward = fixture.route(owner, 0, 1);
     const auto backward = fixture.route(reverse, 1, 0);
-    const auto gate = world.route_graph().find_edge(forward.legs.front().edge)->gate_id;
-    expect(gate && gate == world.route_graph().find_edge(backward.legs.front().edge)->gate_id, "T16 shared gate");
+    const auto gate = world.route_graph().find_edge(forward.legs.front().edge)->departure_gate_id;
+    expect(gate && gate == world.route_graph().find_edge(backward.legs.front().edge)->arrival_gate_id, "T16 same terminal on return");
     expect(world.start_warp_route_for_ship(owner, forward, false).success &&
            world.start_warp_route_for_ship(first, forward, false).success &&
            world.start_warp_route_for_ship(reverse, backward, false).success, "T16 submit three ordered requests");
@@ -231,7 +231,7 @@ int main() {
         fleet_arrival();
         same_tick_exits();
         tangent_station();
-        sim::RouteGraph graph;
+        sim::NavigationNetwork graph;
         graph.add_node({10, 100});
         graph.add_node({20, 200});
         sim::RouteEdge slow;

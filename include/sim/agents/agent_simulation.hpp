@@ -311,7 +311,7 @@ class AgentSimulation final : private agents::AgentDomain {
             std::uint32_t goal, std::size_t expansion_limit) const override;
         void continue_accepted(std::size_t& remaining) override;
         std::optional<agents::ActionOutcome> execute(const agents::AgentCommand& command) override;
-        RouteGraph knowledge_graph(const agents::AgentRead& agent, bool reserve) const;
+        NavigationView knowledge_graph(const agents::AgentRead& agent, bool reserve) const;
         void learn_refusal(std::uint32_t ship, Mission& mission, WarpIssue issue);
         bool start_segment(std::uint32_t ship, Mission& mission, std::size_t& budget);
         bool in_beacon_zone(const FlightRead& ship, std::uint32_t beacon) const;

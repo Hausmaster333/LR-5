@@ -246,7 +246,7 @@ void check_idle_scout() {
 }
 
 void check_sparse_chart() {
-    sim::RouteGraph routes;
+    sim::NavigationNetwork routes;
     for (unsigned i = 1; i <= 4; ++i) routes.add_node({i, i});
     for (unsigned i = 1; i <= 3; ++i) {
         sim::RouteEdge edge;
@@ -393,34 +393,35 @@ void check_conditions() {
     const auto& forward = graph.edges().front();
     const auto& reverse = graph.edges().back();
     const auto rev = graph.revision();
-    expect(!world.set_warp_conditions(forward.id, {1, 1, std::numeric_limits<double>::quiet_NaN()})
+    expect(!world.set_warp_conditions(forward.id, {1, std::numeric_limits<double>::quiet_NaN()})
         && graph.revision() == rev, "invalid weather leaves graph unchanged");
-    expect(world.set_warp_conditions(forward.id, {0.5, 0.75, 0.5}) &&
-        sim::travel_link(forward).metrics.hazard == forward.risk + 1.25 &&
-        reverse.hazard() == reverse.risk + 0.5, "shared integrity, directional storm");
     const auto actor = scene.outposts().front().ships.at(0);
+    expect(world.set_gate_integrity(forward.departure_gate_id, 0.5) &&
+        world.set_warp_conditions(forward.id, {0.75, 0.5}) &&
+        world.edge_risk_for_ship(actor, forward) == forward.risk + 1.25 &&
+        world.edge_risk_for_ship(actor, reverse) == reverse.risk + 0.5, "shared integrity, directional storm");
     const auto planned = world.preview_known_routes_for_ship(actor, scene.outposts().front().beacon,
-        scene.outposts().back().beacon, graph, {100000, 1e9}, sim::RouteCostMode::Fast, {});
-    expect(!planned.routes.empty() && planned.routes.front().legs.front().quote.metrics.hazard == forward.hazard(),
+        scene.outposts().back().beacon, world.live_navigation_for_ship(actor), {100000, 1e9}, sim::RouteCostMode::Fast, {});
+    expect(!planned.routes.empty() && planned.routes.front().legs.front().quote.metrics.hazard == world.edge_risk_for_ship(actor, forward),
         "planner sees actual conditions once");
     const auto* carrier = world.find_spacecraft(actor);
     const auto initial = carrier->warp_energy_j;
     expect(world.start_warp_route_for_ship(actor, planned.routes.front(), false).success, "launch before outage");
-    expect(world.set_warp_conditions(forward.id, {0, 1, 0}) && !reverse.open() && !forward.open(),
+    expect(world.set_gate_integrity(forward.departure_gate_id, 0) && !world.passage_open(reverse) && !world.passage_open(forward),
         "broken gate stops both directions");
-    expect(world.set_warp_edge_status(reverse.id, true, true) && !reverse.open(),
+    expect(world.set_warp_edge_status(reverse.id, true, true) && !world.passage_open(reverse),
         "permission does not repair hardware");
     for (int i = 0; i < 3000 && carrier->warp_drive.active(); ++i) scene.step();
     expect(carrier->warp_drive.execution.issue == sim::WarpIssue::GateClosed && carrier->warp_energy_j == initial &&
         !carrier->warp_drive.transit_id(), "failure before admission prevents debit");
-    expect(world.set_warp_conditions(forward.id, {}) && reverse.open(), "repair gate");
+    expect(world.set_gate_integrity(forward.departure_gate_id, 1) && world.passage_open(reverse), "repair gate");
 
     settings.build_gates = false;
     settings.start = sim::FleetStart::Delivery;
     sim::Frontier corridor(map_plan(), settings);
     const auto& route = corridor.world().route_graph().edges().front();
-    expect(!route.gate_id && route.type == sim::RouteEdgeType::Interstellar &&
-        !corridor.world().set_warp_conditions(route.id, {0.5, 1, 0}), "corridor has no gate");
+    expect(!route.departure_gate_id && route.type == sim::RouteEdgeType::Interstellar &&
+        !corridor.world().set_gate_integrity(route.departure_gate_id, 0.5), "corridor has no gate");
     const auto* order = corridor.civilians().delivery_order(corridor.initial_orders().front());
     for (int i = 0; i < 6000 && order->status != sim::DeliveryStatus::Delivered; ++i) corridor.step();
     expect(order->status == sim::DeliveryStatus::Delivered, "interstellar delivery without gates");

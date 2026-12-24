@@ -250,7 +250,10 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
         }
     }
     for (const auto& node : route_graph().nodes()) account(node.id);
-    for (const auto& edge : route_graph().edges()) account(edge.gate_id);
+    for (const auto& edge : route_graph().edges()) {
+        account(edge.departure_gate_id);
+        account(edge.arrival_gate_id);
+    }
     for (const auto& station : std::as_const(station_list)) account(station.id);
     for (const auto& rock : asteroid_list) account(rock.id);
     for (auto& ship : definition.spacecraft) {

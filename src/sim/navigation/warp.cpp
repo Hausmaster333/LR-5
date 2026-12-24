@@ -71,7 +71,7 @@ RoutePreviewResult Simulation::preview_warp_routes_to_beacon(
         mode,
         3,
         {ship.fuel_mass, ship.warp_energy_j},
-        [&](const RouteEdge& edge) { return route_edge_available(edge); }, {}, &diagnostics
+        [&](const RouteEdge& edge) { return route_beacons_available(edge); }, {}, &diagnostics
     );
 
     if (routes.empty()) {
@@ -83,7 +83,7 @@ RoutePreviewResult Simulation::preview_warp_routes_to_beacon(
 
 RoutePreviewResult Simulation::preview_known_routes_for_ship(
     std::uint32_t ship_id, std::uint32_t source_beacon_id, std::uint32_t target_beacon_id,
-    const RouteGraph& known, travel::Resources resources, RouteCostMode mode, search::SearchLimits limits, std::size_t maximum_routes, bool conservative
+    const NavigationView& known, travel::Resources resources, RouteCostMode mode, search::SearchLimits limits, std::size_t maximum_routes, bool conservative
 ) const {
     // Здесь не читаем доступность мировых ворот: план строится по снимку корабля.
     const auto* ship = find_spacecraft(ship_id);
@@ -189,11 +189,11 @@ WarpCommandResult Simulation::start_warp_route_for_ship(std::uint32_t ship_id, c
 }
 
 bool Simulation::set_warp_conditions(graph::EdgeId id, WarpConditions conditions) {
-    return universe_state.navigation_network.route_graph.set_conditions(id, conditions);
+    return universe_state.navigation_network.set_conditions(id, conditions);
 }
 
 bool Simulation::set_warp_edge_status(graph::EdgeId id, bool open, bool allowed) {
-    return universe_state.navigation_network.route_graph.set_edge_status(id, open, allowed);
+    return universe_state.navigation_network.set_edge_status(id, open, allowed);
 }
 
 bool Simulation::cancel_warp_route() {
@@ -292,7 +292,7 @@ Simulation::WarpAdmission Simulation::check_warp_admission(const FlightRead& shi
         const auto* edge = route_graph().find_edge(segment.edge);
         if (!edge || edge->from_node_id != from_node->id || edge->to_node_id != to_node->id)
             return reject(WarpIssue::NoFeasibleRoute);
-        if (!edge->open() || !gate_connects(edge->gate_id, from_id, to_id)) return reject(WarpIssue::GateClosed);
+        if (!passage_open(*edge)) return reject(WarpIssue::GateClosed);
         if (!edge_access_for_ship(ship.id, *edge)) return reject(WarpIssue::AccessDenied);
         auto link = travel_link(*edge);
         link.metrics.hazard = edge_risk_for_ship(ship.id, *edge);
@@ -304,13 +304,12 @@ Simulation::WarpAdmission Simulation::check_warp_admission(const FlightRead& shi
     return result;
 }
 
-bool Simulation::route_edge_available(const RouteEdge& edge) const {
+bool Simulation::route_beacons_available(const RouteEdge& edge) const {
     const auto* from = route_graph().find_node(edge.from_node_id);
     const auto* to = route_graph().find_node(edge.to_node_id);
     const auto* source = from ? find_beacon(from->beacon_id) : nullptr;
     const auto* destination = to ? find_beacon(to->beacon_id) : nullptr;
-    return edge.open() && source && destination && source->jump_available && destination->jump_available &&
-        gate_connects(edge.gate_id, source->id, destination->id);
+    return source && destination && source->jump_available && destination->jump_available;
 }
 
 void Simulation::activate_warp_work(std::uint32_t ship_id) {
@@ -439,7 +438,7 @@ void Simulation::finish_warp_phase(FlightWrite& ship) {
                     *warp.execution.route.hybrid_profile).routes
                 : from && to ? route_planner.find_routes(live_navigation_for_ship(ship.id), from->id, to->id, warp.execution.route.cost_mode,
                     3, {ship.fuel_mass, ship.warp_energy_j},
-                    [&](const RouteEdge& candidate) { return route_edge_available(candidate); })
+                    [&](const RouteEdge& candidate) { return route_beacons_available(candidate); })
                 : std::vector<Route>{};
             if (routes.empty() || routes.front().legs.empty()
                 || (routes.front().legs.front().edge == warp.execution.route.legs[i].edge
