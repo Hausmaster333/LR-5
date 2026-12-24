@@ -408,6 +408,59 @@ void test_command_rollback() {
     expect(registry.get<ThrowingComponent>(survivor).value == 3, "deferred emplace can be retried after failure");
 }
 
+struct StableValue {
+    using StableStorage = void;
+    using SnapshotStorage = void;
+
+    int value;
+
+    explicit StableValue(int initial) : value(initial) {
+        if (initial < 0) throw std::runtime_error("invalid stable component");
+    }
+};
+
+struct SnapshotProbe {
+    using SnapshotStorage = void;
+
+    ecs::Registry* owner;
+    explicit SnapshotProbe(ecs::Registry& registry) : owner(&registry) {}
+    SnapshotProbe(SnapshotProbe&&) noexcept = default;
+    SnapshotProbe& operator=(SnapshotProbe&&) noexcept = default;
+    SnapshotProbe(const SnapshotProbe& source) : owner(source.owner) { owner->create(); }
+};
+
+void test_stable_storage() {
+    ecs::Registry registry;
+    const auto first = registry.create();
+    auto* retained = &registry.emplace<StableValue>(first, 7);
+    std::vector<ecs::Entity> ids;
+    for (int i = 0; i < 2048; ++i) {
+        ids.push_back(registry.create());
+        registry.emplace<StableValue>(ids.back(), i);
+    }
+    expect(retained == &registry.get<StableValue>(first), "growth preserves address");
+
+    auto* last = &registry.get<StableValue>(ids.back());
+    registry.destroy(ids[5]);
+    expect(last == &registry.get<StableValue>(ids.back()) && last->value == 2047, "erase keeps moved row valid");
+    const auto reused = registry.create();
+    expect_throws<std::runtime_error>([&] { registry.emplace<StableValue>(reused, -1); }, "throw in recycled slot");
+    expect(!registry.has<StableValue>(reused), "failed construction publishes no row");
+    registry.emplace<StableValue>(reused, 100);
+    registry.destroy(ids[8]);
+    registry.emplace<Label>(first, std::make_unique<int>(11));
+    expect_throws<std::logic_error>([&] { registry.snapshot(); }, "snapshot requires explicit opt-in");
+    registry.remove<Label>(first);
+
+    auto copy = registry.snapshot();
+    copy->get<StableValue>(first).value = 9;
+    expect(retained->value == 7 && !copy->valid(ids[5]), "copied components and generations are independent");
+    expect(copy->get<StableValue>(reused).value == 100 && copy->create() == registry.create(), "free list preserved");
+    registry.emplace<SnapshotProbe>(first, registry);
+    expect_throws<ecs::StructuralMutationError>([&] { registry.snapshot(); }, "copy cannot change source registry");
+    expect(registry.destroy(first), "exception releases traversal guard");
+}
+
 } // namespace
 
 int main() {
@@ -419,6 +472,7 @@ int main() {
         Test{"entity lifecycle", test_lifecycle},
         Test{"generation retirement", test_generation_retirement},
         Test{"sparse set", test_sparse_set},
+        Test{"stable storage and snapshots", test_stable_storage},
         Test{"view intersection and const access", test_view},
         Test{"view mutation guard", test_traversal_guard},
         Test{"constructor rollback", test_constructor_rollback},

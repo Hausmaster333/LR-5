@@ -75,7 +75,7 @@ void queued_and_reserved_cancellation() {
     flight.step();
     require(flight.state(reserved) == DeliveryStatus::Reserved, "expected pre-pickup reservation");
     flight.counts(16, 0, 1, 1);
-    sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship)->fuel_mass = 5;
+    sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship)->set_fuel(5);
     flight.controller.configure_strategy(2);
     const auto foreign = flight.controller.cancel_delivery(reserved);
     flight.controller.configure_strategy(1);
@@ -98,7 +98,7 @@ void queued_and_reserved_cancellation() {
             "critical ship rejected before reserve even on zero-energy warp");
     for (unsigned i = 0; i != 480; ++i) flight.step();
     flight.counts(16, 0, 0, 0);
-    sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship)->fuel_mass = 24'000;
+    sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship)->set_fuel(24'000);
     const auto new_order = flight.submit();
     flight.run_until(new_order, DeliveryStatus::Delivered);
     flight.counts(15, 1, 0, 0);
@@ -191,8 +191,8 @@ void independent_orders_and_competition() {
     const auto second = flight.world.add_civilian_coaster(system->id, anchor->orbit.semi_major_axis,
         std::atan2(anchor->body.position.y, anchor->body.position.x) + 1e-4);
     auto* carrier = sim::WorldGeometryFixture::find_ship_for_setup(flight.world, second);
-    carrier->cargo_capacity_lots = 8;
-    carrier->engines = engines;
+    sim::WorldGeometryFixture::set_cargo_capacity_for_setup(flight.world, carrier->id, 8);
+    sim::WorldGeometryFixture::equip_engines(flight.world, second, engines);
     flight.world.set_ship_faction(second,1);
     const auto first = flight.controller.submit_delivery(flight.route.ship,flight.route.source,
         flight.route.target,8);
@@ -256,13 +256,13 @@ void cancel_during_transit() {
     auto* ship = sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship);
 
     const auto old=flight.controller.submit_delivery(flight.route.ship,flight.route.transfer,flight.route.target,1);
-    for (unsigned i=0;i<2400 && ship->warp_drive.state!=sim::WarpState::Transit;++i) flight.step();
-    require(ship->warp_drive.state==sim::WarpState::Transit && flight.state(old)==DeliveryStatus::Reserved,"transit");
+    for (unsigned i=0;i<2400 && ship->warp_drive.execution.state!=sim::WarpState::Transit;++i) flight.step();
+    require(ship->warp_drive.execution.state==sim::WarpState::Transit && flight.state(old)==DeliveryStatus::Reserved,"transit");
     const auto request=flight.controller.cancel_delivery(old);
     flight.step();
     require(flight.state(old)==DeliveryStatus::Cancelled && flight.controller.cancellation_receipt(request)->status==sim::CancellationStatus::Applied,"cancel");
     require(flight.controller.depots().at(flight.route.transfer).reserved_out==0 && flight.controller.depots().at(flight.route.target).reserved_in==0,"reservations");
-    require(ship->warp_drive.state==sim::WarpState::Transit && !flight.controller.can_dispatch(flight.route.ship),"active transit");
+    require(ship->warp_drive.execution.state==sim::WarpState::Transit && !flight.controller.can_dispatch(flight.route.ship),"active transit");
     std::cout << "cancelled_in_transit=1 reservations=0 can_dispatch=0 tick=" << flight.world.tick() << std::endl;
     for (unsigned i=0;i<18000 && !flight.controller.can_dispatch(flight.route.ship);++i) flight.step();
     require(flight.controller.can_dispatch(flight.route.ship),"free");
@@ -371,7 +371,7 @@ static void stale_receipt(){
     auto token_for=[&](std::uint64_t id){
         for(unsigned i=0;i<18000;++i){
             f.step();
-            auto* a=f.controller.runtime.agents().find(f.route.ship);
+            auto a = f.controller.runtime.agents().find(f.route.ship);
             if(f.state(id)==DeliveryStatus::InCargo&&a&&a->plan.awaiting_token())return *a->plan.awaiting_token();
         }
         throw std::runtime_error("T30 no genuine issued action");

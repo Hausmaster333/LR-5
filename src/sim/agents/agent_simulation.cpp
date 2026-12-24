@@ -16,29 +16,66 @@ void AgentSimulation::require_current_session() const {
 
 bool AgentSimulation::assign(std::uint32_t ship, CivilianTask task, std::uint32_t beacon) {
     require_current_session();
-    const auto* object = simulation.find_spacecraft(ship);
-    auto unique = task.objectives;
-    std::sort(unique.begin(), unique.end());
-    if (!object || !object->alive() || !simulation.find_beacon(beacon) || task.objectives.empty() || task.objectives.size() > 64 ||
-        std::adjacent_find(unique.begin(), unique.end()) != unique.end() ||
-        (task.role == agents::Role::Cargo && (task.objectives.size() != 1 || !simulation.find_beacon(task.pickup))) ||
-        std::ranges::any_of(task.objectives, [&](auto id) { return !simulation.find_beacon(id); }) ||
-        missions.contains(ship)) {
-        return false;
+    const auto& world = std::as_const(simulation).world_entities();
+    const auto actor = world.resolve(ship);
+    const auto* address = world.try_get<Location>(actor);
+    if (!address) return false;
+    const auto* health = world.try_get<Health>(actor);
+    if (health && health->hit_points <= 0) return false;
+    const auto system = static_cast<std::uint32_t>(SystemAddress<true>{*address, world});
+    const auto* scene = simulation.find_star_system_for_beacon(beacon);
+    if (!scene) return false;
+    const auto controlled = [&](ecs::Entity entity) {
+        return world.try_get<FlightControl>(entity) != nullptr;
+    };
+    if (task.reposition && (task.role != agents::Role::Cargo ||
+        task.objectives.size() != 1 || task.pickup != task.objectives.front())) return false;
+    if (task.role == agents::Role::Service) {
+        if (!task.service || !find_service(ship) || !world.try_get<DockingPorts>(actor)
+            || !controlled(world.resolve(task.service->client)) || task.service->client == ship
+            || system != scene->id || !task.objectives.empty()) return false;
+    } else {
+        auto unique = task.objectives;
+        std::sort(unique.begin(), unique.end());
+        if (!controlled(actor) || !health || task.service ||
+            task.objectives.empty() || task.objectives.size() > 64 ||
+            std::adjacent_find(unique.begin(), unique.end()) != unique.end() ||
+            (task.role == agents::Role::Cargo && (task.objectives.size() != 1 || !simulation.find_beacon(task.pickup))) ||
+            std::ranges::any_of(task.objectives, [&](auto id) { return !simulation.find_beacon(id); })) return false;
     }
-    Mission stored{};
+    WorkAssignment stored{};
     stored.task = std::move(task);
     stored.route_anchor = beacon;
     const auto role = stored.task.role;
-    missions.emplace(ship, std::move(stored));
-    try {
-        check_dispatch_fault(DispatchStage::Roster);
-        if (!runtime.agents().add(ship, role, object->current_system_id)) {
-            missions.erase(ship);
+    if (const auto previous = missions.find(ship)) {
+        auto agent = runtime.agents().find(ship);
+        if (!agent || agent->role != role || !complete(ship) || previous->execution.pending || previous->execution.service_ticket
+            || previous->assignment.delivery || logistics.busy(ship) || agent->control.permit().owner != agents::Controller::Agent) {
             return false;
         }
         check_dispatch_fault(DispatchStage::Wake);
         awaken(ship);
+        missions.replace(ship, std::move(stored));
+        agent->plan.reset();
+        agent->goal.reset();
+        agent->retry = {};
+        agent->last_plan_status.reset();
+        return true;
+    }
+    missions.emplace(ship, std::move(stored));
+    try {
+        check_dispatch_fault(DispatchStage::Roster);
+        if (!runtime.agents().add(ship, role, system)) {
+            missions.erase(ship);
+            return false;
+        }
+        check_dispatch_fault(DispatchStage::Wake);
+        if (schedule.indexed_wake && role == agents::Role::Scout && schedule.scout_interval && !stepped) {
+            const auto phase = ship % std::min(schedule.scout_interval, status_period);
+            wake_index.defer(ship, phase);
+        } else {
+            awaken(ship);
+        }
     } catch (...) {
         runtime.agents().erase(ship);
         missions.erase(ship);
@@ -48,37 +85,60 @@ bool AgentSimulation::assign(std::uint32_t ship, CivilianTask task, std::uint32_
 }
 
 void AgentSimulation::awaken(std::uint32_t ship) {
-    if (!schedule.indexed_wake || !missions.contains(ship)) return;
+    if (!schedule.indexed_wake) return;
+    const auto mission = missions.find(ship);
+    if (!mission) return;
     wake_index.awaken(ship);
+    // Внеплановое событие требует наблюдения даже между опросами агрегированного агента.
+    mission->progress.last_detail.reset();
 }
 
 bool AgentSimulation::has_live_subscription(const Mission& mission) const {
-    return mission.pending &&
-        (mission.next_leg + 1 < mission.pending->action.route.size() ||
-         std::ranges::any_of(service_points, [&](const auto& entry) {
-             return entry.second.beacon == mission.pending->action.target;
+    return mission.execution.pending &&
+        (mission.execution.next_leg + 1 < mission.execution.pending->action.route.size() ||
+         std::ranges::any_of(service_beacons, [&](const auto& entry) {
+             return entry.second == mission.execution.pending->action.target;
          }));
+}
+
+travel::Tick AgentSimulation::status_phase(const agents::AgentRead& agent) const {
+    return schedule.indexed_wake && schedule.scout_interval && agent.role == agents::Role::Scout
+        ? agent.ship % status_period : 0;
 }
 
 void AgentSimulation::index_next(std::uint32_t id, SimTick tick) {
     if (!schedule.indexed_wake) return;
-    const auto* agent = runtime.agents().find(id);
+    const auto agent = runtime.agents().find(id);
     const auto* ship = simulation.find_spacecraft(id);
-    if (!agent || !ship) {
+    if (!agent) {
         wake_index.erase(id);
         return;
     }
-    const auto& mission = missions.at(id);
-    if (agent->control.permit().owner != agents::Controller::Agent || mission.service_ticket) return;
+    if (!ship) return;
+    const auto mission = missions.at(id);
+    if (agent->control.permit().owner != agents::Controller::Agent || mission.execution.service_ticket) return;
     // Подписки и действующий сервис пока остаются в консервативном фазовом режиме.
-    const auto remainder = status_period - tick % status_period;
+    const auto remainder = status_period - (tick % status_period + status_period - status_phase(*agent)) % status_period;
     if (tick > std::numeric_limits<SimTick>::max() - remainder) return;
     auto due = tick + remainder;
     if (in_warp_space(*ship) && schedule.transit_sleep && !has_live_subscription(mission)) {
-        const auto arrival = ship->warp_drive.admitted_tick + ship->warp_drive.transit_ticks;
+        const auto arrival = ship->warp_drive.execution.admitted_tick + ship->warp_drive.execution.transit_ticks;
         if (arrival <= tick) return;
         due = std::min(due, arrival);
-    } else if (simulation.coasting(id) && complete(id) && !mission.pending && schedule.aggregate_interval) {
+    } else if (schedule.scout_interval && agent->role == agents::Role::Scout &&
+               !in_warp_space(*ship) && !has_live_subscription(mission) &&
+               !mission.execution.approach_started && !mission.execution.deferred_navigation && !ship->docking_assist &&
+               (!mission.execution.pending || (mission.execution.pending->action.kind == agents::ActionKind::Travel &&
+                ship->warp_drive.active())) && ship->alive() && !critical_for_service(*ship)) {
+        // После разведки остаётся только штатный опрос состояния. События будят раньше.
+        const bool idle = schedule.idle_scout_sleep && !agent->goal && !mission.execution.pending &&
+            !mission.assignment.delivery && !mission.execution.reserved_station && !ship->warp_drive.active() &&
+            !mission.assignment.task.objectives.empty() && mission.progress.visited.size() == mission.assignment.task.objectives.size() &&
+            !needs_maintenance(ship->fuel_mass, ship->hit_points, ship->maximum_hit_points);
+        const auto interval = idle ? status_period : std::min(schedule.scout_interval, status_period);
+        const auto offset = interval - (tick % interval + interval - id % interval) % interval;
+        if (offset <= std::numeric_limits<SimTick>::max() - tick) due = std::min(due, tick + offset);
+    } else if (simulation.coasting(id) && complete(id) && !mission.execution.pending && schedule.aggregate_interval) {
         const auto interval = schedule.aggregate_interval;
         const auto phase = id % interval;
         const auto now_phase = tick % interval;
@@ -90,17 +150,19 @@ void AgentSimulation::index_next(std::uint32_t id, SimTick tick) {
 
 bool AgentSimulation::add_service(CivilianService service) {
     if (!current_session()) return false;
-    const auto* station = simulation.find_station(service.station);
+    const auto* station = simulation.find_docking_host(service.station);
     const auto* scene = simulation.find_star_system_for_beacon(service.beacon);
-    if (!station || !scene || station->current_system_id != scene->id ||
-        service_points.contains(service.station)) {
+    if (!station || !station->operational() || !scene || station->current_system_id != scene->id ||
+        service_beacons.contains(service.station)) {
         return false;
     }
-    service_points.emplace(service.station, service);
+    service_beacons.emplace(service.station, service.beacon);
     try {
-        services.try_emplace(service.station, service.fuel, service.repairs);
+        auto& world = simulation.world_entities();
+        world.emplace<StationServices>(world.resolve(service.station),
+            service.fuel, service.repairs);
     } catch (...) {
-        service_points.erase(service.station);
+        service_beacons.erase(service.station);
         throw;
     }
     return true;
@@ -108,15 +170,21 @@ bool AgentSimulation::add_service(CivilianService service) {
 
 bool AgentSimulation::set_service_enabled(std::uint32_t station, agents::ServiceKind kind, bool enabled) {
     if (!current_session()) return false;
-    const auto found = services.find(station);
-    if (found == services.end()) return false;
-    found->second.set_enabled(kind, enabled);
+    auto* service = find_service(station);
+    if (!service) return false;
+    service->set_enabled(kind, enabled);
     return true;
 }
 
 void AgentSimulation::tick(std::uint64_t step) {
+    if (session_owned) throw std::logic_error("Frontier owns this agent clock");
+    advance(step);
+}
+
+void AgentSimulation::advance(std::uint64_t step) {
     require_current_session();
     if (step < now || (stepped && step == now)) return;
+    completed_surveys.clear();
     work_ids.clear();
     if (schedule.indexed_wake) {
         for (const auto id : simulation.coast_promotions()) awaken(id);
@@ -126,7 +194,7 @@ void AgentSimulation::tick(std::uint64_t step) {
         schedule_stats.selected += work_ids.size();
         runtime.tick(step, *this, std::span<const std::uint32_t>(work_ids));
     } else {
-        for (const auto& [id, mission] : missions) work_ids.push_back(id);
+        for (const auto& [id, entity] : missions.index()) work_ids.push_back(id);
         schedule_stats.selected += work_ids.size();
         runtime.tick(step, *this);
     }
@@ -144,78 +212,87 @@ void AgentSimulation::tick(std::uint64_t step) {
 
 std::optional<CivilianAgentView> AgentSimulation::inspect(std::uint32_t ship) const noexcept {
     if (!current_session()) return std::nullopt;
-    const auto* agent = runtime.agents().find(ship);
+    const auto agent = runtime.agents().find(ship);
     if (!agent) return std::nullopt;
     return CivilianAgentView{agent->role, agent->control.permit(), agent->goal};
 }
 
 std::optional<CivilianInspection> AgentSimulation::inspection(std::uint32_t ship) const {
     if (!current_session()) return std::nullopt;
-    const auto* agent = runtime.agents().find(ship);
+    const auto agent = runtime.agents().find(ship);
     if (!agent) return std::nullopt;
-    const auto& mission = missions.at(ship);
-    return CivilianInspection{ship, mission.task.role, mission.task.id, agent->goal,
+    const auto mission = missions.at(ship);
+    return CivilianInspection{ship, mission.assignment.task.role, mission.assignment.task.id, agent->goal,
         agent->control.permit().owner, agent->plan.progress(), agent->goal_status, agent->last_plan_status,
-        mission.pending ? std::optional{mission.pending->action.kind} : std::nullopt,
-        mission.contacts.size(), mission.visited.size(), mission.refusal, mission.observation};
+        mission.execution.pending ? std::optional{mission.execution.pending->action.kind} : std::nullopt,
+        mission.knowledge.contact_count, mission.progress.visited.size(), mission.progress.refusal, mission.knowledge.observation};
+}
+
+std::vector<agents::ActionKind> AgentSimulation::remaining_plan(std::uint32_t ship) const {
+    std::vector<agents::ActionKind> actions;
+    if (!current_session()) return actions;
+    if (const auto agent = runtime.agents().find(ship)) {
+        while (const auto action = agent->plan.remaining_action(actions.size())) actions.push_back(*action);
+    }
+    return actions;
 }
 
 bool AgentSimulation::complete(std::uint32_t ship) const {
     if (!current_session()) return false;
     const auto found = missions.find(ship);
-    return found != missions.end() &&
-        found->second.visited.size() == found->second.task.objectives.size();
+    return found.has_value() && (found->assignment.task.service ? !found->progress.visited.empty()
+        : found->progress.visited.size() == found->assignment.task.objectives.size());
 }
 
 std::vector<std::uint32_t> AgentSimulation::visited(std::uint32_t ship) const {
     if (!current_session()) return {};
     const auto found = missions.find(ship);
-    return found == missions.end() ? std::vector<std::uint32_t>{} : found->second.visited;
+    return !found ? std::vector<std::uint32_t>{} : found->progress.visited;
 }
 
 CivilianDetail AgentSimulation::detail(std::uint32_t id) const {
     if (!current_session()) return CivilianDetail::Detailed;
     const auto* ship = simulation.find_spacecraft(id);
     const auto found = missions.find(id);
-    if (!ship || !ship->alive() || found == missions.end()) return CivilianDetail::Detailed;
-    const auto& mission = found->second;
+    if (!ship || !ship->alive() || !found) return CivilianDetail::Detailed;
+    const auto mission = *found;
     if (in_warp_space(*ship)) return CivilianDetail::EventDriven;
-    const auto* agent = runtime.agents().find(id);
+    const auto agent = runtime.agents().find(id);
     if (!agent || agent->control.permit().owner == agents::Controller::Player) return CivilianDetail::Detailed;
     // Только пришвартованное тело с известной точной позой порта.
     // Близкий физический интерес, сервис и все текущие заявки остаются детальными.
     if ((ship->docked() || simulation.coasting(id)) && !ship->warp_drive.active() && !ship->docking_assist &&
-        !mission.pending && !mission.service_ticket &&
+        !mission.execution.pending && !mission.execution.service_ticket &&
         ship->current_system_id != simulation.active_star_system_id_value() &&
-        ship->fuel_mass >= 2.0 * reserve_fuel && ship->hit_points >= ship->maximum_hit_points * 0.5) {
+        !needs_maintenance(ship->fuel_mass, ship->hit_points, ship->maximum_hit_points)) {
         return CivilianDetail::Aggregate;
     }
     return CivilianDetail::Detailed;
 }
 
-bool AgentSimulation::decision_due(const agents::AgentRecord& agent, std::uint64_t tick) {
+bool AgentSimulation::decision_due(const agents::AgentRead& agent, std::uint64_t tick) {
     const auto level = detail(agent.ship);
     const auto player = agent.control.permit().owner == agents::Controller::Player;
     simulation.pin_coast_detail(agent.ship, player);
-    const bool boundary = tick % status_period == 0;
+    const bool boundary = tick % status_period == status_phase(agent);
     bool due = true;
     if (!player && level == CivilianDetail::Aggregate && schedule.aggregate_interval) {
         due = boundary || tick % schedule.aggregate_interval == agent.ship % schedule.aggregate_interval;
     } else if (!player && level == CivilianDetail::EventDriven && schedule.transit_sleep && !boundary) {
-        const auto& mission = missions.at(agent.ship);
+        const auto mission = missions.at(agent.ship);
         const auto* record = simulation.find_spacecraft(agent.ship);
         const bool observation_changed = agent.scene.has_value() || !record || !record->alive();
         // Следующий сегмент и сервисная станция подписаны на срочные обновления.
         const bool has_continuation = has_live_subscription(mission);
         due = observation_changed || has_continuation;
     }
-    if (const auto found = missions.find(agent.ship); found != missions.end()) {
-        auto& mission = found->second;
+    if (const auto found = missions.find(agent.ship); found.has_value()) {
+        auto mission = *found;
         const auto epoch = agent.control.permit().epoch;
-        if (mission.last_detail != level || mission.observed_controller_epoch != epoch) due = true;
+        if (mission.progress.last_detail != level || mission.progress.observed_controller_epoch != epoch) due = true;
         if (due) {
-            mission.last_detail = level;
-            mission.observed_controller_epoch = epoch;
+            mission.progress.last_detail = level;
+            mission.progress.observed_controller_epoch = epoch;
         }
     }
     if (!due) ++schedule_stats.deferred;
@@ -227,34 +304,31 @@ bool AgentSimulation::decision_due(const agents::AgentRecord& agent, std::uint64
 void AgentSimulation::apply_events(std::uint64_t tick) {
     now = tick;
     for (auto& [ship, command] : player_commands) {
-        const auto* agent = runtime.agents().find(ship);
+        const auto agent = runtime.agents().find(ship);
         if (!agent || !agent->control.allows(command.permit) ||
             command.permit.owner != agents::Controller::Player) continue;
         if (command.travel) {
             const auto response = simulation.start_warp_route_for_ship(ship, *command.travel);
-            missions.at(ship).refusal = response.issue;
+            missions.at(ship).progress.refusal = response.issue;
         } else {
             const auto response = simulation.try_toggle_docking_for_ship(ship);
-            if (!response.success) missions.at(ship).refusal = WarpIssue::ShipUnavailable;
+            if (!response.success) missions.at(ship).progress.refusal = WarpIssue::ShipUnavailable;
         }
     }
     player_commands.clear();
     apply_strategy_commands();
     frame.reset();
-    occupied_gates.clear();
-    if (!work_ids.empty()) for (const auto& ship : simulation.spacecrafts()) {
-        if (ship.warp_drive.reserved_gate) occupied_gates.insert(ship.warp_drive.reserved_gate);
-    }
     // Отказ освобождает очередь и резерв до следующего распределения порта.
     for (const auto ship : work_ids) {
-        auto& mission = missions.at(ship);
-        if (mission.service_ticket && !simulation.station_access_for_ship(ship, mission.reserved_station)) {
-            mission.known_services.insert_or_assign(mission.reserved_station, ServiceNotice{{false, false}, now});
+        auto mission = missions.at(ship);
+        const auto client = mission.assignment.task.service ? mission.assignment.task.service->client : ship;
+        if (mission.execution.service_ticket && !simulation.station_access_for_ship(client, mission.execution.reserved_station)) {
+            mission.knowledge.known_services.insert_or_assign(mission.execution.reserved_station, ServiceNotice{{false, false}, now});
             cancel_service(ship);
         }
     }
-    for (auto& [station, service] : services) {
-        service.advance(now, [&](const agents::ServiceRequest& request) {
+    for (const auto& [station, point] : service_beacons) {
+        station_service(station).advance(now, [&](const agents::ServiceRequest& request) {
             const auto* ship = simulation.find_spacecraft(request.ship);
             return ship && ship->alive() && simulation.station_access_for_ship(request.ship, station) &&
                 ((ship->docking && ship->docking->station_id == station) ||
@@ -262,16 +336,16 @@ void AgentSimulation::apply_events(std::uint64_t tick) {
         });
     }
     for (const auto ship : work_ids) {
-        auto& mission = missions.at(ship);
-        if (mission.pending) {
+        auto mission = missions.at(ship);
+        if (mission.execution.pending) {
             apply_pending(ship, mission);
-        } else if (mission.service_ticket) {
-            const auto status = services.at(mission.reserved_station).result(mission.service_ticket);
+        } else if (mission.execution.service_ticket) {
+            const auto status = station_service(mission.execution.reserved_station).result(mission.execution.service_ticket);
             if (!status || (status->status != agents::ServiceStatus::Queued &&
                             status->status != agents::ServiceStatus::Reserved)) {
-                mission.service_ticket = 0;
-                mission.reserved_station = 0;
-                ++mission.revision;
+                mission.execution.service_ticket = 0;
+                mission.execution.reserved_station = 0;
+                ++mission.progress.revision;
             }
         }
     }
@@ -279,7 +353,7 @@ void AgentSimulation::apply_events(std::uint64_t tick) {
 
 bool AgentSimulation::request_control(std::uint32_t ship, agents::Controller owner) {
     require_current_session();
-    auto* agent = runtime.agents().find(ship);
+    auto agent = runtime.agents().find(ship);
     if (!agent) return false;
     agent->control.request_handoff(owner);
     awaken(ship);
@@ -289,8 +363,8 @@ bool AgentSimulation::request_control(std::uint32_t ship, agents::Controller own
 WarpCommandResult AgentSimulation::manual_travel(std::uint32_t ship, agents::ControlPermit permit,
     const Route& route) {
     require_current_session();
-    const auto* agent = runtime.agents().find(ship);
-    if (!agent || permit.owner != agents::Controller::Player || !agent->control.allows(permit)) {
+    const auto agent = runtime.agents().find(ship);
+    if (!simulation.find_spacecraft(ship) || !agent || permit.owner != agents::Controller::Player || !agent->control.allows(permit)) {
         return {false, "Команда не от текущего владельца управления"};
     }
     player_commands.insert_or_assign(ship, PlayerCommand{permit, route});
@@ -299,8 +373,8 @@ WarpCommandResult AgentSimulation::manual_travel(std::uint32_t ship, agents::Con
 
 bool AgentSimulation::manual_docking(std::uint32_t ship, agents::ControlPermit permit) {
     require_current_session();
-    const auto* agent = runtime.agents().find(ship);
-    if (!agent || !agent->control.allows(permit) || permit.owner != agents::Controller::Player) return false;
+    const auto agent = runtime.agents().find(ship);
+    if (!simulation.find_spacecraft(ship) || !agent || !agent->control.allows(permit) || permit.owner != agents::Controller::Player) return false;
     player_commands.insert_or_assign(ship, PlayerCommand{permit, std::nullopt});
     return true;
 }

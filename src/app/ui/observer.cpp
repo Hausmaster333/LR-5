@@ -16,39 +16,12 @@ const sf::Color subdued(173, 175, 168);
 const sf::Color amber(230, 172, 102);
 const sf::Color rule_color(87, 89, 81);
 
-std::string observed_action(const sim::CivilianInspection& record) {
-    switch (record.refusal) {
-        case sim::WarpIssue::GateClosed: return "Ворота закрыты";
-        case sim::WarpIssue::AccessDenied: return "Нет пропуска";
-        case sim::WarpIssue::InsufficientResources: return "Не хватает ресурсов";
-        case sim::WarpIssue::DepartureChanged: return "Маяк вне зоны";
-        case sim::WarpIssue::NoFeasibleRoute: return "Условия маршрута изменились";
-        default: break;
-    }
-    if (record.observation != agents::ObservationStatus::Valid) return "Некорректные данные наблюдения";
-    if (record.goal_status == agents::GoalStatus::SafeWait) return "Безопасное ожидание";
-    if (!record.action) {
-        if (record.last_plan == search::SearchStatus::BudgetExceeded) return "План уточняется";
-        return "Нет активного действия";
-    }
-    switch (*record.action) {
-        case agents::ActionKind::Travel: return "Перелёт или подлёт";
-        case agents::ActionKind::Dock: return "Очередь или стыковка";
-        case agents::ActionKind::Refuel: return "Заправка";
-        case agents::ActionKind::Repair: return "Ремонт";
-        case agents::ActionKind::Undock: return "Отстыковка";
-        case agents::ActionKind::Load: return "Приём груза";
-        case agents::ActionKind::Deliver: return "Выдача груза";
-        case agents::ActionKind::Survey: return "Разведка";
-        case agents::ActionKind::Approach: return "Подлёт к маяку";
-    }
-    return "Нет активного действия";
-}
-
 } // namespace
 
 bool Application::handle_observer_key(sf::Keyboard::Key key) {
     if (key == sf::Keyboard::F6 || key == sf::Keyboard::F7) {
+        navigation_search_open = false;
+        strategy_confirming = false;
         const auto requested = key == sf::Keyboard::F6 ? ObserverMode::Sandbox : ObserverMode::Strategy;
         if (observer_mode == requested) {
             observer_mode = ObserverMode::Off;
@@ -57,16 +30,30 @@ bool Application::handle_observer_key(sf::Keyboard::Key key) {
         } else {
             observer_mode = requested;
             observed_ship = simulation_state.active_spacecraft_id_value();
+            if (game.frontier() && requested == ObserverMode::Sandbox) {
+                for (auto it = game.agents()->trace().rbegin(); it != game.agents()->trace().rend(); ++it) {
+                    const auto id = it->state.ship;
+                    const auto* actor = simulation_state.find_spacecraft(id);
+                    if (id != *observed_ship && actor && actor->alive() && !game.agents()->complete(id)) {
+                        observed_ship = id;
+                        break;
+                    }
+                }
+            }
             if (requested == ObserverMode::Sandbox) {
                 return_to_ship();
                 camera.enter_free_mode();
                 update_observer_camera();
             } else {
                 clear_route_preview();
-                open_universe_map();
+                open_strategy_map();
+                if (game.frontier() && !selected_strategy_receipt()) {
+                    strategy_ship.reset();
+                    strategy_source.reset();
+                    strategy_destination.reset();
+                }
                 refresh_strategy_draft();
             }
-            strategy_confirming = false;
         }
         return true;
     }
@@ -82,12 +69,21 @@ bool Application::handle_observer_key(sf::Keyboard::Key key) {
         return_to_ship();
         return true;
     }
-    if (observer_mode == ObserverMode::Strategy) return handle_strategy_key(key);
-    if (observer_mode == ObserverMode::Sandbox && key == sf::Keyboard::Tab) {
+    if (observer_mode == ObserverMode::Strategy) {
+        if (key == sf::Keyboard::B) {
+            open_universe_map();
+            return true;
+        }
+        return handle_strategy_key(key);
+    }
+    if (observer_mode == ObserverMode::Sandbox && (key == sf::Keyboard::Tab ||
+        (game.frontier() && key == sf::Keyboard::J))) {
         std::optional<std::uint32_t> first;
         std::optional<std::uint32_t> next;
         for (const auto& ship : simulation_state.spacecrafts()) {
             if (!ship.alive()) continue;
+            if (key == sf::Keyboard::J && (!game.agents()->inspect(ship.id) ||
+                game.agents()->complete(ship.id))) continue;
             if (!first || ship.id < *first) first = ship.id;
             if ((!observed_ship || ship.id > *observed_ship) && (!next || ship.id < *next)) next = ship.id;
         }
@@ -105,7 +101,7 @@ bool Application::handle_observer_click(sf::Vector2i mouse) {
         float closest = 28.0f * ui_scale();
         std::optional<std::uint32_t> target;
         if (strategic_map_level == StrategicMapLevel::Universe) {
-            for (const auto& galaxy : simulation_state.universe().galaxies) {
+            for (const auto& galaxy : simulation_state.atlas()) {
                 const auto p = interstellar_to_screen(galaxy.universe_position_ly) - point;
                 const float distance = std::hypot(p.x, p.y);
                 if (distance < closest) {
@@ -125,7 +121,27 @@ bool Application::handle_observer_click(sf::Vector2i mouse) {
                     }
                 }
             }
-            if (target) open_system_map(*target);
+            if (target) {
+                const bool source = sf::Keyboard::isKeyPressed(sf::Keyboard::LShift) ||
+                    sf::Keyboard::isKeyPressed(sf::Keyboard::RShift);
+                const bool destination = sf::Keyboard::isKeyPressed(sf::Keyboard::LControl) ||
+                    sf::Keyboard::isKeyPressed(sf::Keyboard::RControl);
+                if (game.frontier() && (source || destination)) {
+                    const auto* system = simulation_state.find_star_system(*target);
+                    const auto* port = interstellar_beacon_for_system(*system);
+                    if (!port || !game.agents()->depots().contains(port->id)) {
+                        strategy_notice = "В системе нет доступного склада";
+                    } else if (destination && strategy_source == port->id) {
+                        strategy_notice = "Выберите другой склад назначения";
+                    } else {
+                        if (source) strategy_source = port->id;
+                        else strategy_destination = port->id;
+                        strategy_notice.clear();
+                        refresh_strategy_draft();
+                    }
+                    strategy_confirming = false;
+                } else open_system_map(*target);
+            }
         }
         return true;
     }
@@ -190,7 +206,8 @@ void Application::draw_observer_ui() {
         return;
     }
     at("Борт " + std::to_string(target->id), left, 69, 25, ink);
-    at("Tab следующий  ·  клик по кораблю", left, 105, 15, subdued);
+    at(game.frontier() ? "Tab  Все борта  ·  J  За работой" : "Tab следующий  ·  клик по кораблю",
+       left, 105, 15, subdued);
 
     const auto flight = app::warp_presentation(target->warp_drive, simulation_state.tick());
     if (flight.remote()) {
@@ -205,7 +222,7 @@ void Application::draw_observer_ui() {
     const float panel_width = std::min(340.0f * scale, (right - left) * 0.46f);
     if (panel_width < 130.0f * scale || size.y < 350.0f * scale) return;
     const float panel_x = right - panel_width;
-    const auto snapshot = civilian_agents ? civilian_agents->inspection(target->id) : std::nullopt;
+    const auto snapshot = game.agents() ? game.agents()->inspection(target->id) : std::nullopt;
     sf::RectangleShape panel({panel_width, 224.0f * scale});
     panel.setPosition(panel_x, 66.0f * scale);
     panel.setFillColor(sf::Color(21, 24, 23, 240));
@@ -214,18 +231,41 @@ void Application::draw_observer_ui() {
     at("События борта", inset, 78, 18, ink);
     line(inset, 110.0f * scale, right - 14.0f * scale);
     if (!snapshot) {
-        at("Нет журнала агента", inset, 125, 15, subdued);
+        const bool pilot = target->id == simulation_state.active_spacecraft_id_value();
+        at(pilot ? "Управление пилота" : "Нет активного плана", inset, 125, 15, subdued);
         return;
     }
     const auto role = snapshot->role == agents::Role::Cargo ? "Грузовой" : "Разведчик";
     at(role + std::string(snapshot->owner == agents::Controller::Player ? " · игрок" : " · агент"),
         inset, 122, 15, subdued);
 
+    if (game.frontier() && size.x > 840 * scale) {
+        const bool finished = game.agents()->complete(target->id);
+        at(finished ? "Задание завершено" : snapshot->role == agents::Role::Cargo ?
+            "Снабжение станции" : "Исследование системы", left, 185, 16, subdued);
+        if (!finished) at(app::observed_action(*snapshot), left, 210, 18, ink);
+        if (size.y > 580 * scale && !finished) {
+            const auto plan = game.agents()->remaining_plan(target->id);
+            if (!plan.empty()) {
+                at("План действий", inset, 318, 17, ink);
+                for (std::size_t i = 0; i < std::min<std::size_t>(plan.size(), 5); ++i)
+                    at(std::to_string(i + 1) + "   " + app::action_label(plan[i]), inset, 350 + i * 27, 16,
+                       i == 0 ? amber : subdued);
+            }
+        }
+        const auto& route = target->warp_drive.execution.route;
+        const auto next = target->warp_drive.execution.current_route_index + 1;
+        if (next < route.beacon_ids.size()) {
+            const auto* to = simulation_state.find_star_system_for_beacon(route.beacon_ids[next]);
+            if (to) at("Назначение  /  " + to->name, left, 238, 16, subdued);
+        }
+    }
+
     std::string latest;
     unsigned shown = 0;
-    for (auto it = civilian_agents->trace().rbegin(); it != civilian_agents->trace().rend() && shown < 4; ++it) {
+    for (auto it = game.agents()->trace().rbegin(); it != game.agents()->trace().rend() && shown < 4; ++it) {
         if (it->state.ship != target->id) continue;
-        const auto message = observed_action(it->state);
+        const auto message = app::observed_action(it->state);
         if (message == latest) continue;
         const auto seconds = it->tick / travel::ticks_per_second;
         at(std::to_string(seconds) + "с  " + message, inset, 150 + shown * 27, 15,
@@ -233,5 +273,5 @@ void Application::draw_observer_ui() {
         latest = message;
         ++shown;
     }
-    if (shown == 0) at(observed_action(*snapshot), inset, 150, 15, ink);
+    if (shown == 0) at(app::observed_action(*snapshot), inset, 150, 15, ink);
 }

@@ -1,4 +1,5 @@
 #include "app/application.hpp"
+#include "app/view_model.hpp"
 #include <cmath>
 #include <iomanip>
 #include <sstream>
@@ -66,3 +67,41 @@ const char* Application::warp_state_name(sim::WarpState state) {
 }
 
 // Создает окно, симуляцию и ресурсы
+
+namespace app {
+
+const char* action_label(agents::ActionKind action) {
+    switch (action) {
+        case agents::ActionKind::Travel: return "Перелёт или подлёт";
+        case agents::ActionKind::Dock: return "Очередь или стыковка";
+        case agents::ActionKind::Refuel: return "Заправка";
+        case agents::ActionKind::Repair: return "Ремонт";
+        case agents::ActionKind::Undock: return "Отстыковка";
+        case agents::ActionKind::Load: return "Приём груза";
+        case agents::ActionKind::Deliver: return "Выдача груза";
+        case agents::ActionKind::Arrive: return "Прибытие";
+        case agents::ActionKind::Survey: return "Разведка";
+        case agents::ActionKind::Approach: return "Подлёт к маяку";
+    }
+    return "Нет активного действия";
+}
+
+std::string observed_action(const sim::CivilianInspection& record) {
+    switch (record.refusal) {
+        case sim::WarpIssue::GateClosed: return "Ворота закрыты";
+        case sim::WarpIssue::AccessDenied: return "Нет пропуска";
+        case sim::WarpIssue::InsufficientResources: return "Не хватает ресурсов";
+        case sim::WarpIssue::DepartureChanged: return "Маяк вне зоны";
+        case sim::WarpIssue::NoFeasibleRoute: return "Условия маршрута изменились";
+        default: break;
+    }
+    if (record.observation != agents::ObservationStatus::Valid) return "Некорректные данные наблюдения";
+    if (record.goal_status == agents::GoalStatus::SafeWait) return "Безопасное ожидание";
+    if (!record.action) {
+        if (record.last_plan == search::SearchStatus::BudgetExceeded) return "План уточняется";
+        return "Нет активного действия";
+    }
+    return action_label(*record.action);
+}
+
+} // namespace app

@@ -4,7 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
+#include <unordered_map>
 #include <set>
 #include <utility>
 #include <vector>
@@ -66,7 +66,7 @@ class WakeIndex {
 
         std::set<std::uint32_t> ready;
         std::set<std::pair<SimTick, std::uint32_t>> by_deadline;
-        std::map<std::uint32_t, SimTick> by_ship;
+        std::unordered_map<std::uint32_t, SimTick> by_ship;
 };
 
 } // namespace sim::detail

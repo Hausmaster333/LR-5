@@ -17,13 +17,13 @@ static void reject_false_source_presence() {
         auto world = scenarios::make_lr5_simulation(871);
         sim::AgentSimulation controller(world);
         const auto &beacons = scenarios::require_lr5_solar_system(world).navigation_beacons;
-        const auto source = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
-        const auto target = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
+        const auto source = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        const auto target = std::ranges::find(beacons, "Mars: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
         require(source != beacons.end() && target != beacons.end(), "F3 source fixture");
         auto &ship = *sim::WorldGeometryFixture::find_ship_for_setup(world, world.spacecrafts().at(1).id);
         if (ship.docked())
             world.try_toggle_docking_for_ship(ship.id);
-        ship.cargo_capacity_lots = 2;
+        sim::WorldGeometryFixture::set_cargo_capacity_for_setup(world, ship.id, 2);
         world.set_ship_faction(ship.id, 1);
         controller.configure_strategy(1);
         require(controller.add_depot(source->id, 4, 8, 2) && controller.add_depot(target->id, 0, 8, 2), "F3 depots");
@@ -49,8 +49,8 @@ static void ordinary_deadhead() {
         const auto start = f.systems[1].beacon_id;
         const auto source = f.systems[0].beacon_id;
         const auto target = f.systems[2].beacon_id;
-        ship.engines = f.world.active_spacecraft().engines;
-        ship.cargo_capacity_lots = 2;
+        sim::WorldGeometryFixture::equip_engines(f.world, id, f.world.active_spacecraft().engines);
+        sim::WorldGeometryFixture::set_cargo_capacity_for_setup(f.world, ship.id, 2);
         f.world.set_ship_faction(id, 1);
         sim::AgentSimulation controller(f.world);
         controller.configure_strategy(1);
@@ -76,8 +76,8 @@ static void ordinary_deadhead() {
             f.step();
             controller.tick(f.world.tick());
         }
-        require(ship.warp_drive.active() && ship.warp_drive.route.beacon_ids.front() == start &&
-                    ship.warp_drive.route.beacon_ids.back() == source &&
+        require(ship.warp_drive.active() && ship.warp_drive.execution.route.beacon_ids.front() == start &&
+                    ship.warp_drive.execution.route.beacon_ids.back() == source &&
                     controller.delivery_order(order)->status == sim::DeliveryStatus::Reserved,
                 "F3 normal approach is an actual empty leg from the accessible beacon");
     }
@@ -90,8 +90,8 @@ int main() {
         auto restricted = scenarios::make_lr5_simulation(871);
         sim::AgentSimulation controller(restricted);
         const auto &beacons = scenarios::require_lr5_solar_system(restricted).navigation_beacons;
-        const auto origin = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
-        const auto end = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
+        const auto origin = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        const auto end = std::ranges::find(beacons, "Mars: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
         require(origin != beacons.end() && end != beacons.end(), "station fixture points");
         const auto station = scenarios::require_lr5_solar_station(restricted).id;
         const auto npc = restricted.spacecrafts().at(1).id;
@@ -100,12 +100,12 @@ int main() {
             restricted.try_toggle_docking_for_ship(npc);
         carrier->body.position = carrier->previous_position = origin->body.position;
         carrier->body.velocity = origin->body.velocity;
-        carrier->cargo_capacity_lots = 2;
+        sim::WorldGeometryFixture::set_cargo_capacity_for_setup(restricted, carrier->id, 2);
         restricted.set_ship_faction(npc, 1);
         controller.configure_strategy(1);
         require(controller.add_depot(origin->id, 4, 8, 2, station) && controller.add_depot(end->id, 0, 8, 4), "depots");
 
-        auto other = std::ranges::find(beacons, "Venus: beacon 1", &sim::NavigationBeacon::name);
+        auto other = std::ranges::find(beacons, "Venus: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
         require(other != beacons.end(), "Venus");
         carrier->body.position = carrier->previous_position = origin->body.position + sim::Vec2{100, 0};
         require((carrier->body.position - origin->body.position).length() < origin->activation_radius, "in range");
@@ -125,8 +125,8 @@ int main() {
             controller.tick(restricted.tick());
             restricted.step(sim::constants::fixed_time_step, {});
             if (carrier->warp_drive.active()) {
-                require(!carrier->warp_drive.route.beacon_ids.empty() &&
-                            carrier->warp_drive.route.beacon_ids.front() != other->id,
+                require(!carrier->warp_drive.execution.route.beacon_ids.empty() &&
+                            carrier->warp_drive.execution.route.beacon_ids.front() != other->id,
                         "F3 no fictional Venus leg");
             }
         }

@@ -19,14 +19,14 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-const sim::NavigationBeacon& named(const sim::Simulation& world, std::string_view name) {
+const sim::BeaconRead& named(const sim::Simulation& world, std::string_view name) {
     const auto& beacons = scenarios::require_lr5_solar_system(world).navigation_beacons;
-    const auto result = std::ranges::find(beacons, name, &sim::NavigationBeacon::name);
+    const auto result = std::ranges::find(beacons, name, [](const auto& object) -> decltype(auto) { return (object.name); });
     require(result != beacons.end(), "fixture beacon not found");
     return *result;
 }
 
-void put_at(sim::Spacecraft& ship, const sim::NavigationBeacon& point, sim::Vec2 shift = {}) {
+void put_at(sim::SpacecraftWrite& ship, const sim::BeaconRead& point, sim::Vec2 shift = {}) {
     ship.body.position = ship.previous_position = point.body.position + shift;
     ship.body.velocity = point.body.velocity;
 }
@@ -54,6 +54,31 @@ void observation_range() {
                 std::ranges::reverse(fixtures);
             }
         }
+        // Одна и та же граница дальности по обе стороны порога пространственного индекса.
+        for (auto count : {128U, 129U, 512U, 513U, 1024U}) {
+            auto dense = fixtures;
+            for (unsigned i = 4; i < count; ++i)
+                dense.push_back({1000 + i, 5, {origin + 1000 + i, -90}, ContactKind::Ship});
+            std::ranges::reverse(dense);
+            const auto contacts = ObservationFrame(dense).sense(own, 100);
+            require(contacts.size() == 2 && contacts[0].id == 2 && contacts[1].id == 3,
+                "same contacts for dense and sparse scenes");
+            const ObservationFrame frame(dense);
+            const auto compact = frame.sense_checked(own, 3000, ContactDetail::CountShips);
+            const auto full = frame.sense_checked(own, 3000);
+            require(compact.status == ObservationStatus::Valid && compact.visible == count - 1 &&
+                full.contacts.size() == compact.visible && full.visible == compact.visible &&
+                compact.contacts.size() == 2 && compact.contacts[0].id == 2 && compact.contacts[1].id == 3,
+                "compact scan counts visible ships and keeps ordered non-ship contacts");
+            dense.push_back({3, 10, {0, 0}, ContactKind::Ship});
+            bool rejected = false;
+            try {
+                const ObservationFrame duplicate(dense);
+            } catch (const std::invalid_argument&) {
+                rejected = true;
+            }
+            require(rejected, "contact IDs remain unique across scenes");
+        }
         auto bad = own;
         bad.position.x = std::numeric_limits<double>::quiet_NaN();
         require(ObservationFrame(fixtures).sense_checked(bad, 100).status == ObservationStatus::InvalidObserver,
@@ -77,7 +102,7 @@ void observation_and_survey() {
         auto& other = *sim::WorldGeometryFixture::find_ship_for_setup(world, other_id);
         put_at(scout, point);
         put_at(other, point, {1000, 0});
-        scout.radar_range = 25000;
+        sim::WorldGeometryFixture::set_radar_for_setup(world, scout.id, 25000);
         sim::Asteroid obstacle{};
         obstacle.id = 900001;
         obstacle.alive = true;
@@ -93,7 +118,7 @@ void observation_and_survey() {
         sim::WorldGeometryFixture::clear_asteroids(world);
         world.step(sim::constants::fixed_time_step,{});
         put_at(scout, point);
-        other.warp_drive.state = sim::WarpState::Transit; // Фикстура отсутствующего объекта; не запускаем физику.
+        sim::WorldGeometryFixture::admit_test_transit(world, other.id);
         obstacle.body.position = obstacle.previous_position = point.body.position + sim::Vec2{110, 0};
         sim::WorldGeometryFixture::insert_asteroid(world, obstacle);
         controller.tick(world.tick());
@@ -111,7 +136,7 @@ void exact_work_boundary_and_cargo_phases() {
         if (ship.docked()) world.try_toggle_docking_for_ship(id);
         const auto& point = named(world, "Neptune: beacon 1");
         put_at(ship, point);
-        ship.radar_range = 25'000;
+        sim::WorldGeometryFixture::set_radar_for_setup(world, ship.id, 25'000);
         sim::Asteroid rock{};
         rock.id = 900001;
         rock.alive = true;
@@ -189,7 +214,7 @@ void real_presence_and_service_targets() {
         const auto& target = named(world, "Earth: beacon 1");
         auto& ship = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
         put_at(ship, origin);
-        ship.fuel_mass = ship.maximum_fuel_mass - 1;
+        ship.set_fuel(ship.maximum_fuel_mass - 1);
         sim::AgentSimulation controller(world);
         if (service) require(controller.add_service({scenarios::require_lr5_solar_station(world).id, origin.id, 1000, 100}),
             "service at start");
@@ -249,7 +274,7 @@ void overlap_and_approach() {
         if (ship.docked()) world.try_toggle_docking_for_ship(id);
         const auto& point = named(world, "Saturn: beacon 1");
         put_at(ship, point, {point.activation_radius + 5.0, 0});
-        if (!powered) ship.fuel_mass = 5;
+        if (!powered) ship.set_fuel(5);
         auto initial_fuel = ship.fuel_mass;
         const auto initial_position = ship.body.position;
         sim::AgentSimulation controller(world);
@@ -295,7 +320,7 @@ void navigation_budget_can_recover() {
             ship.warp_drive.active() && world.route_graph().revision() == initial_revision &&
             ship.fuel_mass == initial_resources.fuel_kg && ship.warp_energy_j == initial_resources.energy_j,
             "T12 increased budget can use the found route without an external revision or debit");
-        const auto& route = ship.warp_drive.route;
+        const auto& route = ship.warp_drive.execution.route;
         require(!route.legs.empty(), "T11 tangible segment");
         return std::pair{route.legs.front().edge, route.legs.front().quote.cost};
     };
@@ -337,7 +362,7 @@ void service_handoff() {
     require(ship.docking.has_value(), "initial physical dock");
     const auto station = ship.docking->station_id;
     const auto beacon = world.active_star_system().navigation_beacons.front().id;
-    ship.fuel_mass = 10;
+    ship.set_fuel(10);
     sim::AgentSimulation controller(world);
     require(controller.assign(ship.id, {1, agents::Role::Cargo, beacon, {beacon}}, beacon), "assign");
     require(controller.add_service({station, beacon, 40, 0}), "register partial refuel");
@@ -373,7 +398,7 @@ void optional_midpoint_service_does_not_consume_the_cargo_plan() {
     const auto& pickup = named(world, "Earth: beacon 1");
     const auto& service = named(world, "Mars: beacon 1");
     const auto& destination = named(world, "Saturn: beacon 1");
-    ship.fuel_mass = ship.maximum_fuel_mass - 1;
+    ship.set_fuel(ship.maximum_fuel_mass - 1);
     put_at(ship, pickup);
     sim::AgentSimulation controller(world);
     require(controller.add_service({scenarios::require_lr5_solar_station(world).id, service.id, 40, 10}),
@@ -446,7 +471,7 @@ static void displacement(){
     put_at(ship,beacon);
     sim::AgentSimulation c(w);
     require(c.assign(id,{17,agents::Role::Scout,0,{beacon.id}},beacon.id),"T04 assignment");
-    auto& a=*c.runtime.agents().find(id);
+    auto a = *c.runtime.agents().find(id);
     const auto command=issue(a,plan_work(c,a,100),agents::ActionKind::Survey,beacon.id);
     // Точная фазовая инъекция дрейфа: между настоящими issue и execute.
     put_at(ship,beacon,{beacon.activation_radius+5,0});

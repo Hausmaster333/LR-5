@@ -1,7 +1,9 @@
+#include <scenarios/generated_session.hpp>
 #include "world_geometry_fixture.hpp"
 #include <app/application.hpp>
 #include <worldgen/world.hpp>
 #include <cstring>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 static void check(bool result, const char *message) {
@@ -37,8 +39,82 @@ struct ApplicationTransitTest {
         return world;
     }
 
+    static void generated(const char* installed) {
+        Application sample(installed, {}, ::scenarios::generated_session(123));
+        sample.window.setVisible(false);
+        const auto deferred = sample.simulation_state.deferred_system_count();
+        sample.handle_key(sf::Keyboard::V);
+        sample.handle_key(sf::Keyboard::F2);
+        sample.handle_key(sf::Keyboard::F7);
+        sample.draw_frame();
+        check(deferred && deferred == sample.simulation_state.deferred_system_count(), "atlas keeps dormant systems");
+        sample.handle_key(sf::Keyboard::P);
+        check(sample.paused && !sample.navigation_search_open, "strategy owns input");
+        sample.handle_key(sf::Keyboard::P);
+        sample.handle_key(sf::Keyboard::Home);
+        const auto frame = [&](const char* path) {
+            sample.draw_frame();
+            if (std::getenv("NEXUS_CAPTURE_UI")) {
+                sf::Texture capture;
+                const auto size = sample.window.getSize();
+                check(capture.create(size.x, size.y), "capture texture");
+                capture.update(sample.window);
+                check(capture.copyToImage().saveToFile(path), "save frame");
+            }
+            sample.window.display();
+        };
+        auto& world = sample.simulation_state;
+        const auto pilot = world.active_spacecraft_id_value();
+        for (int i = 0; i < 4200; ++i) sample.game.frontier()->step();
+        check(pilot && sample.game.frontier()->stats().active_orders, "generated session in progress");
+        sample.update_camera(0.016);
+        frame("nexus_pilot.png");
+        sample.handle_key(sf::Keyboard::F6);
+        frame("nexus_observer.png");
+        check(sample.observed_ship && *sample.observed_ship != pilot, "spectate a civilian");
+        sample.handle_key(sf::Keyboard::J);
+        check(sample.observed_ship && !sample.game.agents()->complete(*sample.observed_ship) &&
+              sample.game.agents()->inspect(*sample.observed_ship), "select a working agent");
+        sample.handle_key(sf::Keyboard::F7);
+        frame("nexus_strategy.png");
+        for (const auto& port : sample.game.frontier()->outposts()) {
+            const auto center = sample.interstellar_to_screen(world.find_star_system(port.system)->interstellar_position_ly);
+            check(center.y > 60 && center.y < sample.strategy_panel_bounds().top - 51,
+                  "strategy ports above orders panel");
+        }
+        check(sample.strategy_ship && sample.strategy_source && sample.strategy_destination,
+              "generated strategy draft");
+        sample.handle_key(sf::Keyboard::Enter);
+        sample.handle_key(sf::Keyboard::Enter);
+        check(sample.selected_strategy_receipt() != nullptr, "real strategy request");
+        sample.zoom_anchor = {640, 360};
+        sample.zoom_remaining = 0.4;
+        const auto initial = sample.zoom;
+        sample.update_camera(0.016);
+        sample.render();
+        check(sample.zoom > initial && sample.zoom_remaining > 0, "smooth zoom");
+        sample.zoom_remaining = -1.95;
+        for (int i = 0; i < 10; ++i) {
+            sample.visual_time += 0.016;
+            sample.update_camera(0.016);
+            sample.render();
+        }
+        check(sample.strategic_map_level == Application::StrategicMapLevel::Universe &&
+              sample.chart_fade_until > sample.visual_time, "zoom crosses scale with a blend");
+        sample.handle_key(sf::Keyboard::Home);
+        sample.render();
+        check(world.tick() == 4200 && world.active_spacecraft_id_value() == pilot &&
+            sample.observer_mode == Application::ObserverMode::Off, "no restart or pilot swap");
+        sample.game.frontier()->step();
+        check((sample.selected_strategy_receipt()->status == sim::DeliveryStatus::Reserved ||
+               sample.selected_strategy_receipt()->status == sim::DeliveryStatus::InCargo),
+              "strategy processed after returning to pilot");
+    }
+
     static void neutral(const char* installed) {
-        Application sample(installed, ::app::PresentationProfile{second_profile, {}, {}, {}, false});
+        ::app::PresentationProfile profile;
+        profile.build_world = second_profile;
+        Application sample(installed, std::move(profile));
         auto& world = sample.simulation_state;
         const auto initial = world.session_generation();
         world.step(sim::constants::fixed_time_step,{});
@@ -97,6 +173,7 @@ struct ApplicationTransitTest {
 
     static int run(int argc, char **argv) {
         check(argc == 2, "pass installed executable path");
+        generated(argv[1]);
         neutral(argv[1]);
         presentation_reset(argv[1]);
         Application app(argv[1], ::app::lr5_presentation());
@@ -138,9 +215,9 @@ struct ApplicationTransitTest {
                   !same(blank, draw([&] { app.draw_debug_entity_colliders(); })),
               "T21 actual pre-admission hull and collider");
         check(w.start_warp_route_for_ship(id, route.routes.front()).success, "T21 real route");
-        for (unsigned i = 0; i < 2000 && !s.warp_drive.transit_id; ++i)
+        for (unsigned i = 0; i < 2000 && !s.warp_drive.transit_id(); ++i)
             w.step(sim::constants::fixed_time_step, {});
-        check(s.warp_drive.state == sim::WarpState::Transit && s.warp_drive.transit_id, "T21 real admission");
+        check(s.warp_drive.execution.state == sim::WarpState::Transit && s.warp_drive.transit_id(), "T21 real admission");
         const auto t = w.tick();
         const auto origin = s.body.position;
         app.handle_observer_key(sf::Keyboard::F6);
@@ -156,20 +233,21 @@ struct ApplicationTransitTest {
               "T21 actual hull/collider frames empty");
         app.open_system_map(refs[0].system_id);
         const auto absent = draw([&] { app.draw_system_map(); });
-        // Позитивный контроль чувствительности пикселей: между кадрами физика не запускается.
-        s.warp_drive.state = sim::WarpState::Idle;
+        // Меняем только пространственное присутствие, чтобы проверить именно маркер корабля.
+        const auto transit = std::get<sim::InTransit>(s.location.value);
+        s.location.value = sim::InSystem{refs[0].system_id};
         const auto present = draw([&] { app.draw_system_map(); });
-        s.warp_drive.state = sim::WarpState::Transit;
+        s.location.value = transit;
         check(!same(absent, present), "T21 live map excludes transit marker but draws physical marker");
         app.handle_observer_key(sf::Keyboard::Home);
         check(app.observer_mode == Application::ObserverMode::Off, "T21 real pilot mode switch");
-        const auto half = s.warp_drive.transit_ticks / 2;
+        const auto half = s.warp_drive.execution.transit_ticks / 2;
         for (unsigned i = 0; i < half; ++i)
             w.step(sim::constants::fixed_time_step, {});
         app.camera.mode = CameraMode::FollowShip;
         const auto middle = w.tick();
         check(!same(blank, draw([&] { app.draw_warp_effects(); })) &&
-                  s.warp_drive.transit_progress_at(middle) == static_cast<double>(half) / s.warp_drive.transit_ticks,
+                  s.warp_drive.transit_progress_at(middle) == static_cast<double>(half) / s.warp_drive.execution.transit_ticks,
               "T21 actual pilot transit progress is visibly drawn");
         app.handle_key(sf::Keyboard::P);
         check(app.paused, "T21 actual pause handler");
@@ -192,12 +270,15 @@ struct ApplicationTransitTest {
         const auto &star = w.find_star_system(refs[1].system_id)->celestial_bodies.front();
         const auto prior_radius = star.radius;
         sim::WorldGeometryFixture::set_body_radius(w, refs[1].system_id, star.id,
-            (destination->body.position - star.body.position).length() + destination->safe_exit_radius + 1000);
-        for (unsigned i = 0; i < 2000 && s.warp_drive.issue != sim::WarpIssue::WaitingExit; ++i)
+            (destination->body.position - star.body.position).length() + destination->activation_radius + destination->safe_exit_radius + 1000);
+        // Вся область альтернативных выходов перекрыта до расчётной границы.
+        const auto due = s.warp_drive.execution.admitted_tick + s.warp_drive.execution.transit_ticks;
+        check(due > middle && due - middle <= s.warp_drive.execution.transit_ticks, "valid exit boundary");
+        while (w.tick() < due)
             w.step(sim::constants::fixed_time_step, {});
         const auto observer_wait = draw([&] { app.draw_observer_ui(); });
         check(s.warp_drive.transit_progress_at(w.tick()) == 1.0, "T21 waiting exit reaches exactly 100 percent");
-        check(s.warp_drive.issue == sim::WarpIssue::WaitingExit && !s.physically_present() &&
+        check(s.warp_drive.execution.issue == sim::WarpIssue::WaitingExit && !s.physically_present() &&
                   !same(observer_wait, observer_transit) && app.camera.viewed_system_id != s.current_system_id,
               "T21 actual remote Sandbox WaitingExit status differs from transit progress");
         check(same(blank, draw([&] { app.draw_spacecrafts(); })) &&
@@ -207,7 +288,7 @@ struct ApplicationTransitTest {
         app.handle_observer_key(sf::Keyboard::Home);
         for (unsigned i = 0; i < 2000 && !s.physically_present(); ++i)
             w.step(sim::constants::fixed_time_step, {});
-        check(s.current_system_id == refs[1].system_id && s.warp_drive.current_route_index == 1,
+        check(s.current_system_id == refs[1].system_id && s.warp_drive.execution.current_route_index == 1,
               "T21 only destination arrival");
         app.camera.viewed_system_id = s.current_system_id;
         app.camera.position = s.body.position;

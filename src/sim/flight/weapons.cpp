@@ -57,21 +57,20 @@ static std::optional<double> intercept_time(
 }
 
 // Вычисляет прицел одной башни с учётом точки крепления.
-void Simulation::update_turret(double time_step, const Spacecraft& ship, const Asteroid* target,
+void Simulation::update_turret(double time_step, const WeaponPlatform& ship, const AsteroidRead* target,
     GunTurret& turret) const {
     turret.has_firing_solution = false;
 
     if (target) {
-        const sim::Vec2 turret_point = ship.body.position
-            + sim::rotated(turret.local_position, ship.body.angle);
+        const auto turret_point = ship.world_point(turret.local_position);
         const sim::Vec2 turret_velocity = point_velocity(ship.body, turret_point);
         const sim::Vec2 relative_position = target->body.position - turret_point;
         const sim::Vec2 relative_velocity = target->body.velocity - turret_velocity;
         const std::optional<double> flight_time = intercept_time(
             relative_position,
             relative_velocity,
-            ship.railgun.muzzle_velocity,
-            ship.railgun.projectile_lifetime
+            ship.weapon_models.railgun.muzzle_velocity,
+            ship.weapon_models.railgun.projectile_lifetime
         );
         const sim::Vec2 aim_direction = flight_time
             ? relative_position + relative_velocity * *flight_time
@@ -99,16 +98,20 @@ void Simulation::update_turret(double time_step, const Spacecraft& ship, const A
     ));
 }
 
-void Simulation::update_turrets(double time_step, Spacecraft& ship) {
-    const Asteroid* target = ship.selected_target ? find_asteroid(*ship.selected_target) : nullptr;
+void Simulation::update_turrets(double time_step, WeaponPlatform& ship) {
+    const AsteroidRead* target = ship.selected_target ? find_asteroid(*ship.selected_target) : nullptr;
     if (target && target->current_system_id != ship.current_system_id) target = nullptr;
-    for (auto& turret : ship.turrets) update_turret(time_step, ship, target, turret);
+    for (auto turret : ship.turrets) {
+        auto aim = static_cast<GunTurret>(turret);
+        update_turret(time_step, ship, target, aim);
+        turret.apply_aim(aim);
+    }
 }
 
 // Обновляет все ракеты
 void Simulation::update_missiles(double time_step) {
     // Ракеты продолжают полёт независимо от выбранной системы
-    for (Missile& missile : missile_list) {
+    for (MissileWrite& missile : missile_list) {
         if (!missile.alive) {
             continue;
         }
@@ -117,17 +120,12 @@ void Simulation::update_missiles(double time_step) {
     }
 }
 
-static void update_missile_mass_properties(Missile& missile) {
-    missile.body.mass = missile.total_mass();
-    missile.body.inertia = std::max(1.0, 0.5 * missile.body.mass *
-        missile.collision_radius * missile.collision_radius);
-}
-
 // Обновляет одну ракету
-void Simulation::update_missile(Missile& missile, double time_step) {
+void Simulation::update_missile(MissileWrite& missile, double time_step) {
     // Сохраняем начало отрезка движения для проверки попаданий
     missile.age += time_step;
     missile.previous_position = missile.body.position;
+    missile.previous_angle = missile.body.angle;
 
     if (missile.age >= missile.lifetime) {
         missile.alive = false;
@@ -156,10 +154,6 @@ void Simulation::update_missile(Missile& missile, double time_step) {
             {missile.actual_thrust, 0.0},
             missile.body.angle
         ));
-        missile.fuel_mass = std::max(
-            0.0,
-            missile.fuel_mass - full_flow * thrust_scale * time_step
-        );
     }
 
     // Интегрируем полет с гравитацией в начале и конце шага
@@ -175,12 +169,15 @@ void Simulation::update_missile(Missile& missile, double time_step) {
     );
 
     missile.body.integrate_velocity_verlet(time_step, gravity_before, gravity_after);
-    if (missile.actual_thrust > 0.0) update_missile_mass_properties(missile);
+    if (missile.actual_thrust > 0.0) {
+        auto& world = world_entities();
+        consume_fuel(world, world.resolve(missile.id), full_flow * thrust_scale * time_step);
+    }
 }
 
 // Вычисляет управление ракетой
 double Simulation::guidance_throttle(
-    Missile& missile,
+    MissileWrite& missile,
     double time_step,
     const sim::Vec2& missile_gravity
 ) {
@@ -200,7 +197,7 @@ double Simulation::guidance_throttle(
     }
 
     // Потерянная или далекая цель повторно не захватывается
-    const Asteroid* target = missile.target
+    const AsteroidRead* target = missile.target
         ? find_asteroid(*missile.target)
         : nullptr;
 
@@ -279,13 +276,14 @@ double Simulation::guidance_throttle(
 // Обновляет снаряды
 void Simulation::update_projectiles(double time_step) {
     // Снаряды летят баллистически под действием гравитации
-    for (Projectile& projectile : projectile_list) {
+    for (ProjectileWrite& projectile : projectile_list) {
         if (!projectile.alive) {
             continue;
         }
 
         projectile.age += time_step;
         projectile.previous_position = projectile.body.position;
+        projectile.previous_angle = projectile.body.angle;
 
         if (projectile.age >= projectile.lifetime) {
             projectile.alive = false;
@@ -320,13 +318,26 @@ void Simulation::update_projectiles(double time_step) {
 
 // Выполняет выстрел выбранного оружия
 FireResult Simulation::try_fire(WeaponType type) {
+    return try_fire_for(active_spacecraft_id, type);
+}
+
+FireResult Simulation::try_fire_for(std::uint32_t actor, WeaponType type) {
     if (!has_entity_ids(next_entity_id)) {
         return {false, {}, {}, "Диапазон идентификаторов объектов исчерпан"};
     }
-    Spacecraft& ship = active_spacecraft_mutable();
-
-    if (!ship.supports_weapon(type)) {
-        return {false, {}, {}, "Оружие недоступно на этом корабле"};
+    const auto entity = world_entities().resolve(actor);
+    auto& world = world_entities();
+    auto writable = weapon_platform(world, entity);
+    if (!writable) return {false, {}, {}, "Нет управления вооружением"};
+    auto& ship = *writable;
+    if (world.get<Health>(entity).hit_points <= 0) return {false, {}, {}, "Носитель уничтожен"};
+    const auto* warp = world.try_get<WarpExecution>(entity);
+    const auto& location = world.get<Location>(entity);
+    if ((warp && warp->state != WarpState::Idle) || !std::holds_alternative<InSystem>(location.value)) {
+        return {false, {}, {}, "Для стрельбы нужен свободный полёт в системе"};
+    }
+    if (!ship.weapon_models.supports(type, !ship.turrets.empty())) {
+        return {false, {}, {}, "Оружие недоступно"};
     }
 
     // Рельсотрон и ракеты используют разные процедуры выстрела
@@ -342,40 +353,45 @@ FireResult Simulation::try_fire(WeaponType type) {
     );
 }
 
+static void separate_ammunition(WeaponPlatform& ship, const RigidBody2D& before, const RigidBody2D& round) {
+    ship.assembly.refresh();
+    const auto departure_offset = round.position - before.position;
+    const auto departure_momentum = (round.velocity - before.velocity) * round.mass;
+    const auto remaining_offset = departure_offset * (-round.mass / ship.body.mass);
+    const auto remaining_angular_momentum = before.inertia * before.angular_velocity
+        - round.inertia * round.angular_velocity - cross(departure_offset - remaining_offset, departure_momentum);
+    const auto balanced_position = before.position + remaining_offset;
+    ship.previous_position += balanced_position - ship.body.position;
+    ship.body.position = balanced_position;
+    ship.body.velocity = before.velocity - departure_momentum / ship.body.mass;
+    ship.body.angular_velocity = remaining_angular_momentum / ship.body.inertia;
+}
+
 // Запускает ракету
-FireResult Simulation::fire_missile(Spacecraft& ship, MissileType type) {
-    // Сначала проверяем состояние корабля и пусковой установки
-    if (!ship.alive()) {
-        return {false, {}, {}, "Корабль уничтожен"};
+FireResult Simulation::fire_missile(WeaponPlatform& ship, MissileType type) {
+    auto& world = world_entities();
+    const auto root = world.resolve(ship.id);
+    const auto* launchers = world.try_get<ModuleIndex<MissileLauncher>>(root);
+    if (!launchers) return {false, {}, {}, "Нет пусковой установки"};
+    const auto& units = launchers->entities;
+    auto selected = static_cast<std::size_t>(ship.controls.next_missile_hatch);
+    std::size_t checked = 0;
+    while (checked < units.size() && world.get<MissileLauncher>(units[selected]).remaining > 0) {
+        selected = (selected + 1) % units.size();
+        ++checked;
     }
+    if (checked == units.size()) return {false, {}, {}, "Пусковые установки перезаряжаются"};
 
-    if (ship.warp_drive.active()) {
-        return {false, {}, {}, "Оружие недоступно во время варп-прыжка"};
-    }
-
-    if (ship.docked()) {
-        return {false, {}, {}, "Перед запуском отстыкуйтесь"};
-    }
-
-    if (ship.weapon_cooldown > 0.0) {
-        return {false, {}, {}, "Пусковая установка перезаряжается"};
-    }
-
-    // Выбираем характеристики и проверяем боезапас
-    const MissileSpecification& specification = type == MissileType::Standard
-        ? ship.standard_missile
-        : ship.homing_missile;
-
-    if (type == MissileType::Standard && ship.standard_ammo <= 0) {
+    if (type == MissileType::Standard && ship.ammo.standard_ammo <= 0) {
         return {false, {}, {}, "Нет обычных ракет"};
     }
 
     if (type == MissileType::Homing) {
-        if (ship.homing_ammo <= 0) {
+        if (ship.ammo.homing_ammo <= 0) {
             return {false, {}, {}, "Нет самонаводящихся ракет"};
         }
 
-        const Asteroid* target = ship.selected_target
+        const AsteroidRead* target = ship.selected_target
             ? find_asteroid(*ship.selected_target)
             : nullptr;
 
@@ -389,85 +405,38 @@ FireResult Simulation::fire_missile(Spacecraft& ship, MissileType type) {
         }
     }
 
-    // Создаем ракету в выбранной шахте корабля
-    Missile missile;
-    auto reserved = next_entity_id;
-    missile.id = claim_entity_id(reserved);
-    missile.owner_ship_id = ship.id;
-    missile.current_system_id = ship.current_system_id;
-    missile.type = type;
-
-    double hatch_offset = 0.0;
-
-    if (ship.spacecraft_class == SpacecraftClass::MediumCruiser) {
-        hatch_offset = ship.next_missile_hatch == 0 ? 12.0 : -12.0;
-    } else if (ship.spacecraft_class == SpacecraftClass::HeavyBattleship) {
-        hatch_offset = ship.next_missile_hatch == 0 ? 55.0 : -55.0;
+    const auto& mount = world.get<AssemblyAttachment>(units[selected]);
+    const auto& launcher = world.get<MissileLauncher>(units[selected]);
+    const auto exit = mount.position + rotated(launcher.definition.exit_offset, mount.angle);
+    const auto& model = type == MissileType::Standard ? ship.weapon_models.standard_series : ship.weapon_models.homing_series;
+    const RigidBody2D before = ship.body;
+    const auto position = ship.world_point(exit);
+    const auto id = spawn_model(ModelPlacement{*model, 0, ship.current_system_id, position,
+        point_velocity(before, position), before.angle + mount.angle, before.angular_velocity, {}, {},
+        MunitionPlacement{ship.id, type == MissileType::Homing ? ship.selected_target : std::nullopt}});
+    auto& ammo = ship.ammo;
+    if (type == MissileType::Standard) --ammo.standard_ammo;
+    else --ammo.homing_ammo;
+    auto& fired = world.get<MissileLauncher>(units[selected]);
+    fired.remaining = fired.definition.reload_time;
+    ship.controls.next_missile_hatch = static_cast<int>((selected + 1) % units.size());
+    ship.controls.weapon_cooldown = fired.remaining;
+    for (auto unit : units) {
+        ship.controls.weapon_cooldown = std::min(ship.controls.weapon_cooldown, world.get<MissileLauncher>(unit).remaining);
     }
+    separate_ammunition(ship, before, find_missile(id)->body);
 
-    // Ракета наследует положение, скорость и направление корабля
-    missile.body.position = ship.body.position
-        + sim::rotated({0.0, hatch_offset}, ship.body.angle);
-    missile.previous_position = missile.body.position;
-    missile.body.velocity = point_velocity(ship.body, missile.body.position);
-    missile.body.angle = ship.body.angle;
-    missile.dry_mass = specification.dry_mass();
-    missile.fuel_mass = specification.fuel_mass;
-    missile.initial_fuel_mass = specification.fuel_mass;
-    missile.maximum_thrust = specification.maximum_thrust;
-    missile.specific_impulse = specification.specific_impulse;
-    missile.collision_radius = specification.collision_radius;
-    missile.seeker_range = specification.seeker_range;
-    missile.turn_rate = specification.turn_rate;
-    missile.lifetime = specification.lifetime;
-    missile.heavy_sprite = specification.heavy_sprite;
-    update_missile_mass_properties(missile);
-
-    // Самонаводящейся ракете передаем выбранную цель
-    if (type == MissileType::Standard) {
-        missile.guidance_state = GuidanceState::None;
-    } else {
-        missile.target = ship.selected_target;
-        missile.guidance_state = GuidanceState::Tracking;
-    }
-
-    missile_list.push_back(missile);
-    next_entity_id = reserved;
-    if (type == MissileType::Standard) --ship.standard_ammo;
-    else --ship.homing_ammo;
-    if (ship.spacecraft_class != SpacecraftClass::Interceptor) {
-        ship.next_missile_hatch = ship.next_missile_hatch == 0 ? 1 : 0;
-    }
-    ship.update_mass_properties();
-    ship.weapon_cooldown = ship.spacecraft_class == SpacecraftClass::HeavyBattleship
-        ? 0.8
-        : ship.spacecraft_class == SpacecraftClass::MediumCruiser
-            ? 0.35
-            : 0.55;
-
-    return {true, missile.id, {}, {}};
+    return {true, id, {}, {}};
 }
 
 // Стреляет из рельсотрона
-FireResult Simulation::fire_railgun(Spacecraft& ship) {
+FireResult Simulation::fire_railgun(WeaponPlatform& ship) {
     // Проверяем корабль, боезапас и выбранную цель
-    if (!ship.alive()) {
-        return {false, {}, {}, "Корабль уничтожен"};
-    }
-
-    if (ship.warp_drive.active()) {
-        return {false, {}, {}, "Оружие недоступно во время варп-прыжка"};
-    }
-
-    if (ship.docked()) {
-        return {false, {}, {}, "Перед выстрелом отстыкуйтесь"};
-    }
-
-    if (ship.railgun_ammo <= 0) {
+    if (ship.ammo.railgun_ammo <= 0) {
         return {false, {}, {}, "Нет снарядов"};
     }
 
-    const Asteroid* target = ship.selected_target
+    const AsteroidRead* target = ship.selected_target
         ? find_asteroid(*ship.selected_target)
         : nullptr;
 
@@ -481,8 +450,8 @@ FireResult Simulation::fire_railgun(Spacecraft& ship) {
     std::size_t selected_index = 0;
     std::optional<GunTurret> selected_turret;
     for (std::size_t offset = 0; offset < ship.turrets.size(); ++offset) {
-        const std::size_t index = (ship.next_turret + offset) % ship.turrets.size();
-        auto turret = ship.turrets[index];
+        const std::size_t index = (ship.controls.next_turret + offset) % ship.turrets.size();
+        auto turret = static_cast<GunTurret>(ship.turrets[index]);
         update_turret(0.0, ship, target, turret);
         if (turret.has_firing_solution && turret.reload_timer <= 0.0 &&
             turret.aim_error <= 2.0 * constants::pi / 180.0) {
@@ -500,42 +469,19 @@ FireResult Simulation::fire_railgun(Spacecraft& ship) {
     // Выпускаем снаряд вдоль фактического направления башни
     const double world_angle = ship.body.angle + selected_turret->local_angle;
     const sim::Vec2 direction = sim::rotated({1.0, 0.0}, world_angle);
-    const sim::Vec2 turret_point = ship.body.position
-        + sim::rotated(selected_turret->local_position, ship.body.angle);
-
-    Projectile projectile;
-    auto reserved = next_entity_id;
-    projectile.id = claim_entity_id(reserved);
-    projectile.owner_ship_id = ship.id;
-    projectile.current_system_id = ship.current_system_id;
-    projectile.body.position = turret_point + direction * 12.0;
-    projectile.previous_position = projectile.body.position;
-    projectile.body.velocity = point_velocity(ship.body, turret_point)
-        + direction * ship.railgun.muzzle_velocity;
-    projectile.body.angle = world_angle;
-    projectile.body.mass = ship.railgun.projectile_mass;
-    projectile.body.inertia = 0.5 * projectile.body.mass
-        * ship.railgun.projectile_radius * ship.railgun.projectile_radius;
-    projectile.radius = ship.railgun.projectile_radius;
-    projectile.lifetime = ship.railgun.projectile_lifetime;
-    projectile_list.push_back(projectile);
-
-    next_entity_id = reserved;
+    const auto position = ship.world_point(selected_turret->local_position) + direction * 12.0;
+    const RigidBody2D before = ship.body;
+    const auto id = spawn_model(ModelPlacement{*ship.weapon_models.railgun_series, 0, ship.current_system_id,
+        position, point_velocity(before, position) + direction * ship.weapon_models.railgun.muzzle_velocity,
+        world_angle, before.angular_velocity, {}, {}, MunitionPlacement{ship.id, {}}});
     update_turrets(0.0, ship);
-    ship.next_turret = (selected_index + 1) % ship.turrets.size();
-    --ship.railgun_ammo;
-    ship.update_mass_properties();
-
-    // Отдача прикладывается в реальной точке башни
-    const sim::Vec2 impulse = -direction * (
-        ship.railgun.projectile_mass * ship.railgun.muzzle_velocity
-    );
-
-    ship.body.apply_impulse_at_point(impulse, turret_point);
-    ship.turrets[selected_index].reload_timer = ship.railgun.reload_time;
+    ship.controls.next_turret = (selected_index + 1) % ship.turrets.size();
+    ship.ammo.railgun_ammo -= 1;
+    separate_ammunition(ship, before, projectile_list.find(world_entities().resolve(id))->body);
+    ship.turrets[selected_index].reload_timer = ship.weapon_models.railgun.reload_time;
     ship.turrets[selected_index].muzzle_flash_timer = 0.08;
 
-    return {true, {}, projectile.id, {}};
+    return {true, {}, id, {}};
 }
 
 } // namespace sim

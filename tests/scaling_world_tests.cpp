@@ -41,7 +41,7 @@ int main() {
             "aggregate tolerance or resource invariant violated");
     }
     const auto first = b.front();
-    const auto scene = aggregate.find_spacecraft(first)->current_system_id;
+    const std::uint32_t scene = aggregate.find_spacecraft(first)->current_system_id;
     require(indexed.request_control(first, agents::Controller::Player), "handoff command");
     step(aggregate, indexed);
     require(!aggregate.coasting(first) && indexed.inspect(first)->permit.owner == agents::Controller::Player,

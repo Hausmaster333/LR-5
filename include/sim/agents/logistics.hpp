@@ -39,10 +39,20 @@ struct Depot {
     std::uint64_t supplied{};
     std::uint64_t consumed{};
 
+    std::uint64_t surplus() const noexcept {
+        const auto available = stock - reserved_out;
+        return available > desired ? available - desired : 0;
+    }
+
     std::uint64_t shortage() const noexcept {
         const auto assigned = stock + reserved_in;
         return assigned < desired ? desired - assigned : 0;
     }
+};
+
+enum class DeliveryPurpose {
+    Transfer,
+    Supply
 };
 
 struct DeliveryOrder {
@@ -53,6 +63,7 @@ struct DeliveryOrder {
     std::uint64_t amount;
     std::optional<factions::FactionId> authority;
     DeliveryStatus status{DeliveryStatus::Queued};
+    DeliveryPurpose purpose{DeliveryPurpose::Transfer};
     std::string reason;
 };
 
@@ -106,13 +117,14 @@ class LogisticsLedger {
         }
 
         std::uint64_t submit(std::uint32_t ship, std::uint32_t source, std::uint32_t destination,
-                             std::uint64_t amount, std::optional<factions::FactionId> authority) {
+                             std::uint64_t amount, std::optional<factions::FactionId> authority,
+                             DeliveryPurpose purpose = DeliveryPurpose::Transfer) {
             if (sequence >= std::numeric_limits<std::uint32_t>::max() - 0x80000000ULL) {
                 throw std::overflow_error("strategy order identity exhausted");
             }
             const auto id = sequence + 1;
             orders.emplace(id, DeliveryOrder{id, ship, source, destination, amount, authority,
-                                             DeliveryStatus::Queued, {}});
+                                             DeliveryStatus::Queued, purpose, {}});
             sequence = id;
             return id;
         }

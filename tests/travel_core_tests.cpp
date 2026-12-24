@@ -29,20 +29,23 @@ int main() {
         Executor executor;
         for (ShipId id = 1; id <= 4; ++id) expect(executor.add_ship(id, a, {0, 8}), "ship registered");
         const auto leg = low.routes[0].legs[0];
-        expect(executor.request(network, 2, leg, {}) == Outcome::Waiting, "first arrival in queue");
-        expect(executor.request(network, 1, leg, {}) == Outcome::Waiting, "second arrival in queue");
+        for (auto id : {2, 1})
+            expect(executor.request(network, id, leg, {}) == Outcome::Waiting, "request before boundary");
         const auto admitted = executor.admit(network, 10);
-        expect(admitted.size() == 1 && admitted[0] == std::pair{ShipId{2}, Outcome::Accepted}, "FIFO one slot");
+        expect(admitted.size() == 2 && executor.ship(1).transit && executor.ship(2).transit &&
+            executor.ship(1).transit->id != executor.ship(2).transit->id, "parallel transits");
         const auto active = executor.ship(2).transit->id;
         expect(executor.arrive(2, active, 130, false) == Outcome::Waiting, "unsafe exit waits");
-        expect(executor.admit(network, 130).empty(), "slot held during unsafe exit");
+        expect(executor.request(network, 4, leg, {}) == Outcome::Waiting &&
+            executor.admit(network, 130).front().second == Outcome::Accepted, "unsafe exit does not block entry");
+        expect(executor.request(network, 3, leg, {}) == Outcome::Waiting, "pending request");
         network.edge(gate).open = false;
         const auto denied = executor.admit(network, 130);
-        expect(denied.size() == 1 && denied[0] == std::pair{ShipId{1}, Outcome::Replan}, "closure rejects waiter");
+        expect(denied.size() == 1 && denied[0] == std::pair{ShipId{3}, Outcome::Replan}, "closure before admission");
         expect(executor.arrive(2, active, 131, true) == Outcome::Arrived
             && executor.ship(2).position == b, "closure does not cancel active transit");
         expect(executor.arrive(2, active, 131, true) == Outcome::Ignored, "duplicate is idempotent");
-        expect(executor.ship(1).resources.energy_j == 8, "no debit when denied");
+        expect(executor.ship(3).resources.energy_j == 8, "no debit when denied");
 
         const auto fallback = rich.routes[0].legs[0];
         expect(executor.request(network, 3, fallback, {}) == Outcome::Waiting, "corridor requested");

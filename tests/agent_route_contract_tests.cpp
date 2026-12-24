@@ -5,7 +5,7 @@
 
 namespace sim {
 struct AgentRouteTestAccess {
-    static void center(GateFixture &f, unsigned n, sim::Spacecraft &ship) {
+    static void center(GateFixture &f, unsigned n, sim::SpacecraftWrite &ship) {
         auto *b = f.world.find_beacon(f.systems.at(n).beacon_id);
         ship.body.position = ship.previous_position = b->body.position;
         ship.body.velocity = b->body.velocity;
@@ -75,29 +75,29 @@ struct AgentRouteTestAccess {
         expect(controller.assign(a, {13, agents::Role::Scout, 0, {target}}, start) &&
                    controller.assign(b, {14, agents::Role::Scout, 0, {target}}, start),
                "T39 fixture");
-        auto &one = *controller.runtime.agents().find(a);
-        auto &two = *controller.runtime.agents().find(b);
+        auto one = *controller.runtime.agents().find(a);
+        auto two = *controller.runtime.agents().find(b);
         controller.apply_events(0);
         auto own = controller.observe(one, 0);
         controller.observe(two, 0);
-        expect(own.has_value() && !controller.missions.at(b).known_edge_policy.at(edge.value).first, "T39 own rights");
+        expect(own.has_value() && !controller.missions.at(b).knowledge.known_edge_policy.at(edge.value).first, "T39 own rights");
         one.goal = 100;
         auto p = controller.plan(one, *own, *one.goal, 128);
         expect(p.status == search::SearchStatus::Found && one.plan.replace(std::move(p.path)), "T12 genuine plan");
         auto issued = one.plan.issue();
         expect(issued && issued->action.kind == agents::ActionKind::Travel && issued->action.route.front().edge == edge,
                "T12 actual shortcut");
-        auto &m = controller.missions.at(a);
-        m.pending = *issued;
+        auto m = controller.missions.at(a);
+        m.execution.pending = *issued;
         w.set_edge_policy(edge, {factions::AccessPolicy::OwnerOnly, 2});
         const auto refusal = w.start_warp_route_for_ship(a, allowed.routes.front());
         expect(!refusal.success && refusal.issue == sim::WarpIssue::AccessDenied, "T39 actual admission refusal");
         controller.learn_refusal(a, m, refusal.issue);
-        expect(m.denied_access.contains(edge.value) && !controller.missions.at(b).denied_access.contains(edge.value),
+        expect(m.knowledge.denied_access.contains(edge.value) && !controller.missions.at(b).knowledge.denied_access.contains(edge.value),
                "T39 personal refusal");
         expect(w.set_warp_edge_status(edge, false, false) && w.set_warp_edge_status(remote, false, false),
                "T39 closed edges");
-        ship.radar_range = 0;
+        sim::WorldGeometryFixture::set_radar_for_setup(f.world, ship.id, 0);
         ship.body.position.x += 1; // В зоне допуска, но маяк вне нулевого локального радара.
         controller.apply_events(1);
         controller.observe(one, 1);
@@ -108,25 +108,25 @@ struct AgentRouteTestAccess {
         expect(w.set_warp_edge_status(remote, true, true), "T12 allow real detour");
         controller.apply_events(2);
         controller.observe(one, 2);
-        const auto revision = m.revision, graph = w.route_graph().revision();
+        const auto revision = m.progress.revision, graph = w.route_graph().revision();
         std::size_t small = 1;
-        expect(controller.start_segment(a, m, small) && m.deferred_navigation &&
+        expect(controller.start_segment(a, m, small) && m.execution.deferred_navigation &&
                    one.last_plan_status == search::SearchStatus::BudgetExceeded && small == 0 &&
                    !ship.warp_drive.active(),
                "T12 residual deferred within allowance");
         std::size_t larger = 128;
         expect(controller.start_segment(a, m, larger) && larger < 128 && ship.warp_drive.active() &&
-                   m.pending->action.route.front().edge != edge && m.revision == revision &&
+                   m.execution.pending->action.route.front().edge != edge && m.progress.revision == revision &&
                    graph == w.route_graph().revision(),
                "T12 larger budget starts real repaired route on unchanged snapshot");
         std::cout << "T12 PASS 1 then " << 128 - larger << " expansions budget during route recovery\n";
         expect(w.set_warp_edge_status(edge, true, true), "T39 identical EdgeId reopening");
         w.set_edge_policy(edge, {factions::AccessPolicy::OwnerOnly, 1});
-        ship.radar_range = 100; // Реальное локальное обновление ранее отвергнутого EdgeId.
+        sim::WorldGeometryFixture::set_radar_for_setup(f.world, ship.id, 100); // Реальное локальное обновление ранее отвергнутого EdgeId.
         controller.apply_events(3);
         controller.observe(one, 3);
         expect(one.navigation.known(edge, 3, 360).last_status == agents::GateStatus::Open &&
-                   !m.denied_access.contains(edge.value),
+                   !m.knowledge.denied_access.contains(edge.value),
                "T39 same ID reopened and clears refusal");
         std::cout
             << "T39 PASS equal-key divergent rights, actor switch, private refusal, residual closure and reopening\n";
@@ -143,7 +143,7 @@ struct AgentRouteTestAccess {
              {std::tuple{0U, 2U, 9.25, 1.0}, std::tuple{0U, 1U, 2.25, 3.0}, std::tuple{1U, 2U, 2.25, 3.0}}) {
             sim::WorldGeometryFixture::set_edge_cost(w, arc(f, from, to), time, energy);
         }
-        ship.warp_energy_j = 6;
+        ship.set_warp_energy(6);
         sim::HierarchicalNavigation hierarchy;
         sim::HierarchyResult witness;
         const auto offer = w.preview_hierarchical_for_ship(id, a, c, hierarchy, &witness);
@@ -160,9 +160,9 @@ struct AgentRouteTestAccess {
         bool first = false, second = false;
         for (unsigned i = 0; i < 5000 && ship.warp_drive.active(); ++i) {
             f.step();
-            if (ship.warp_drive.state != sim::WarpState::Transit)
+            if (ship.warp_drive.execution.state != sim::WarpState::Transit)
                 continue;
-            if (!ship.warp_drive.current_route_index) {
+            if (!ship.warp_drive.execution.current_route_index) {
                 expect(ship.warp_energy_j == 3.75, "T27 first exact charge");
                 first = true;
             } else {

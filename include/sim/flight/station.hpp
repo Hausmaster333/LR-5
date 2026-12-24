@@ -30,10 +30,7 @@ struct StationTelemetry {
     OrbitalElements orbit{};
 };
 
-struct StationCollider {
-    Vec2 local_center{}; // Координаты центра, м
-    double radius{0.0}; // Радиус, м
-};
+using StationCollider = CircleCollider;
 
 struct DockingPort {
     std::size_t id{0};

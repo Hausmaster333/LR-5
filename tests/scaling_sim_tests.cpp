@@ -18,8 +18,8 @@ auto run(sim::CivilianSchedule schedule, double fps, double time_scale) {
     sim::WorldGeometryFixture::clear_asteroids(world);
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     const auto& beacons = world.active_star_system().navigation_beacons;
-    const auto origin = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
-    const auto destination = std::ranges::find(beacons, "Saturn: beacon 1", &sim::NavigationBeacon::name);
+    const auto origin = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    const auto destination = std::ranges::find(beacons, "Saturn: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
     require(origin != beacons.end() && destination != beacons.end(), "scene has no demo beacons");
     auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
     ship.body.position = ship.previous_position = origin->body.position;
@@ -34,8 +34,8 @@ auto run(sim::CivilianSchedule schedule, double fps, double time_scale) {
         if (agents.complete(ship.id)) return;
         if (agents.detail(ship.id) == sim::CivilianDetail::EventDriven && !revoked) {
             admitted = world.tick();
-            const auto leg = ship.warp_drive.current_route_index;
-            revoked = world.set_warp_edge_status(ship.warp_drive.route.legs.at(leg).edge, false, false);
+            const auto leg = ship.warp_drive.execution.current_route_index;
+            revoked = world.set_warp_edge_status(ship.warp_drive.execution.route.legs.at(leg).edge, false, false);
         }
         agents.tick(world.tick());
         world.step(sim::constants::fixed_time_step, {});
@@ -52,7 +52,7 @@ auto run(sim::CivilianSchedule schedule, double fps, double time_scale) {
     }
     require(agents.complete(ship.id) && admitted && revoked, "cargo did not finish after revocation");
     return std::pair{
-        std::tuple{world.tick(), admitted, ship.id, ship.current_system_id, ship.warp_energy_j,
+        std::tuple{world.tick(), admitted, ship.id, static_cast<std::uint32_t>(ship.current_system_id), ship.warp_energy_j,
                    ship.fuel_mass, agents.visited(ship.id)},
         agents.stats()
     };
@@ -69,8 +69,8 @@ void docked_aggregate() {
     require(system && !system->navigation_beacons.empty(), "missing distant beacon");
     const auto beacon = system->navigation_beacons.front().id;
     auto* ship = sim::WorldGeometryFixture::find_ship_for_setup(world, id);
-    ship->fuel_mass = 100;
-    const auto original_dock = ship->docking;
+    ship->set_fuel(100);
+    const auto original_dock = ship->docking.value();
     sim::AgentSimulation agents(world, {24, true});
     // A docked cargo ship may work at its explicitly registered depot,
     // but docking elsewhere in the scene does not satisfy a survey.
@@ -94,7 +94,7 @@ void docked_aggregate() {
     require(agents.inspect(id)->permit.epoch == epoch + 2
         && ship->id == id && ship->fuel_mass == 100 && ship->docking.has_value()
         && ship->docking->port_id == original_dock->port_id, "handoff preserves dock and resources");
-    ship->fuel_mass = 25;
+    ship->set_fuel(25);
     require(agents.detail(id) == sim::CivilianDetail::Detailed, "critical reserve cannot sleep");
 }
 

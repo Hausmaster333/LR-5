@@ -36,6 +36,7 @@ namespace sim {
 
 class HierarchicalNavigation;
 struct HierarchyResult;
+struct OrbitMotion;
 
 // Управляет всеми объектами, физическими шагами и игровыми действиями.
 class Simulation : private WorldState {
@@ -43,14 +44,15 @@ class Simulation : private WorldState {
         explicit Simulation(WorldDefinition definition, std::uint32_t seed = 42);
         void reset(WorldDefinition definition, std::uint32_t seed);
         // Снимок независим; живой объект с привязками заменяется только через reset.
-        Simulation(const Simulation&) = default;
+        Simulation(const Simulation& other);
         Simulation& operator=(const Simulation&) = delete;
         Simulation& operator=(Simulation&&) = delete;
 
         std::uint64_t session_generation() const noexcept { return session_generation_value; }
         bool queue_civilian_acceleration(std::uint32_t ship_id, Vec2 acceleration, double reserve);
         void step(double time_step, const ControlState& controls); // Шаг симуляции
-        FireResult try_fire(WeaponType type); // Применяет выбранный класс оружия активного корабля.
+        FireResult try_fire(WeaponType type);
+        FireResult try_fire_for(std::uint32_t actor, WeaponType type); // Применяет выбранный класс оружия активного корабля.
         // Переключает стыковку или мягкий захват активного корабля
         DockingResult try_toggle_docking();
         DockingResult try_toggle_docking_for_ship(std::uint32_t ship_id,
@@ -58,6 +60,7 @@ class Simulation : private WorldState {
 
         TargetSelectionResult select_target(const Vec2& world_position, double radius);
         TargetSelectionResult select_target(std::uint32_t target_id);
+        TargetSelectionResult select_target_for(std::uint32_t actor, std::uint32_t target_id);
 
         // Явная настройка сценария; наблюдатель не управляет физическим полем.
         void enable_isolated_coasting(bool enabled) noexcept { isolated_coasting = enabled; }
@@ -72,6 +75,10 @@ class Simulation : private WorldState {
         };
         std::uint32_t add_civilian_coaster(std::uint32_t system, double radius, double phase);
         std::uint32_t add_civilian_coaster(std::uint32_t system, double radius, double phase, CivilianLoadout loadout);
+        std::uint32_t spawn_model(ModelPlacement placement);
+        bool remove_model(std::uint32_t id);
+        std::optional<PrototypeId> model_of(std::uint32_t id) const;
+        std::optional<RigidBody2D> model_body(std::uint32_t id) const;
 
         void enable_station_asteroid_fields(bool enabled) noexcept {
             replenish_station_fields = enabled;
@@ -95,24 +102,27 @@ class Simulation : private WorldState {
         ) const;
         OrbitalElements orbital_elements(const RigidBody2D& body) const;
 
-        const std::vector<Spacecraft>& spacecrafts() const { return spacecraft_list; }
+        const auto& spacecrafts() const { return spacecraft_list; }
 
-        const Spacecraft& active_spacecraft() const;
+        const SpacecraftRead* active_pilot() const { return find_spacecraft(active_spacecraft_id); }
+        void release_pilot() { active_spacecraft_id = 0; ship_telemetry = {}; }
+        const SpacecraftRead& active_spacecraft() const;
 
-        const Spacecraft* find_spacecraft(std::uint32_t id) const;
+        const SpacecraftRead* find_spacecraft(std::uint32_t id) const;
 
         std::uint32_t active_spacecraft_id_value() const { return active_spacecraft_id; }
 
-        const std::vector<OrbitalStation>& stations() const { return station_list; }
-        const OrbitalStation* find_station(std::uint32_t id) const;
-        const OrbitalStation* find_nearest_station(
+        const auto& stations() const { return station_list; }
+        const DockingHostRead* find_docking_host(std::uint32_t id) const;
+        const OrbitalStationRead* find_station(std::uint32_t id) const;
+        const OrbitalStationRead* find_nearest_station(
             std::uint32_t system_id,
             const Vec2& position
         ) const;
 
-        const std::vector<Missile>& missiles() const { return missile_list; }
-        const std::vector<Projectile>& projectiles() const { return projectile_list; }
-        const std::vector<Asteroid>& asteroids() const { return asteroid_list; }
+        const auto& missiles() const { return missile_list; }
+        const auto& projectiles() const { return projectile_list; }
+        const auto& asteroids() const { return asteroid_list; }
         std::optional<GravitySource> gravity_source(std::uint32_t system, std::uint32_t body) const;
         const Telemetry& telemetry() const;
 
@@ -123,24 +133,32 @@ class Simulation : private WorldState {
         bool suitable_port_exists(std::uint32_t ship_id, std::uint32_t station_id) const;
         bool suitable_port_free(std::uint32_t ship_id, std::uint32_t station_id) const;
 
-        std::optional<std::uint32_t> selected_target() const { return active_spacecraft().selected_target; }
-        WeaponType selected_weapon() const { return active_spacecraft().selected_weapon; }
+        std::optional<std::uint32_t> selected_target() const { return active_spacecraft_id ? active_spacecraft().selected_target : std::nullopt; }
+        WeaponType selected_weapon() const { return active_spacecraft_id ? active_spacecraft().selected_weapon : WeaponType{}; }
 
         void set_selected_weapon(WeaponType type);
         std::uint32_t seed() const { return seed_value; }
-        int score() const { return score_value; }
+        std::uint64_t destroyed_asteroids() const noexcept { return asteroid_destructions; }
         double time() const { return clock.time(); }
         SimTick tick() const noexcept { return clock.tick(); }
 
         bool stationkeeping_enabled(std::uint32_t station_id) const;
 
-        const Missile* find_missile(std::uint32_t id) const;
+        const MissileRead* find_missile(std::uint32_t id) const;
 
         double selected_target_distance() const; // Возвращает расстояние до выбранной цели, м
         bool selected_target_in_range() const;
 
-        const Universe& universe() const { return universe_state; }
-        const StarSystem& active_star_system() const;
+        const WorldUniverse& universe() const;
+        // География без пробуждения орбит. Для положения тел нужен find_star_system.
+        const auto& atlas() const noexcept { return universe_state.galaxies; }
+        const WorldGalaxy* map_galaxy_for_system(std::uint32_t system_id) const;
+        const WorldGalaxy* map_galaxy_for_beacon(std::uint32_t beacon_id) const;
+        std::size_t deferred_system_count() const noexcept { return orbits.pending(); }
+        WarpCommandResult start_expedition(std::uint32_t ship, std::uint32_t destination,
+            Vec2 exit, worldgen::FreeWarpProfile profile);
+        std::vector<std::uint32_t> nearby_systems(std::uint32_t source, double range_ly) const;
+        const WorldSystem& active_star_system() const;
         std::uint32_t active_star_system_id_value() const { return active_star_system_id; }
         const RouteGraph& route_graph() const;
         struct GeneratedSystemRef {
@@ -152,16 +170,17 @@ class Simulation : private WorldState {
             GeneratedRegionProfile profile = {}, std::span<const GeneratedRegionEntry> entries = {});
         RoutePreviewResult preview_free_warp(std::uint32_t target, worldgen::FreeWarpProfile profile) const;
         RoutePreviewResult preview_hybrid_warp(std::uint32_t target, worldgen::HybridProfile profile) const;
+        bool set_warp_conditions(graph::EdgeId id, WarpConditions conditions);
         bool set_warp_edge_status(graph::EdgeId id, bool open, bool allowed);
         bool cancel_warp_route();
         bool cancel_warp_route_for_ship(std::uint32_t ship_id);
         const Route* active_route() const;
-        const NavigationBeacon* find_beacon(std::uint32_t beacon_id) const;
-        const StarSystem* find_star_system(std::uint32_t system_id) const;
-        const StarSystem* find_star_system_for_beacon(std::uint32_t beacon_id) const;
-        const Galaxy* find_galaxy_for_system(std::uint32_t system_id) const;
-        const Galaxy* find_galaxy_for_beacon(std::uint32_t beacon_id) const;
-        const NavigationBeacon* find_nearest_beacon(const Vec2& position, double radius) const;
+        const BeaconRead* find_beacon(std::uint32_t beacon_id) const;
+        const WorldSystem* find_star_system(std::uint32_t system_id) const;
+        const WorldSystem* find_star_system_for_beacon(std::uint32_t beacon_id) const;
+        const WorldGalaxy* find_galaxy_for_system(std::uint32_t system_id) const;
+        const WorldGalaxy* find_galaxy_for_beacon(std::uint32_t beacon_id) const;
+        const BeaconRead* find_nearest_beacon(const Vec2& position, double radius) const;
         RoutePreviewResult preview_warp_routes_to_beacon(
             std::uint32_t target_beacon_id,
             RouteCostMode mode = RouteCostMode::Balanced
@@ -206,6 +225,8 @@ class Simulation : private WorldState {
         friend struct AgentRouteTestAccess;
         friend struct WorldGeometryFixture;
         friend class AgentSimulation;
+        friend class WorldAgentStore;
+
 
         RouteGraph live_navigation_for_ship(std::uint32_t ship) const;
 
@@ -241,7 +262,7 @@ class Simulation : private WorldState {
             std::uint32_t body_id,
             double time
         ) const;
-        const CelestialBody* dominant_celestial_body_at(
+        const CelestialRead* dominant_celestial_body_at(
             std::uint32_t system_id,
             const Vec2& position,
             double time
@@ -255,20 +276,31 @@ class Simulation : private WorldState {
             std::uint32_t system_id,
             std::uint32_t parent_body_id
         ) const;
-        StarSystem* find_star_system_mutable(std::uint32_t system_id);
+        WorldSystem* find_star_system_mutable(std::uint32_t system_id);
 
         void validate_circular_pair();
+        void publish_model(const PrototypeCatalog& catalog, const ModelPlacement& placement);
+        struct GravityFrame;
+        const std::vector<Vec2>& predicted_positions(const WorldSystem& system, double time) const;
 
         void update_universe();
+        void defer_empty_systems();
+        const WorldGalaxy* beacon_galaxy(std::uint32_t beacon) const;
         void update_warp_drives(SimTick target_tick);
-        void collect_warp_phase_work(std::vector<Spacecraft*>& pending);
-        void process_warp_boundary(std::vector<Spacecraft*>& pending);
+        struct PendingWarp {
+            const FlightRead* ship;
+            WarpExecution* execution;
+        };
+
+        void collect_warp_phase_work(std::vector<PendingWarp>& pending);
+        void process_warp_boundary(const std::vector<PendingWarp>& pending);
         void activate_warp_work(std::uint32_t ship_id);
-        void update_warp_drive(Spacecraft& ship);
+        void finish_warp_phase(FlightWrite& ship);
+        using ArrivalIndex = std::unordered_map<std::uint32_t, std::vector<const SpacecraftRead*>>;
 
         void maintain_station_asteroid_fields();
-        void replenish_asteroids(const OrbitalStation& station, const StarSystem& system, std::mt19937& rng, bool initial);
-        void validate_field_profile(const OrbitalStation& station, const StarSystem& system) const;
+        void replenish_asteroids(const OrbitalStationRead& station, const WorldSystem& system, std::mt19937& rng, bool initial);
+        void validate_field_profile(const OrbitalStationRead& station, const WorldSystem& system) const;
         void spawn_asteroid(
             std::uint32_t system_id,
             AsteroidMotion motion,
@@ -278,72 +310,80 @@ class Simulation : private WorldState {
             std::mt19937& rng
         );
 
-        void update_stations(double time_step);
-        void update_spacecrafts(double time_step, const ControlState& controls);
+        void update_stations(double time_step, GravityFrame& gravity);
+        void update_spacecrafts(double time_step, const ControlState& controls, GravityFrame& gravity);
         void resolve_docking_assists();
 
-        void update_spacecraft(Spacecraft& ship, double time_step, const ControlState& controls);
+        void update_spacecraft(Maneuver& ship, double time_step, const ControlState& controls);
 
-        void configure_engine_controls(Spacecraft& ship, double time_step, const ControlState& controls);
+        void configure_engine_controls(Maneuver& ship, double time_step, const ControlState& controls);
 
-        void apply_docking_assist(Spacecraft& ship); // Прикладывает силы и момент контроллера мягкой стыковки
-        void apply_engine_forces(Spacecraft& ship, double time_step);
+        double apply_docking_assist(Maneuver& ship, double time_step);
+        double apply_engine_forces(Maneuver& ship, double time_step);
 
-        void update_active_telemetry(const Spacecraft& ship, const Vec2& gravity_before);
-        void update_spacecraft_timers(Spacecraft& ship, double time_step);
-        void update_turrets(double time_step, Spacecraft& ship);
-        void update_turret(double time_step, const Spacecraft& ship, const Asteroid* target,
+        void update_active_telemetry(Maneuver& ship, const Vec2& gravity_before);
+        void update_turret_timers(WeaponPlatform& ship, double time_step);
+        void update_turrets(double time_step, WeaponPlatform& ship);
+        void update_turret(double time_step, const WeaponPlatform& ship, const AsteroidRead* target,
             GunTurret& turret) const;
         void update_missiles(double time_step);
-        void update_missile(Missile& missile, double time_step);
+        void update_missile(MissileWrite& missile, double time_step);
 
         // Рассчитывает направление и долю тяги системы наведения
-        double guidance_throttle(Missile& missile, double time_step, const Vec2& missile_gravity);
+        double guidance_throttle(MissileWrite& missile, double time_step, const Vec2& missile_gravity);
 
         void update_projectiles(double time_step);
         void update_asteroids(double time_step);
-        bool sample_static_asteroid(Asteroid& asteroid, double time) const;
+        template <class Rock>
+        bool sample_static_asteroid(Rock& asteroid, double time) const;
         void update_docked_ships();
         void cancel_docking_assist(std::uint32_t ship_id);
         std::optional<bool> apply_station_service(std::uint32_t ship_id, std::uint32_t station_id,
             bool refuel, std::uint64_t amount);
+        bool assign_cargo_amount(std::uint32_t id, std::uint64_t lots);
 
-        Spacecraft& active_spacecraft_mutable();
-        Spacecraft* find_spacecraft_mutable(std::uint32_t id);
-        OrbitalStation* find_station_mutable(std::uint32_t id);
+        SpacecraftWrite& active_spacecraft_mutable();
+        SpacecraftWrite* find_spacecraft_mutable(std::uint32_t id);
+        OrbitalStationWrite* find_station_mutable(std::uint32_t id);
+        std::optional<FlightWrite> write_flight(std::uint32_t id);
+        std::optional<SpacecraftWrite> write_spacecraft(std::uint32_t id);
+        std::optional<DockingHostWrite> write_docking_host(std::uint32_t id);
+        std::optional<OrbitalStationWrite> write_station(std::uint32_t id);
         static void validate_passive_engines(const Spacecraft& ship);
-        static void validate_spacecraft_pose(const Spacecraft& ship);
-        bool valid_stationkeeping_target(const OrbitalStation& station) const;
-        void apply_stationkeeping(OrbitalStation& station, double time_step);
-        void apply_station_attitude_control(OrbitalStation& station, double time_step);
+        template <class Ship>
+        static void validate_spacecraft_pose(const Ship& ship);
+        bool valid_stationkeeping_target(std::uint32_t station_id) const;
+        void apply_stationkeeping(OrbitMotion& station, double time_step);
+        void apply_station_attitude_control(OrbitMotion& station, double time_step);
         void update_station_composite_properties(
-            OrbitalStation& station,
+            DockingHostWrite& station,
             bool preserve_center_of_mass
         );
         void resolve_collisions();
         void resolve_spacecraft_asteroid_collisions();
-        void resolve_projectile_spacecraft_collisions();
-        void resolve_spacecraft_station_collisions();
+        void resolve_projectile_contacts();
+        struct ContactRegions;
+        void resolve_spacecraft_station_collisions(const ContactRegions* regions = nullptr);
         void resolve_station_collisions();
         void resolve_shield_boundary_collisions();
         void resolve_station_structure_collisions();
         bool asteroid_hits_station_structure(
-            const OrbitalStation& station,
-            const Asteroid& asteroid
+            const OrbitalStationRead& station,
+            const AsteroidRead& asteroid
         ) const;
-        void resolve_celestial_collisions();
+        void resolve_celestial_collisions(const ContactRegions& regions);
         void remove_dead_entities();
 
-        FireResult fire_missile(Spacecraft& ship, MissileType type);
-        FireResult fire_railgun(Spacecraft& ship);
+        FireResult fire_missile(WeaponPlatform& ship, MissileType type);
+        FireResult fire_railgun(WeaponPlatform& ship);
 
         bool target_exists(std::uint32_t id) const;
 
-        const Asteroid* find_asteroid(std::uint32_t id) const;
+        const AsteroidRead* find_asteroid(std::uint32_t id) const;
 
-        DockClass required_dock_class(const Spacecraft& ship) const;
-        bool fits_port(const Spacecraft& ship, const DockingPort& port) const;
-        DockingSolution docking_solution_for(const Spacecraft& ship,
+        DockClass required_dock_class(const FlightRead& ship) const;
+        bool fits_port(const FlightRead& ship, const DockingPort& port) const;
+        DockingSolution docking_solution_for(const FlightRead& ship,
             std::optional<std::uint32_t> station_id = {}) const;
 
         bool docking_port_reserved_by_other(
@@ -352,58 +392,45 @@ class Simulation : private WorldState {
         ) const;
 
         bool collider_in_docking_corridor(
-            const OrbitalStation& station,
-            const Spacecraft& ship,
+            const DockingHostRead& station,
+            const FlightRead& ship,
             const CircleCollider& collider,
             const Vec2& world_center
         ) const;
 
-        void latch_spacecraft(Spacecraft& ship, const DockingReference& reference); // Объединяет корабль со станцией с сохранением импульсов
+        void latch_spacecraft(FlightWrite& ship, const DockingReference& reference); // Объединяет корабль со станцией с сохранением импульсов
         void unlatch_spacecraft(
-            Spacecraft& ship,
-            OrbitalStation& station,
+            FlightWrite& ship,
+            DockingHostWrite& station,
             DockingPort& port
         ); // Разделяет корабль и станцию равными противоположными импульсами
-        void damage_spacecraft(Spacecraft& ship, double damage, const Vec2& impact_position); // Уменьшает прочность и создаёт событие уничтожения
+        bool hit_damageable(std::uint32_t owner, std::uint32_t system, Vec2 start,
+            const RigidBody2D& round, double radius);
+        void notify_damage(ecs::Entity entity);
+        void apply_damage(ecs::Entity entity, double damage, const Vec2& impact_position); // Уменьшает прочность и создаёт событие уничтожения
 
         Vec2 point_velocity(const RigidBody2D& body, const Vec2& world_point) const;
-        Vec2 station_point_velocity(
-            const OrbitalStation& station,
-            const Vec2& world_point
-        ) const;
         BodyOrbitSample sample_pair_body(std::uint32_t body_id, double time) const;
-        Vec2 celestial_position_at(std::uint32_t body_id, double time) const;
-        Vec2 celestial_velocity_at(std::uint32_t body_id, double time) const;
-        Vec2 celestial_position_in_system_at(
-            const StarSystem& system,
-            std::uint32_t body_id,
-            double time
-        ) const;
-        Vec2 celestial_velocity_in_system_at(
-            const StarSystem& system,
-            std::uint32_t body_id,
-            double time
-        ) const;
         const RouteNode* route_node_for_beacon(std::uint32_t beacon_id) const;
         bool route_is_valid(const Route& route) const;
-        RoutePreviewResult plan_hybrid_warp(const Spacecraft& ship, std::uint32_t from,
+        RoutePreviewResult plan_hybrid_warp(const FlightRead& ship, std::uint32_t from,
             std::uint32_t to, worldgen::HybridProfile profile,
             const RouteGraph* knowledge = nullptr, std::optional<travel::Resources> available = {},
             search::SearchLimits limits = {.max_expansions = 20000}) const;
         std::optional<worldgen::FreeWarpLeg> free_warp_quote(
-            const Spacecraft& ship, std::uint32_t from, std::uint32_t to, worldgen::FreeWarpProfile profile,
+            const FlightRead& ship, std::uint32_t from, std::uint32_t to, worldgen::FreeWarpProfile profile,
             std::optional<travel::Resources> available = {}) const;
         bool route_edge_available(const RouteEdge& edge) const;
         void validate_world() const;
         struct WarpAdmission {
             WarpIssue issue{WarpIssue::None};
             std::optional<travel::Quote> quote;
-            std::uint32_t gate{};
         };
-        WarpAdmission check_warp_admission(const Spacecraft& ship, const Route& route, std::size_t leg,
+        WarpAdmission check_warp_admission(const FlightRead& ship, const Route& route, std::size_t leg,
             bool departure_only = false) const;
-        bool warp_exit_clear(const Spacecraft& ship, const StarSystem& system, Vec2 exit, double angle) const;
-        bool execute_warp_segment(Spacecraft& ship);
+        bool warp_exit_clear(const FlightRead& ship, const WorldSystem& system, Vec2 exit, double angle,
+            const ArrivalIndex* arrivals = nullptr) const;
+        bool execute_warp_segment(FlightWrite& ship, ArrivalIndex& arrivals);
 
         void push_event(
             SimulationEventType type,
@@ -423,9 +450,12 @@ class Simulation : private WorldState {
         void publish_session(Simulation& candidate);
         // Храним позиции, а не указатели во вложенные векторы мира.
         void update_isolated_coast_owners(double time_step);
-        bool step_isolated_coast(Spacecraft& ship, double time_step);
-        static WorldLookup build_world_lookup(const Universe& universe);
-        const StarSystem& system_at(SystemPosition position) const;
+        void step_isolated_coast(std::uint32_t system, BodyView<false> body, PreviousTransform& previous,
+            double time_step);
+        void register_gates(const RouteGraph& graph);
+        bool gate_connects(std::uint32_t gate, std::uint32_t from, std::uint32_t to) const;
+        static WorldLookup build_world_lookup(const WorldUniverse& universe);
+        const WorldSystem& system_at(SystemPosition position) const;
 
 };
 

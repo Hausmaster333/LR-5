@@ -9,15 +9,15 @@
 namespace sim {
 
 std::optional<worldgen::FreeWarpLeg> Simulation::free_warp_quote(
-    const Spacecraft& ship, std::uint32_t from_id, std::uint32_t to_id, worldgen::FreeWarpProfile profile,
+    const FlightRead& ship, std::uint32_t from_id, std::uint32_t to_id, worldgen::FreeWarpProfile profile,
     std::optional<travel::Resources> available) const {
     const auto* from = find_beacon(from_id);
     const auto* to = find_beacon(to_id);
     const auto* source_system = find_star_system_for_beacon(from_id);
     const auto* target_system = find_star_system_for_beacon(to_id);
-    const auto* galaxy = find_galaxy_for_beacon(from_id);
-    if (!from || !to || !source_system || !target_system || !galaxy || from_id == to_id
-        || galaxy != find_galaxy_for_beacon(to_id) || ship.current_system_id != source_system->id
+    const auto* galaxy = beacon_galaxy(from_id);
+    if (!ship.warp_available() || !from || !to || !source_system || !target_system || !galaxy || from_id == to_id
+        || galaxy != beacon_galaxy(to_id) || ship.current_system_id != source_system->id
         || (ship.body.position - from->body.position).length() > from->activation_radius) return std::nullopt;
     const bool local = source_system->id == target_system->id;
     if (!local && (from->type != NavigationBeaconType::Interstellar
@@ -25,7 +25,7 @@ std::optional<worldgen::FreeWarpLeg> Simulation::free_warp_quote(
     const auto region = local ? source_system->id : galaxy->id;
     const auto level = local ? worldgen::WarpScale::Local : worldgen::WarpScale::Interstellar;
     constexpr double meters_per_local_unit = 1.0e6;
-    const auto position = [&](const StarSystem& system, const NavigationBeacon& beacon) {
+    const auto position = [&](const WorldSystem& system, const BeaconRead& beacon) {
         const auto p = local ? beacon.body.position / meters_per_local_unit : system.interstellar_position_ly;
         return worldgen::WarpPoint{{beacon.id, {p.x, p.y}}, region};
     };
@@ -45,9 +45,10 @@ std::optional<worldgen::FreeWarpLeg> Simulation::free_warp_quote(
 }
 
 RoutePreviewResult Simulation::preview_free_warp(std::uint32_t target, worldgen::FreeWarpProfile profile) const {
+    if (!active_spacecraft_id) return {false, "Нет активного корабля", {}};
     const auto& ship = active_spacecraft();
     const auto* start = find_nearest_beacon(ship.body.position, std::numeric_limits<double>::infinity());
-    if (!ship.alive() || ship.docked() || ship.warp_drive.active() || !start)
+    if (!ship.warp_available() || !ship.alive() || ship.docked() || ship.warp_drive.active() || !start)
         return {false, "Свободный варп сейчас недоступен", {}};
     const auto selected = free_warp_quote(ship, start->id, target, profile);
     const auto* start_node = route_node_for_beacon(start->id);
@@ -67,9 +68,10 @@ RoutePreviewResult Simulation::preview_free_warp(std::uint32_t target, worldgen:
 }
 
 RoutePreviewResult Simulation::preview_hybrid_warp(std::uint32_t target, worldgen::HybridProfile profile) const {
+    if (!active_spacecraft_id) return {false, "Нет активного корабля", {}};
     const auto& ship = active_spacecraft();
     const auto* from = find_nearest_beacon(ship.body.position, std::numeric_limits<double>::infinity());
-    if (!ship.alive() || ship.docked() || ship.warp_drive.active() || !from)
+    if (!ship.warp_available() || !ship.alive() || ship.docked() || ship.warp_drive.active() || !from)
         return {false, "Смешанный маршрут сейчас недоступен", {}};
     if ((from->body.position - ship.body.position).length() > from->activation_radius)
         return {false, "Корабль вне зоны стартового маяка", {}};
@@ -86,9 +88,10 @@ RoutePreviewResult Simulation::preview_known_hybrid_for_ship(
     return plan_hybrid_warp(*ship, from, to, profile, &known, resources, limits);
 }
 
-RoutePreviewResult Simulation::plan_hybrid_warp(const Spacecraft& ship, std::uint32_t from,
+RoutePreviewResult Simulation::plan_hybrid_warp(const FlightRead& ship, std::uint32_t from,
     std::uint32_t to, worldgen::HybridProfile profile, const RouteGraph* knowledge,
     std::optional<travel::Resources> available, search::SearchLimits limits) const {
+    if (!ship.warp_available()) return {false, "Варп-привод недоступен", {}, search::SearchStatus::InvalidQuery};
     const auto graph = knowledge ? *knowledge : live_navigation_for_ship(ship.id);
     constexpr double local_unit = 1.0e6;
     std::vector<worldgen::WarpNode> nodes;

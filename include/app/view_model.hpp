@@ -1,6 +1,8 @@
 #pragma once
 
 #include "sim/physics/vec2.hpp"
+#include "agents/goap.hpp"
+#include <string>
 #include "sim/navigation/warp_drive.hpp"
 #include "sim/world/star_system.hpp"
 
@@ -10,7 +12,12 @@
 #include <span>
 #include <vector>
 
+namespace sim { struct CivilianInspection; }
+
 namespace app {
+
+const char* action_label(agents::ActionKind action);
+std::string observed_action(const sim::CivilianInspection& record);
 
 struct MapTransform {
     sim::Vec2 centre;
@@ -37,11 +44,15 @@ struct MapTransform {
     }
 };
 
-inline sim::Vec2 system_map_origin(std::span<const sim::CelestialBody> bodies) {
-    const auto root = std::ranges::find_if(bodies, [](const sim::CelestialBody& body) {
+inline sim::Vec2 system_map_origin(const auto& bodies) {
+    const auto root = std::ranges::find_if(bodies, [](const auto& body) {
         return !body.parent_body_id;
     });
-    return root == bodies.end() ? sim::Vec2{} : root->body.position;
+    return root == std::ranges::end(bodies) ? sim::Vec2{} : root->body.position;
+}
+
+inline sim::Vec2 system_map_origin(std::span<const sim::CelestialBody> bodies) {
+    return system_map_origin<std::span<const sim::CelestialBody>>(bodies);
 }
 
 inline bool better_map_focus(double distance, double limit, std::uint32_t id, std::uint32_t chosen) {
@@ -87,19 +98,26 @@ struct WarpPresentation {
     bool waiting_exit() const noexcept { return issue == sim::WarpIssue::WaitingExit; }
 };
 
-inline WarpPresentation warp_presentation(const sim::WarpDrive& warp, travel::Tick tick) {
+inline WarpPresentation warp_presentation(const auto& warp, const auto& settings, double transit_progress) {
     double duration = 0.0;
     switch (warp.state) {
         case sim::WarpState::Preparing: duration = warp.preparation_duration; break;
-        case sim::WarpState::Opening: duration = warp.opening_duration; break;
+        case sim::WarpState::Opening: duration = settings.opening_duration; break;
         case sim::WarpState::Transit: duration = warp.transit_duration; break;
-        case sim::WarpState::Exiting: duration = warp.exit_duration; break;
-        case sim::WarpState::Cooldown: duration = warp.cooldown_duration; break;
+        case sim::WarpState::Exiting: duration = settings.exit_duration; break;
+        case sim::WarpState::Cooldown: duration = settings.cooldown_duration; break;
         case sim::WarpState::Idle: break;
     }
     return {warp.state, warp.issue, warp.state == sim::WarpState::Transit
-        ? warp.transit_progress_at(tick)
+        ? transit_progress
         : duration > 0.0 ? std::clamp(warp.state_timer / duration, 0.0, 1.0) : 0.0, duration > 0.0};
+}
+
+inline WarpPresentation warp_presentation(const auto& warp, travel::Tick tick) {
+    if constexpr (requires { warp.execution; })
+        return warp_presentation(warp.execution, warp.settings, warp.transit_progress_at(tick));
+    else
+        return warp_presentation(warp, warp, warp.transit_progress_at(tick));
 }
 
 } // namespace app

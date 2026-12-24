@@ -5,147 +5,109 @@
 #include <agents/execution.hpp>
 #include <agents/knowledge.hpp>
 
-#include <ecs/ecs.hpp>
-
 #include <algorithm>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <unordered_set>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace agents {
 
 enum class Role {
     Cargo,
-    Scout
+    Scout,
+    Service
 };
 
-struct AgentRecord {
+// Представление рабочего набора компонентов на время решения.
+template <bool ReadOnly>
+struct AgentView {
+    template <class T>
+    using Field = std::conditional_t<ReadOnly, const T, T>;
+
     std::uint32_t ship;
-    Role role;
-    std::optional<std::uint32_t> scene;
-    ControlOwnership control;
-    NavigationKnowledge navigation;
-    PlanExecution plan;
-    PlanningRetry retry;
-    std::optional<std::uint32_t> goal;
-    std::optional<search::SearchStatus> last_plan_status{};
-    GoalStatus goal_status{GoalStatus::Idle};
+    const Role& role;
+    Field<std::optional<std::uint32_t>>& scene;
+    Field<ControlOwnership>& control;
+    Field<NavigationKnowledge>& navigation;
+    Field<PlanExecution>& plan;
+    Field<PlanningRetry>& retry;
+    Field<std::optional<std::uint32_t>>& goal;
+    Field<std::optional<search::SearchStatus>>& last_plan_status;
+    Field<GoalStatus>& goal_status;
+
+    operator AgentView<true>() const noexcept requires (!ReadOnly);
 };
 
-class AgentRoster {
-    private:
-        ecs::Registry registry;
-        std::map<std::uint32_t, ecs::Entity> by_ship;
-        std::multimap<std::uint32_t, std::uint32_t> by_scene;
+using AgentRecord = AgentView<false>;
+using AgentRead = AgentView<true>;
 
-        void erase_location(std::uint32_t ship, std::optional<std::uint32_t> scene) {
-            if (!scene) {
-                return;
-            }
-            const auto [first, last] = by_scene.equal_range(*scene);
-            for (auto it = first; it != last; ++it) {
-                if (it->second == ship) {
-                    by_scene.erase(it);
-                    return;
-                }
-            }
-        }
+// Хранилище для автономного запуска Runtime без приложения.
+class LocalAgentStore {
+    private:
+        struct Data {
+            Role role;
+            std::optional<std::uint32_t> scene;
+            ControlOwnership control;
+            NavigationKnowledge navigation;
+            PlanExecution plan;
+            PlanningRetry retry;
+            std::optional<std::uint32_t> goal;
+            std::optional<search::SearchStatus> last_plan_status;
+            GoalStatus goal_status{GoalStatus::Idle};
+        };
+
+        std::map<std::uint32_t, Data> records;
 
     public:
-        AgentRecord* find(std::uint32_t ship) noexcept {
-            const auto found = by_ship.find(ship);
-            return found == by_ship.end() ? nullptr : registry.try_get<AgentRecord>(found->second);
+        std::optional<AgentRecord> find(std::uint32_t actor) noexcept {
+            const auto found = records.find(actor);
+            if (found == records.end()) return std::nullopt;
+            auto& data = found->second;
+            return AgentRecord{actor, data.role, data.scene, data.control, data.navigation, data.plan,
+                data.retry, data.goal, data.last_plan_status, data.goal_status};
         }
 
-        const AgentRecord* find(std::uint32_t ship) const noexcept {
-            const auto found = by_ship.find(ship);
-            return found == by_ship.end() ? nullptr : registry.try_get<AgentRecord>(found->second);
+        std::optional<AgentRead> find(std::uint32_t actor) const noexcept {
+            const auto found = records.find(actor);
+            if (found == records.end()) return std::nullopt;
+            const auto& data = found->second;
+            return AgentRead{actor, data.role, data.scene, data.control, data.navigation, data.plan,
+                data.retry, data.goal, data.last_plan_status, data.goal_status};
         }
 
-        bool add(std::uint32_t ship, Role role, std::optional<std::uint32_t> scene) {
-            if (by_ship.contains(ship)) {
-                return false;
-            }
-            const auto entity = registry.create();
-            try {
-                registry.emplace<AgentRecord>(entity, AgentRecord{
-                    ship, role, scene, ControlOwnership{}, {}, {}, {}, {}
-                });
-                by_ship.emplace(ship, entity);
-                if (scene) {
-                    by_scene.emplace(*scene, ship);
-                }
-            } catch (...) {
-                by_ship.erase(ship);
-                registry.destroy(entity);
-                throw;
-            }
-            return true;
+        bool add(std::uint32_t actor, Role role, std::optional<std::uint32_t> scene) {
+            return records.emplace(actor, Data{role, scene, ControlOwnership{}, {}, {}, {}, {}, {}}).second;
         }
 
-        bool erase(std::uint32_t ship) {
-            const auto found = by_ship.find(ship);
-            if (found == by_ship.end()) {
-                return false;
-            }
-            erase_location(ship, registry.get<AgentRecord>(found->second).scene);
-            registry.destroy(found->second);
-            by_ship.erase(found);
-            return true;
-        }
-
-        bool enter_scene(std::uint32_t ship, std::optional<std::uint32_t> scene) {
-            auto* record = find(ship);
-            if (!record) {
-                return false;
-            }
-            if (record->scene == scene) {
-                return true;
-            }
-            if (scene) {
-                by_scene.emplace(*scene, ship);
-            }
-            erase_location(ship, record->scene);
-            record->scene = scene;
-            return true;
-        }
-
-        std::vector<std::uint32_t> in_scene(std::uint32_t scene) const {
-            std::vector<std::uint32_t> result;
-            const auto [first, last] = by_scene.equal_range(scene);
-            for (auto it = first; it != last; ++it) {
-                result.push_back(it->second);
-            }
-            std::sort(result.begin(), result.end());
-            return result;
-        }
-
-        // Диагностический полный обход: не входит в горячий цикл.
-        [[nodiscard]] bool indexes_consistent() const {
-            std::size_t placed = 0;
-            for (const auto& [ship, entity] : by_ship) {
-                const auto* record = registry.try_get<AgentRecord>(entity);
-                if (!record || record->ship != ship) return false;
-                if (record->scene) {
-                    const auto [first, last] = by_scene.equal_range(*record->scene);
-                    if (std::count_if(first, last, [ship](const auto& entry) {
-                            return entry.second == ship;
-                        }) != 1) return false;
-                    ++placed;
-                }
-            }
-            return placed == by_scene.size();
-        }
-
-        std::vector<std::uint32_t> ordered_ships() const {
-            std::vector<std::uint32_t> result;
-            result.reserve(by_ship.size());
-            for (const auto& [ship, entity] : by_ship) {
-                result.push_back(ship);
-            }
-            return result;
-        }
+        void erase(std::uint32_t actor) { records.erase(actor); }
 };
 
-}
+template <class Store = LocalAgentStore>
+class AgentRoster {
+    private:
+        Store store;
+        std::unordered_set<std::uint32_t> actors;
+        std::multimap<std::uint32_t, std::uint32_t> by_scene;
+
+        void erase_location(std::uint32_t actor, std::optional<std::uint32_t> scene);
+
+    public:
+        explicit AgentRoster(Store storage = {});
+
+        std::optional<AgentRecord> find(std::uint32_t actor) noexcept;
+        std::optional<AgentRead> find(std::uint32_t actor) const noexcept;
+        bool add(std::uint32_t actor, Role role, std::optional<std::uint32_t> scene);
+        bool erase(std::uint32_t actor);
+        bool enter_scene(std::uint32_t actor, std::optional<std::uint32_t> scene);
+        std::vector<std::uint32_t> in_scene(std::uint32_t scene) const;
+        [[nodiscard]] bool indexes_consistent() const;
+        std::vector<std::uint32_t> ordered_ships() const;
+};
+
+} // namespace agents
+
+#include <agents/roster.tpp>

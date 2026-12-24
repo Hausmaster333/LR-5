@@ -23,7 +23,8 @@ enum class ActionKind {
     Load,
     Deliver,
     Survey,
-    Approach
+    Approach,
+    Arrive
 };
 
 struct NavigationStep {

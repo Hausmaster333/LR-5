@@ -5,7 +5,8 @@
 
 namespace sim {
 
-bool Simulation::sample_static_asteroid(Asteroid& asteroid, double time) const {
+template <class Rock>
+bool Simulation::sample_static_asteroid(Rock& asteroid, double time) const {
     const auto* system = find_star_system(asteroid.current_system_id);
     const auto* parent = system ? find_celestial_body(*system, asteroid.orbit_parent_body_id) : nullptr;
     if (!parent || !std::isfinite(parent->mass) || parent->mass <= 0.0 ||
@@ -35,14 +36,17 @@ bool Simulation::sample_static_asteroid(Asteroid& asteroid, double time) const {
     return true;
 }
 
+template bool Simulation::sample_static_asteroid(Asteroid&, double) const;
+
 void Simulation::update_asteroids(double time_step) {
-    for (Asteroid& asteroid : asteroid_list) {
+    for (AsteroidWrite& asteroid : asteroid_list) {
         if (!asteroid.alive) {
             continue;
         }
 
         // Сохраняем прошлое положение для непрерывных столкновений
         asteroid.previous_position = asteroid.body.position;
+        asteroid.previous_angle = asteroid.body.angle;
 
         if (asteroid.motion == AsteroidMotion::Static) {
             if (!sample_static_asteroid(asteroid, clock.time() + time_step)) {

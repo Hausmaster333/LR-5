@@ -22,7 +22,7 @@ void cancellation(ResetCase mode) {
     require(ship.docking.has_value(), "initial physical dock");
     const auto station = ship.docking->station_id;
     const auto beacon = world.active_star_system().navigation_beacons.front().id;
-    ship.fuel_mass = 10;
+    ship.set_fuel(10);
     sim::AgentSimulation controller(world);
     require(controller.assign(ship.id, {1, agents::Role::Cargo, beacon, {beacon}}, beacon), "assign");
     require(controller.add_service({station, beacon, 40, 0}), "register partial refuel");
@@ -46,7 +46,7 @@ void cancellation(ResetCase mode) {
     require(fresh && fresh->docked(), "new ship");
     if (mode == ResetCase::NewTicket) {
         sim::AgentSimulation next(world);
-        fresh->fuel_mass = 10;
+        fresh->set_fuel(10);
         require(next.assign(id, {2, agents::Role::Cargo, beacon, {beacon}}, beacon) &&
                     next.add_service({fresh->docking->station_id, beacon, 40, 0}),
                 "F1 new session real service");

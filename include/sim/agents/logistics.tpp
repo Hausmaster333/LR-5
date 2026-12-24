@@ -11,6 +11,9 @@ bool LogisticsLedger::reserve_and_assign(std::uint64_t id, Assign&& assign) {
         order.amount > source->second.stock - source->second.reserved_out ||
         order.amount > target->second.capacity - target->second.stock - target->second.reserved_in ||
         busy(order.ship)) return false;
+    // Явная перевозка может превышать целевой запас. Снабжение закрывает только текущий дефицит.
+    if (order.purpose == DeliveryPurpose::Supply &&
+        (order.amount > source->second.surplus() || order.amount > target->second.shortage())) return false;
     const auto [commitment, inserted] = committed_ships.emplace(order.ship, id);
     if (!inserted) return false;
     try {

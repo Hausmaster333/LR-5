@@ -10,7 +10,6 @@ namespace agents {
 
 enum class GateStatus {
     Open,
-    Busy,
     Closed
 };
 

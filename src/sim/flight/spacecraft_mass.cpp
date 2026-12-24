@@ -1,4 +1,4 @@
-#include "sim/flight/spacecraft.hpp"
+#include "sim/flight/flight_objects.hpp"
 #include "sim/physics/constants.hpp"
 
 #include <algorithm>
@@ -9,7 +9,7 @@
 namespace sim {
 
 namespace {
-std::array<double, 3> carried_mass_parts(const Spacecraft& ship) {
+std::array<double, 3> carried_mass_parts(const auto& ship) {
     return {ship.standard_ammo * ship.standard_missile.wet_mass,
             ship.homing_ammo * ship.homing_missile.wet_mass,
             ship.railgun_ammo * ship.railgun.projectile_mass};
@@ -26,31 +26,54 @@ double Engine::mass_flow_at_full_thrust() const {
 }
 
 // Возвращает полную массу корабля
-double Spacecraft::total_mass() const {
-    const auto parts = carried_mass_parts(*this);
-    return std::accumulate(parts.begin(), parts.end(), dry_mass + fuel_mass);
+static double total_mass_of(const auto& ship) {
+    const auto parts = carried_mass_parts(ship);
+    return std::accumulate(parts.begin(), parts.end(), ship.dry_mass + ship.fuel_mass);
 }
 
 // Возвращает момент инерции корабля
-double Spacecraft::moment_of_inertia() const {
+static double inertia_of(const auto& ship) {
     // Считаем массу оставшегося боезапаса
-    const auto parts = carried_mass_parts(*this);
+    const auto parts = carried_mass_parts(ship);
     const double ammunition_mass = (parts[0] + parts[1]) + parts[2];
 
     // Складываем инерцию корпуса, топлива и боезапаса
-    const double hull = dry_mass * (length * length + width * width) / 12.0;
-    const double fuel = fuel_mass * (
-        0.45 * length * 0.45 * length
-        + 0.35 * width * 0.35 * width
+    const double hull = ship.dry_mass * (ship.length * ship.length + ship.width * ship.width) / 12.0;
+    const double fuel = ship.fuel_mass * (
+        0.45 * ship.length * 0.45 * ship.length
+        + 0.35 * ship.width * 0.35 * ship.width
     ) / 12.0;
     const double ammunition = ammunition_mass * (
-        0.30 * length * 0.30 * length
-        + 0.25 * width * 0.25 * width
+        0.30 * ship.length * 0.30 * ship.length
+        + 0.25 * ship.width * 0.25 * ship.width
     ) / 12.0;
 
     const double inertia = hull + fuel + ammunition;
     return std::isfinite(inertia) ? std::max(1.0, inertia) : inertia;
 }
+
+
+double Spacecraft::total_mass() const { return total_mass_of(*this); }
+double Spacecraft::moment_of_inertia() const { return inertia_of(*this); }
+
+template <bool ReadOnly>
+double FlightState<ReadOnly>::total_mass() const { return assembly_mass.unloaded.mass; }
+
+template <bool ReadOnly>
+double FlightState<ReadOnly>::moment_of_inertia() const { return assembly_mass.unloaded.inertia; }
+
+template <bool ReadOnly>
+void FlightState<ReadOnly>::update_mass_properties() requires (!ReadOnly) {
+    assembly.refresh();
+}
+
+template <bool ReadOnly>
+void FlightState<ReadOnly>::set_fuel(double quantity) requires (!ReadOnly) {
+    assembly.set_fuel(quantity);
+}
+
+template struct FlightState<true>;
+template struct FlightState<false>;
 
 void Spacecraft::update_mass_properties() {
     body.mass = total_mass();

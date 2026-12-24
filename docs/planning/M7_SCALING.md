@@ -4,6 +4,8 @@
 
 ## ADR-055: часы и причинность событий
 
+[Реализация и проверка физического шага](PHYSICS_SCALE.md) охватывает общий расчёт данных гравитации, параллельную интеграцию независимых тел, отсев контактов и отдельные замеры аналитического LOD.
+
 Основание: [ADR-036](../architecture/SIMULATION_LOOP.md), [ADR-035](../architecture/WORLD_STATE.md), [очередь](../architecture/COMMANDS_AND_EVENTS.md), [DOM-020/ADR-050](../domain/TRAVEL.md), [план M7](ROADMAP.md).
 
 - Штатный клиент запрашивает 120 одинаковых шагов на секунду модельного времени. Ускорение повышает число запросов, а не физический dt. Пауза не добавляет новых шагов и не съедает уже существующий backlog. Бюджет ограничивает выполнение в одном кадре; ещё не исполненные шаги остаются в очереди.
@@ -30,13 +32,12 @@
 ## Проверки и способ повторить
 
 ```sh
-cmake -S . -B build/m7 -DCMAKE_BUILD_TYPE=Release -DSIMULATION_BUILD_BENCHMARKS=ON
-cmake --build build/m7
-ctest --test-dir build/m7 --output-on-failure
-./build/m7/space_sim --scale-demo
-./build/m7/space_sim --scale-demo-pan
-./build/m7/simulation_scale_benchmark > m7.csv
-./build/m7/simulation_scale_benchmark --queues > m7-queues.csv
+cmake -P build.cmake test
+cmake -P build.cmake bench
+./build/linux/release/space_sim --scale-demo
+./build/linux/release/space_sim --scale-demo-pan
+./build/linux/bench/simulation_scale_benchmark > m7.csv
+./build/linux/bench/simulation_scale_benchmark --queues > m7-queues.csv
 ```
 
 - `simulation_scheduler_tests`: сортированный эталон, одинаковые сроки, запрет прошлого, отмена и чистка.

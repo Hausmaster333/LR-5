@@ -39,7 +39,7 @@ int Application::run_travel_demo() {
     confirm_pending_route();
     if (!ship.warp_drive.active()) return fail("confirmation did not start");
     const auto deadline = chosen.quote.metrics.duration + 40 * travel::ticks_per_second;
-    for (travel::Tick i = 0; i < deadline && ship.warp_drive.current_route_index == 0; ++i) {
+    for (travel::Tick i = 0; i < deadline && ship.warp_drive.execution.current_route_index == 0; ++i) {
         simulation_state.step(sim::constants::fixed_time_step, {});
         if (i % travel::ticks_per_second == 0) {
             process_events();
@@ -48,7 +48,7 @@ int Application::run_travel_demo() {
             render();
         }
     }
-    if (ship.warp_drive.current_route_index != 1 || ship.warp_drive.route.legs.front().edge != chosen.edge
+    if (ship.warp_drive.execution.current_route_index != 1 || ship.warp_drive.execution.route.legs.front().edge != chosen.edge
         || ship.warp_energy_j != before - chosen.quote.metrics.use.energy_j) {
         return fail("arrival, exact edge or debit did not match");
     }

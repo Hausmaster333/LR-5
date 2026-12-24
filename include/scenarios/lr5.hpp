@@ -4,12 +4,14 @@
 #include "scenarios/lr5_roles.hpp"
 
 #include <stdexcept>
+#include <memory>
 
 #include <cstdint>
 
 namespace scenarios {
 
 sim::WorldDefinition make_lr5();
+std::unique_ptr<sim::AgentSimulation> make_lr5_civilian_controller(sim::Simulation& world);
 std::vector<sim::Engine> lr5_interceptor_engines();
 void reset_lr5_strategy_demo(sim::Simulation& world, std::uint32_t seed);
 void reset_lr5_at_beacon(sim::Simulation& world, std::uint32_t seed, std::uint32_t beacon, bool clear_asteroids = true);
@@ -23,7 +25,7 @@ inline void reset_lr5(sim::Simulation& world, std::uint32_t seed) {
     world.reset(make_lr5(), seed);
 }
 
-inline const sim::StarSystem& require_lr5_solar_system(const sim::Simulation& world) {
+inline const sim::WorldSystem& require_lr5_solar_system(const sim::Simulation& world) {
     const auto* result = world.find_star_system(lr5_solar_system);
     if (!result) throw std::logic_error("LR-5 requires its Solar System");
     return *result;

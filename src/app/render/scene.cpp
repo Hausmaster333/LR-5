@@ -1,6 +1,7 @@
 #include "sim/agents/agent_simulation.hpp"
 #include "scenarios/lr5_roles.hpp"
 #include "app/application.hpp"
+#include "app/view_model.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,17 +16,25 @@
 
 // Рисует один кадр
 void Application::render() {
+    draw_frame();
+    window.display();
+}
+
+void Application::draw_frame() {
     // Сначала рисуем мир от дальних объектов к ближним
     window.clear(sf::Color(4, 7, 16));
     draw_stars();
 
     const bool show_strategic_map = strategic_map_visible();
     const bool solar_local = view_has_decoration();
+    const auto* watched = observer_mode == ObserverMode::Sandbox && observed_ship
+        ? simulation_state.find_spacecraft(*observed_ship) : nullptr;
+    const bool remote = watched && !watched->physically_present();
 
     if (show_strategic_map) {
         draw_strategic_map();
         draw_route_focus();
-    } else {
+    } else if (!remote) {
         draw_celestial_bodies();
         if (solar_local) {
             draw_profile_local_details();
@@ -35,7 +44,25 @@ void Application::render() {
         }
     }
 
-    if (!show_strategic_map) {
+    if (remote && !show_strategic_map) {
+        const auto center = screen_center();
+        const float span = window.getSize().x * 0.26f;
+        const auto fraction = static_cast<float>(watched->warp_drive.transit_progress_at(simulation_state.tick()));
+        const float x = center.x - span + 2 * span * fraction;
+        const sf::Color amber(237, 177, 101);
+        const sf::Vertex track[]{
+            sf::Vertex({center.x - span, center.y}, amber), sf::Vertex({x, center.y}, amber),
+            sf::Vertex({x, center.y}, sf::Color(112, 115, 116)),
+            sf::Vertex({center.x + span, center.y}, sf::Color(112, 115, 116))
+        };
+        window.draw(track, 4, sf::Lines);
+        sf::CircleShape marker(6, 4);
+        marker.setOrigin(6, 6);
+        marker.setPosition(x, center.y);
+        marker.setFillColor(amber);
+        window.draw(marker);
+    }
+    if (!show_strategic_map && !remote) {
         draw_stations();
 
         draw_asteroids();
@@ -50,6 +77,7 @@ void Application::render() {
     if (diagnostics_visible && !show_strategic_map) {
         draw_debug_world_overlay();
     }
+    blend_charts();
     // Лабораторные подробности вызываются отдельно от игрового слоя.
     if (observer_mode != ObserverMode::Off) {
         draw_observer_ui();
@@ -63,41 +91,19 @@ void Application::render() {
         draw_pilot_ui();
     }
     if (observer_mode == ObserverMode::Off) draw_route_preview_panel();
-    window.display();
+    if (game.frontier() && font_loaded) draw_session_bar();
 }
 
 void Application::draw_civilian_inspector() {
-    if (!civilian_agents || !font_loaded) return;
+    if (!game.agents() || !font_loaded) return;
     const auto ship = simulation_state.active_spacecraft_id_value();
-    const auto record = civilian_agents->inspection(ship);
+    const auto record = game.agents()->inspection(ship);
     if (!record) return;
     const auto role = record->role == agents::Role::Cargo ? "грузовой" : "разведчик";
     const auto owner = record->owner == agents::Controller::Player ? "игрок" : "агент";
-    const auto state = civilian_agents->complete(ship) ? "задача выполнена" :
+    const auto state = game.agents()->complete(ship) ? "задача выполнена" :
         record->goal_status == agents::GoalStatus::SafeWait ? "безопасное ожидание" : "задача не завершена";
-    const auto detail = [&]() -> const char* {
-        switch (record->refusal) {
-            case sim::WarpIssue::GateClosed: return "Переход закрыт";
-            case sim::WarpIssue::AccessDenied: return "Нет допуска";
-            case sim::WarpIssue::InsufficientResources: return "Недостаточно ресурсов";
-            case sim::WarpIssue::DepartureChanged: return "Маяк вне зоны";
-            case sim::WarpIssue::NoFeasibleRoute: return "Условия маршрута изменились";
-            default: break;
-        }
-        if (!record->action) return "нет активного действия";
-        switch (*record->action) {
-            case agents::ActionKind::Travel: return "перелёт / подлёт";
-            case agents::ActionKind::Approach: return "Подлёт";
-            case agents::ActionKind::Dock: return "очередь / стыковка";
-            case agents::ActionKind::Refuel: return "заправка";
-            case agents::ActionKind::Repair: return "ремонт";
-            case agents::ActionKind::Undock: return "отстыковка";
-            case agents::ActionKind::Load: return "приём груза";
-            case agents::ActionKind::Deliver: return "выдача груза";
-            case agents::ActionKind::Survey: return "разведка";
-        }
-        return "нет активного действия";
-    }();
+    const auto detail = app::observed_action(*record);
     const auto outcome = [&]() -> const char* {
         if (!record->last_plan) return "нет результата поиска";
         switch (*record->last_plan) {
@@ -117,7 +123,7 @@ void Application::draw_civilian_inspector() {
         14.0f * scale, y + 3.0f * scale, 13.0f * scale, sf::Color::White);
     draw_text((record->goal ? "Цель " + std::to_string(*record->goal) : "Цель не выбрана")
         + " · " + outcome, 14.0f * scale, y + 21.0f * scale, 12.0f * scale, sf::Color(140, 212, 240));
-    draw_text(std::string(detail) + " · контактов " + std::to_string(record->contacts),
+    draw_text(detail + " · контактов " + std::to_string(record->contacts),
         14.0f * scale, y + 39.0f * scale, 12.0f * scale, sf::Color(140, 212, 240));
     draw_text("Tab: наблюдение · F8: передача управления",
         14.0f * scale, y + 57.0f * scale, 12.0f * scale, sf::Color(140, 212, 240));
@@ -137,7 +143,7 @@ void Application::draw_stars() {
 
 // Рисует только локальные детали Сатурна: кольцо A и орбиту Пана
 void Application::draw_profile_local_details() {
-    const sim::StarSystem* viewed_system = simulation_state.find_star_system(
+    const sim::WorldSystem* viewed_system = simulation_state.find_star_system(
         camera.viewed_system_id
     );
 
@@ -145,11 +151,11 @@ void Application::draw_profile_local_details() {
         return;
     }
 
-    const sim::StarSystem& system = *viewed_system;
+    const sim::WorldSystem& system = *viewed_system;
     const auto saturn = std::find_if(
         system.celestial_bodies.begin(),
         system.celestial_bodies.end(),
-        [this](const sim::CelestialBody& body) {
+        [this](const sim::CelestialRead& body) {
             return presentation.ring_body == body.id;
         }
     );
@@ -197,7 +203,7 @@ sf::Color Application::body_color(const sim::RgbColor& color, sf::Uint8 alpha) c
 void Application::draw_warp_effects() {
     // Полёт пилота показывается в координатах окна, а не в последней сцене.
     const auto& pilot = simulation_state.active_spacecraft();
-    if (pilot.warp_drive.state == sim::WarpState::Transit && observer_mode == ObserverMode::Off &&
+    if (pilot.warp_drive.execution.state == sim::WarpState::Transit && observer_mode == ObserverMode::Off &&
         camera.mode == CameraMode::FollowShip) {
         const auto center = screen_center();
         const auto fraction = static_cast<float>(pilot.warp_drive.transit_progress_at(simulation_state.tick()));
@@ -207,7 +213,7 @@ void Application::draw_warp_effects() {
         };
         window.draw(streaks, 2, sf::Lines);
     }
-    for (const sim::Spacecraft& ship : simulation_state.spacecrafts()) {
+    for (const sim::SpacecraftRead& ship : simulation_state.spacecrafts()) {
         if (!ship.physically_present_in(camera.viewed_system_id)) {
             continue;
         }
@@ -216,27 +222,18 @@ void Application::draw_warp_effects() {
             continue;
         }
 
-        const sim::WarpDrive& warp = ship.warp_drive;
-        const double duration = warp.state == sim::WarpState::Preparing
-            ? warp.preparation_duration
-            : warp.state == sim::WarpState::Opening
-                ? warp.opening_duration
-                : warp.state == sim::WarpState::Transit
-                    ? warp.transit_duration
-                    : warp.state == sim::WarpState::Exiting
-                        ? warp.exit_duration
-                        : warp.cooldown_duration;
-        const double progress = sim::clamp(warp.elapsed_seconds(simulation_state.tick()) / std::max(duration, 1e-6), 0.0, 1.0);
+        const auto& warp = ship.warp_drive;
+        const double progress = app::warp_presentation(warp, simulation_state.tick()).progress;
         const sf::Vector2f center = world_to_screen(ship.body.position);
         const sim::Vec2 forward = sim::rotated({1.0, 0.0}, ship.body.angle);
         const sim::Vec2 side = sim::perpendicular(forward);
-        const sim::Vec2 nose = ship.body.position + forward * (ship.length * 0.58);
-        const sim::Vec2 stern = ship.body.position - forward * (ship.length * 0.48);
+        const sim::Vec2 nose = ship.world_point({ship.length * 0.58, 0});
+        const sim::Vec2 stern = ship.world_point({-ship.length * 0.48, 0});
         const double pulse = 0.5 + 0.5 * std::sin(visual_time * 18.0);
-        const double length_factor = warp.state == sim::WarpState::Preparing ? 0.45 + 0.35 * progress
-            : warp.state == sim::WarpState::Opening ? 0.8 + 1.2 * progress
-            : warp.state == sim::WarpState::Transit ? 2.4
-            : warp.state == sim::WarpState::Exiting ? 1.7 * (1.0 - progress)
+        const double length_factor = warp.execution.state == sim::WarpState::Preparing ? 0.45 + 0.35 * progress
+            : warp.execution.state == sim::WarpState::Opening ? 0.8 + 1.2 * progress
+            : warp.execution.state == sim::WarpState::Transit ? 2.4
+            : warp.execution.state == sim::WarpState::Exiting ? 1.7 * (1.0 - progress)
             : 0.7 * (1.0 - progress);
         const double effect_length = ship.length * length_factor;
         const double effect_width = ship.width * (0.35 + 0.25 * pulse);
@@ -252,34 +249,34 @@ void Application::draw_warp_effects() {
             window.draw(line, 2, sf::Lines, sf::BlendAdd);
         };
 
-        if (warp.state == sim::WarpState::Preparing) {
+        if (warp.execution.state == sim::WarpState::Preparing) {
             for (int index = -2; index <= 2; index++) {
                 const double offset = static_cast<double>(index) * ship.width * 0.16;
                 const sim::Vec2 start = stern + side * offset;
-                const sim::Vec2 end = ship.body.position + side * offset
+                const sim::Vec2 end = ship.structural_origin() + side * offset
                     + forward * (ship.length * (0.15 + 0.25 * progress));
 
                 draw_energy_line(start, end, sf::Color(70, 225, 255, 95));
             }
         }
 
-        if (warp.state == sim::WarpState::Opening
-            || warp.state == sim::WarpState::Transit) {
+        if (warp.execution.state == sim::WarpState::Opening
+            || warp.execution.state == sim::WarpState::Transit) {
             sf::ConvexShape lens(4);
 
             lens.setPoint(0, world_to_screen(nose + forward * effect_length));
             lens.setPoint(1, world_to_screen(nose + side * effect_width));
             lens.setPoint(2, world_to_screen(nose - forward * (ship.length * 0.12)));
             lens.setPoint(3, world_to_screen(nose - side * effect_width));
-            lens.setFillColor(sf::Color(50, 210, 255, warp.state == sim::WarpState::Transit ? 75 : 45));
+            lens.setFillColor(sf::Color(50, 210, 255, warp.execution.state == sim::WarpState::Transit ? 75 : 45));
             lens.setOutlineThickness(1.0f);
             lens.setOutlineColor(sf::Color(130, 245, 255, 150));
             window.draw(lens, sf::BlendAdd);
         }
 
-        if (warp.state == sim::WarpState::Transit
-            || warp.state == sim::WarpState::Exiting
-            || warp.state == sim::WarpState::Cooldown) {
+        if (warp.execution.state == sim::WarpState::Transit
+            || warp.execution.state == sim::WarpState::Exiting
+            || warp.execution.state == sim::WarpState::Cooldown) {
             for (int index = -3; index <= 3; index++) {
                 const double offset = static_cast<double>(index) * ship.width * 0.12;
                 const sim::Vec2 start = stern + side * offset - forward * (effect_length * 0.65);
@@ -289,9 +286,9 @@ void Application::draw_warp_effects() {
             }
         }
 
-        if (warp.current_route_index + 1 < warp.route.beacon_ids.size()) {
-            const sim::NavigationBeacon* target = simulation_state.find_beacon(
-                warp.route.beacon_ids[warp.current_route_index + 1]
+        if (warp.execution.current_route_index + 1 < warp.execution.route.beacon_ids.size()) {
+            const sim::BeaconRead* target = simulation_state.find_beacon(
+                warp.execution.route.beacon_ids[warp.execution.current_route_index + 1]
             );
 
             if (target) {
@@ -346,7 +343,7 @@ void Application::draw_texture_sprite(const sf::Texture& texture, bool loaded, c
 
 // Рисует станцию, щит и порты
 void Application::draw_stations() {
-    for (const sim::OrbitalStation& station : simulation_state.stations()) {
+    for (const sim::OrbitalStationRead& station : simulation_state.stations()) {
         if (station.current_system_id != camera.viewed_system_id) {
             continue;
         }
@@ -474,7 +471,7 @@ void Application::draw_debug_circle(
 
 // Рисует порты и доковые коридоры F1
 void Application::draw_debug_docking_corridors() {
-    for (const sim::OrbitalStation& station : simulation_state.stations()) {
+    for (const sim::OrbitalStationRead& station : simulation_state.stations()) {
         if (station.current_system_id != camera.viewed_system_id) {
             continue;
         }
@@ -523,7 +520,7 @@ void Application::draw_debug_docking_corridors() {
 
 // Рисует диагностику станции
 void Application::draw_debug_station_geometry() {
-    for (const sim::OrbitalStation& station : simulation_state.stations()) {
+    for (const sim::OrbitalStationRead& station : simulation_state.stations()) {
         if (station.current_system_id != camera.viewed_system_id) {
             continue;
         }
@@ -560,17 +557,14 @@ void Application::draw_debug_station_geometry() {
 void Application::draw_debug_entity_colliders() {
     const std::uint32_t system_id = camera.viewed_system_id;
 
-    for (const sim::Spacecraft& ship : simulation_state.spacecrafts()) {
+    for (const sim::SpacecraftRead& ship : simulation_state.spacecrafts()) {
         if (!ship.physically_present_in(system_id)) {
             continue;
         }
 
         for (const sim::CircleCollider& collider : ship.colliders) {
             draw_debug_circle(
-                ship.body.position + sim::rotated(
-                    collider.local_center,
-                    ship.body.angle
-                ),
+                ship.world_point(collider.local_center),
                 collider.radius,
                 sf::Color(65, 220, 255, 220)
             );
@@ -579,7 +573,7 @@ void Application::draw_debug_entity_colliders() {
         draw_debug_cross(ship.body.position, sf::Color(80, 235, 255), 5.0f);
     }
 
-    for (const sim::Asteroid& asteroid : simulation_state.asteroids()) {
+    for (const sim::AsteroidRead& asteroid : simulation_state.asteroids()) {
         if (asteroid.current_system_id != system_id) {
             continue;
         }
@@ -593,7 +587,7 @@ void Application::draw_debug_entity_colliders() {
         draw_debug_circle(asteroid.body.position, asteroid.radius, color);
     }
 
-    for (const sim::Missile& missile : simulation_state.missiles()) {
+    for (const sim::MissileRead& missile : simulation_state.missiles()) {
         if (missile.current_system_id != system_id) {
             continue;
         }
@@ -605,7 +599,7 @@ void Application::draw_debug_entity_colliders() {
         );
     }
 
-    for (const sim::Projectile& projectile : simulation_state.projectiles()) {
+    for (const sim::ProjectileRead& projectile : simulation_state.projectiles()) {
         if (projectile.current_system_id != system_id) {
             continue;
         }
@@ -682,7 +676,7 @@ void Application::draw_debug_velocity_vectors() {
         velocity = simulation_state.active_spacecraft().body.velocity;
     } else if (camera.mode == CameraMode::FollowMissile
         && camera.followed_missile) {
-        const sim::Missile* missile = simulation_state.find_missile(
+        const sim::MissileRead* missile = simulation_state.find_missile(
             *camera.followed_missile
         );
 
@@ -692,7 +686,7 @@ void Application::draw_debug_velocity_vectors() {
         }
     } else if (camera.mode == CameraMode::FollowStation
         && camera.followed_station) {
-        const sim::OrbitalStation* station = simulation_state.find_station(
+        const sim::OrbitalStationRead* station = simulation_state.find_station(
             *camera.followed_station
         );
 
@@ -744,7 +738,7 @@ void Application::draw_debug_world_overlay() {
 }
 
 // Строит неровный контур астероида
-std::vector<sf::Vector2f> Application::asteroid_points(const sim::Asteroid& asteroid) const {
+std::vector<sf::Vector2f> Application::asteroid_points(const sim::AsteroidRead& asteroid) const {
     std::vector<sf::Vector2f> result;
     std::uint32_t state = asteroid.geometry_seed;
     for (int i = 0; i < 11; ++i) {
@@ -884,7 +878,7 @@ void Application::draw_effect_particles() {
 }
 
 // Рисует сопла и пламя двигателей
-void Application::draw_engine_effects(const sim::Spacecraft& ship) {
+void Application::draw_engine_effects(const sim::SpacecraftRead& ship) {
     // Размер эффекта зависит от класса корабля
     const bool medium = ship.spacecraft_class == sim::SpacecraftClass::MediumCruiser;
     const bool battleship = ship.spacecraft_class == sim::SpacecraftClass::HeavyBattleship;
@@ -894,8 +888,7 @@ void Application::draw_engine_effects(const sim::Spacecraft& ship) {
 
     // Каждое пламя начинается в физической точке двигателя
     for (const auto& engine : ship.engines) {
-        const sim::Vec2 nozzle_world = ship.body.position
-            + sim::rotated(engine.local_position, ship.body.angle);
+        const sim::Vec2 nozzle_world = ship.world_point(engine.local_position);
         const bool main_engine = engine.role == sim::EngineRole::Main;
         const double aperture_radius = battleship
             ? (main_engine ? 20.0 : 12.0)
@@ -931,9 +924,8 @@ void Application::draw_engine_effects(const sim::Spacecraft& ship) {
             * throttle * pulse;
         const double flame_width = aperture_radius
             * (engine.reversing ? 0.75 : 1.65) * (0.75 + 0.25 * throttle);
-        const double exhaust_angle = engine.reversing
-            ? ship.body.angle
-            : ship.body.angle + engine.gimbal_angle + sim::constants::pi;
+        const double exhaust_angle = ship.body.angle + engine.mounting_angle + engine.gimbal_angle
+            + (engine.reversing ? 0.0 : sim::constants::pi);
         const sim::Vec2 exhaust_direction = sim::rotated({1.0, 0.0}, exhaust_angle);
         const sim::Vec2 side = sim::perpendicular(exhaust_direction);
 
@@ -999,7 +991,7 @@ void Application::draw_spacecrafts() {
             : medium ? cruiser_loaded : interceptor_loaded;
 
         draw_texture_sprite(texture, texture_loaded,
-                          ship.body.position, ship.body.angle, ship.length, ship.width,
+                          ship.structural_origin(), ship.body.angle, ship.length, ship.width,
                           battleship ? sf::Color(48, 57, 68)
                           : medium ? sf::Color(62, 70, 80)
                           : sf::Color(105, 125, 138),
@@ -1020,8 +1012,7 @@ void Application::draw_spacecrafts() {
             window.draw(marker);
         }
         for (const auto& turret : ship.turrets) {
-            const sim::Vec2 base = ship.body.position
-                + sim::rotated(turret.local_position, ship.body.angle);
+            const sim::Vec2 base = ship.world_point(turret.local_position);
             const double angle = ship.body.angle + turret.local_angle;
             const sim::Vec2 muzzle = base + sim::rotated({24.0, 0.0}, angle);
             sf::Vertex barrel[]{sf::Vertex(world_to_screen(base), sf::Color(85, 95, 108)),
@@ -1061,12 +1052,9 @@ void Application::draw_spacecrafts() {
             for (const auto& corner : corners) {
                 const double sign_x = corner.x > 0.0 ? -1.0 : 1.0;
                 const double sign_y = corner.y > 0.0 ? -1.0 : 1.0;
-                const sim::Vec2 world_corner = ship.body.position
-                    + sim::rotated(corner, ship.body.angle);
-                const sim::Vec2 horizontal = ship.body.position
-                    + sim::rotated(corner + sim::Vec2{sign_x * arm, 0.0}, ship.body.angle);
-                const sim::Vec2 vertical = ship.body.position
-                    + sim::rotated(corner + sim::Vec2{0.0, sign_y * arm}, ship.body.angle);
+                const sim::Vec2 world_corner = ship.world_point(corner);
+                const sim::Vec2 horizontal = ship.world_point(corner + sim::Vec2{sign_x * arm, 0.0});
+                const sim::Vec2 vertical = ship.world_point(corner + sim::Vec2{0.0, sign_y * arm});
                 const sf::Vertex h[]{sf::Vertex(world_to_screen(world_corner), color),
                                      sf::Vertex(world_to_screen(horizontal), color)};
                 const sf::Vertex v[]{sf::Vertex(world_to_screen(world_corner), color),

@@ -83,9 +83,8 @@
 ## Самостоятельный стенд маршрутов M1 · [ADR-049](../algorithms/GRAPH_CORE.md#adr-049)
 
 ```sh
-cmake -S . -B build-routing -DBUILD_SIMULATOR=OFF -DBUILD_TESTING=OFF -DSEARCH_BUILD_BENCHMARKS=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build-routing --config Release --target search_route_benchmark
-./build-routing/search_route_benchmark > search-route-benchmark.csv
+cmake -P build.cmake bench
+./build/linux/bench/search_route_benchmark > search-route-benchmark.csv
 ```
 
 Для многоконфигурационного генератора запустите бинарник из каталога `Release`. Нужен C++20; симулятор и SFML не используются. Сохраните SHA исходников, компилятор, платформу и флаги рядом с CSV. Не сравнивайте время Debug или сборки с санитайзерами с Release.
@@ -101,14 +100,11 @@ cmake --build build-routing --config Release --target search_route_benchmark
 Для сравнения индекса, снимка и LOD ниже используются разные стенды. Измерять одну модель вместо другой запрещено: мало ускорить запрос, если он выдал другое разрешение, потерял груз или остановил работу.
 
 ```sh
-cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DBUILD_SIMULATOR=ON \
-  -DBUILD_SIMULATOR_UI=OFF -DSIMULATION_BUILD_BENCHMARKS=ON
-cmake --build build-bench --target navigation_adapter_benchmark hierarchical_navigation_benchmark \
-  populated_world_benchmark mixed_world_benchmark --parallel 4
-./build-bench/navigation_adapter_benchmark > adapter.csv
-./build-bench/hierarchical_navigation_benchmark > hierarchy.csv
-./build-bench/populated_world_benchmark > populated.csv
-./build-bench/mixed_world_benchmark > mixed.csv
+cmake -P build.cmake bench
+./build/linux/bench/navigation_adapter_benchmark > adapter.csv
+./build/linux/bench/hierarchical_navigation_benchmark > hierarchy.csv
+./build/linux/bench/populated_world_benchmark > populated.csv
+./build/linux/bench/mixed_world_benchmark > mixed.csv
 ```
 
 - **Адаптер:** 100/300/1 000/2 000 добавленных систем, `seed=871`; `lookup_pass` выполняет ровно три публичных поиска идентичности на каждое ребро, с контрольной суммой. `full_* / revised` измеряют построение фактического маршрута до RouteLeg, включая привязку к правам и доступности. `switch_faction` исключает ранее разрешённую конкретную дугу; новый запрос должен взять запасную. `one_leg / two_legs` отделяют одно плечо от двух последовательных, с вычетом ресурса первого. У старой и новой сборок сверять длительности, направление, определённость результата и расход, а не только время. Один бюджет тика 1/120 с — около 8,33 мс, не жёсткий порог CTest.

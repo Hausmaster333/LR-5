@@ -66,15 +66,15 @@ struct YenResult {
     YenMetrics metrics;
 };
 
-template <graph::Graph G>
+template <graph::IndexedAdjacency G>
 auto yen(const G& graph, graph::VertexId from, graph::VertexId to, std::size_t k, SearchLimits limits = {});
 
-template <graph::Graph G, class Price>
+template <graph::IndexedAdjacency G, class Price>
 requires std::invocable<Price&, const typename G::EdgeDataType&>
 auto yen(const G& graph, graph::VertexId from, graph::VertexId to, std::size_t k,
     Price&& get_price, SearchLimits limits = {});
 
-template <graph::Graph G, class Price, class Filter>
+template <graph::IndexedAdjacency G, class Price, class Filter>
 requires std::invocable<Price&, const typename G::EdgeDataType&> && std::predicate<Filter&, graph::EdgeId>
 auto yen(const G& graph, graph::VertexId from, graph::VertexId to, std::size_t k,
     Price&& get_price, Filter&& allow_edge, SearchLimits limits = {});

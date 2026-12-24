@@ -48,6 +48,13 @@ class PlanExecution {
             return state;
         }
 
+        // Не копируем маршруты при отображении плана выбранного агента.
+        std::optional<ActionKind> remaining_action(std::size_t offset) const noexcept {
+            if ((state != PlanProgress::Ready && state != PlanProgress::AwaitingResult) ||
+                (replan_at_boundary && offset) || offset >= path.size() - next_index) return {};
+            return path[next_index + offset].kind;
+        }
+
         bool replan_requested() const noexcept {
             return replan_at_boundary;
         }

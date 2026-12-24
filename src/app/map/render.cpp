@@ -40,11 +40,11 @@ bool Application::beacon_in_any_preview_route(std::uint32_t beacon_id) const {
     return false;
 }
 
-bool Application::beacon_near_active_ship(const sim::NavigationBeacon& beacon) const {
-    const sim::Spacecraft& ship = simulation_state.active_spacecraft();
+bool Application::beacon_near_active_ship(const sim::BeaconRead& beacon) const {
+    const sim::SpacecraftRead& ship = simulation_state.active_spacecraft();
     // У NavigationBeacon нет current_system_id, поэтому систему маяка ищем по владельцу:
     // маяк чужой системы с похожими локальными координатами не считается «рядом с кораблём»
-    const sim::StarSystem* beacon_system = simulation_state.find_star_system_for_beacon(beacon.id);
+    const sim::WorldSystem* beacon_system = simulation_state.find_star_system_for_beacon(beacon.id);
     if (!beacon_system || beacon_system->id != ship.current_system_id) {
         return false;
     }
@@ -53,7 +53,7 @@ bool Application::beacon_near_active_ship(const sim::NavigationBeacon& beacon) c
     return (beacon.body.position - ship.body.position).length_squared() <= range * range;
 }
 
-int Application::body_label_priority(const sim::CelestialBody& body) const {
+int Application::body_label_priority(const sim::CelestialRead& body) const {
     if (body.type == sim::CelestialBodyType::Star) {
         return 100;
     }
@@ -69,7 +69,7 @@ int Application::body_label_priority(const sim::CelestialBody& body) const {
     return 20;
 }
 
-int Application::beacon_label_priority(const sim::NavigationBeacon& beacon) const {
+int Application::beacon_label_priority(const sim::BeaconRead& beacon) const {
     if (pending_target_beacon && *pending_target_beacon == beacon.id) {
         return 130;
     }
@@ -89,7 +89,7 @@ int Application::beacon_label_priority(const sim::NavigationBeacon& beacon) cons
     return 55;
 }
 
-bool Application::should_draw_body_label(const sim::CelestialBody& body, float screen_radius) const {
+bool Application::should_draw_body_label(const sim::CelestialRead& body, float screen_radius) const {
     if (body.type == sim::CelestialBodyType::Star) {
         return true;
     }
@@ -106,7 +106,7 @@ bool Application::should_draw_body_label(const sim::CelestialBody& body, float s
 }
 
 bool Application::should_draw_beacon_label(
-    const sim::NavigationBeacon& beacon,
+    const sim::BeaconRead& beacon,
     const sf::Vector2f& screen_position
 ) const {
     const sf::Vector2u size = window.getSize();
@@ -180,12 +180,12 @@ void Application::draw_label_candidates(std::vector<LabelCandidate>& labels) {
 }
 
 // Рисует пояс астероидов как область вокруг родительского тела
-void Application::draw_asteroid_belt(const sim::StarSystem& system, const sim::CelestialBody& belt) {
+void Application::draw_asteroid_belt(const sim::WorldSystem& system, const sim::CelestialRead& belt) {
     if (!belt.parent_body_id || belt.orbit.semi_major_axis <= 0.0) {
         return;
     }
 
-    const sim::CelestialBody* parent = sim::find_celestial_body(
+    const sim::CelestialRead* parent = sim::find_celestial_body(
         system,
         *belt.parent_body_id
     );
@@ -264,7 +264,7 @@ void Application::draw_asteroid_belt(const sim::StarSystem& system, const sim::C
 
 // Рисует реальные небесные тела в обычном режиме камеры
 void Application::draw_celestial_bodies() {
-    const sim::StarSystem* viewed_system = simulation_state.find_star_system(
+    const sim::WorldSystem* viewed_system = simulation_state.find_star_system(
         camera.viewed_system_id
     );
 
@@ -272,11 +272,11 @@ void Application::draw_celestial_bodies() {
         return;
     }
 
-    const sim::StarSystem& system = *viewed_system;
+    const sim::WorldSystem& system = *viewed_system;
     const sf::Vector2u size = window.getSize();
     std::vector<LabelCandidate> labels;
 
-    for (const sim::CelestialBody& body : system.celestial_bodies) {
+    for (const sim::CelestialRead& body : system.celestial_bodies) {
         if (body.type == sim::CelestialBodyType::AsteroidBelt) {
             draw_asteroid_belt(system, body);
         } else if (!view_has_decoration() || presentation.gravity_control != body.id) {
@@ -284,7 +284,7 @@ void Application::draw_celestial_bodies() {
         }
     }
 
-    for (const sim::CelestialBody& body : system.celestial_bodies) {
+    for (const sim::CelestialRead& body : system.celestial_bodies) {
         if (body.type == sim::CelestialBodyType::AsteroidBelt) {
             continue;
         }
@@ -347,12 +347,12 @@ void Application::draw_celestial_bodies() {
 }
 
 // Рисует эллиптическую орбиту небесного тела
-void Application::draw_body_orbit(const sim::StarSystem& system, const sim::CelestialBody& body) {
+void Application::draw_body_orbit(const sim::WorldSystem& system, const sim::CelestialRead& body) {
     if (!body.parent_body_id || body.orbit.semi_major_axis <= 0.0) {
         return;
     }
 
-    const sim::CelestialBody* parent = sim::find_celestial_body(
+    const sim::CelestialRead* parent = sim::find_celestial_body(
         system,
         *body.parent_body_id
     );
@@ -405,7 +405,7 @@ bool Application::route_has_edge(
 }
 
 std::string Application::beacon_short_name(std::uint32_t beacon_id) const {
-    const sim::NavigationBeacon* beacon = simulation_state.find_beacon(beacon_id);
+    const sim::BeaconRead* beacon = simulation_state.find_beacon(beacon_id);
 
     if (!beacon) {
         return "?";
@@ -460,10 +460,10 @@ sim::Vec2 Application::screen_to_interstellar(sf::Vector2i point) const {
     };
 }
 
-const sim::NavigationBeacon* Application::interstellar_beacon_for_system(
-    const sim::StarSystem& system
+const sim::BeaconRead* Application::interstellar_beacon_for_system(
+    const sim::WorldSystem& system
 ) const {
-    for (const sim::NavigationBeacon& beacon : system.navigation_beacons) {
+    for (const sim::BeaconRead& beacon : system.navigation_beacons) {
         if (is_interstellar_beacon(beacon)) {
             return &beacon;
         }
@@ -490,7 +490,7 @@ void Application::draw_universe_map() {
     const sim::RouteGraph& graph = simulation_state.route_graph();
 
     for (const sim::RouteEdge& edge : graph.edges()) {
-        if (!navigation_links_layer) continue;
+        if (!navigation_links_layer && !(game.frontier() && observer_mode == ObserverMode::Strategy)) continue;
         if (edge.type != sim::RouteEdgeType::Intergalactic
             || edge.from_node_id > edge.to_node_id) {
             continue;
@@ -503,10 +503,10 @@ void Application::draw_universe_map() {
             continue;
         }
 
-        const sim::Galaxy* from_galaxy = simulation_state.find_galaxy_for_beacon(
+        const sim::WorldGalaxy* from_galaxy = simulation_state.map_galaxy_for_beacon(
             from_node->beacon_id
         );
-        const sim::Galaxy* to_galaxy = simulation_state.find_galaxy_for_beacon(
+        const sim::WorldGalaxy* to_galaxy = simulation_state.map_galaxy_for_beacon(
             to_node->beacon_id
         );
 
@@ -521,6 +521,8 @@ void Application::draw_universe_map() {
 
         window.draw(line, 2, sf::Lines);
 
+        if (game.frontier() && (observer_mode == ObserverMode::Strategy ||
+            std::hypot(to.x - from.x, to.y - from.y) < 145 * ui_scale())) continue;
         const sf::Vector2f middle{(from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f};
         draw_text(
             fixed(edge.distance_light_years / 1.0e6, 2) + " Mly",
@@ -533,9 +535,9 @@ void Application::draw_universe_map() {
 
     std::vector<LabelCandidate> labels;
 
-    for (const sim::Galaxy& galaxy : simulation_state.universe().galaxies) {
+    for (const sim::WorldGalaxy& galaxy : simulation_state.atlas()) {
         const sf::Vector2f center = interstellar_to_screen(galaxy.universe_position_ly);
-        const bool active = simulation_state.find_galaxy_for_system(
+        const bool active = simulation_state.map_galaxy_for_system(
             simulation_state.active_star_system_id_value()
         ) == &galaxy;
         const float radius = (active ? 12.0f : 10.0f) * ui_scale();
@@ -564,21 +566,23 @@ void Application::draw_universe_map() {
 }
 
 void Application::draw_interstellar_map() {
-    if (simulation_state.universe().galaxies.empty()) {
+    if (simulation_state.atlas().empty()) {
         return;
     }
 
-    const sim::Galaxy* selected_galaxy = strategic_galaxy();
+    const sim::WorldGalaxy* selected_galaxy = strategic_galaxy();
 
     if (!selected_galaxy) {
         return;
     }
 
-    const sim::Galaxy& galaxy = *selected_galaxy;
+    const sim::WorldGalaxy& galaxy = *selected_galaxy;
+    const bool overview = game.frontier() && zoom < galaxy_map_zoom(galaxy) *
+        (observer_mode == ObserverMode::Strategy ? 3.0 : 1.25);
     const sim::RouteGraph& graph = simulation_state.route_graph();
 
     for (const sim::RouteEdge& edge : graph.edges()) {
-        if (!navigation_links_layer) continue;
+        if (!navigation_links_layer && !(game.frontier() && observer_mode == ObserverMode::Strategy)) continue;
         if (edge.type != sim::RouteEdgeType::Interstellar
             || edge.from_node_id > edge.to_node_id) {
             continue;
@@ -591,17 +595,17 @@ void Application::draw_interstellar_map() {
             continue;
         }
 
-        const sim::StarSystem* from_system = simulation_state.find_star_system_for_beacon(
+        const sim::WorldSystem* from_system = simulation_state.find_star_system_for_beacon(
             from_node->beacon_id
         );
-        const sim::StarSystem* to_system = simulation_state.find_star_system_for_beacon(
+        const sim::WorldSystem* to_system = simulation_state.find_star_system_for_beacon(
             to_node->beacon_id
         );
 
-        const sim::Galaxy* from_galaxy = simulation_state.find_galaxy_for_system(
+        const sim::WorldGalaxy* from_galaxy = simulation_state.map_galaxy_for_system(
             from_system ? from_system->id : 0
         );
-        const sim::Galaxy* to_galaxy = simulation_state.find_galaxy_for_system(
+        const sim::WorldGalaxy* to_galaxy = simulation_state.map_galaxy_for_system(
             to_system ? to_system->id : 0
         );
 
@@ -617,6 +621,8 @@ void Application::draw_interstellar_map() {
 
         window.draw(line, 2, sf::Lines);
 
+        if (game.frontier() && (observer_mode == ObserverMode::Strategy ||
+            std::hypot(to.x - from.x, to.y - from.y) < 145 * ui_scale())) continue;
         const sf::Vector2f middle{(from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f};
         draw_text(
             fixed(edge.distance_light_years, 1) + " ly",
@@ -629,10 +635,13 @@ void Application::draw_interstellar_map() {
 
     std::vector<LabelCandidate> labels;
 
-    for (const sim::StarSystem& system : galaxy.star_systems) {
+    for (const sim::WorldSystem& system : galaxy.star_systems) {
         const sf::Vector2f center = interstellar_to_screen(system.interstellar_position_ly);
         const bool active = system.id == simulation_state.active_star_system_id_value();
-        const float radius = (active ? 9.0f : 7.0f) * ui_scale();
+        const auto* port = interstellar_beacon_for_system(system);
+        const bool settled = game.frontier() && port && game.agents()->depots().contains(port->id);
+        const bool deficit = settled && game.agents()->depots().at(port->id).shortage();
+        const float radius = (active ? 8.0f : settled ? 5.0f : game.frontier() ? 2.0f : 7.0f) * ui_scale();
 
         sf::CircleShape marker(radius, 48);
 
@@ -643,18 +652,26 @@ void Application::draw_interstellar_map() {
         marker.setOutlineThickness(1.5f);
         marker.setOutlineColor(active ? sf::Color(170, 255, 200)
                                       : sf::Color(255, 185, 135));
+        if (game.frontier()) {
+            const auto color = active ? sf::Color(255, 242, 207) : deficit ? sf::Color(235, 169, 91)
+                : settled ? sf::Color(125, 212, 196) : sf::Color(125, 137, 151);
+            marker.setFillColor(color);
+            marker.setOutlineColor({color.r, color.g, color.b, 58});
+            marker.setOutlineThickness(settled ? 4.0f : 1.0f);
+        }
         window.draw(marker, sf::BlendAdd);
+        if (overview && !settled && !active) continue;
 
         add_label_candidate(
             labels,
             system.name,
             {center.x + radius + 6.0f, center.y - radius - 4.0f},
             12.0f * ui_scale(),
-            active ? sf::Color(155, 255, 190) : sf::Color(255, 175, 130),
+            game.frontier() ? sf::Color(219, 219, 209) : active ? sf::Color(155, 255, 190) : sf::Color(255, 175, 130),
             active ? 120 : 90
         );
 
-        const sim::NavigationBeacon* beacon = interstellar_beacon_for_system(system);
+        const sim::BeaconRead* beacon = interstellar_beacon_for_system(system);
 
         if (beacon && (beacon_in_selected_route(beacon->id)
             || beacon_in_any_preview_route(beacon->id)
@@ -670,22 +687,41 @@ void Application::draw_interstellar_map() {
         }
     }
 
+    if (game.frontier() && observer_mode == ObserverMode::Strategy) {
+        for (const auto& vessel : simulation_state.spacecrafts()) {
+            const auto& warp = vessel.warp_drive;
+            const auto next = warp.execution.current_route_index + 1;
+            if (warp.execution.state != sim::WarpState::Transit || next >= warp.execution.route.beacon_ids.size()) continue;
+            const auto* source = simulation_state.find_star_system_for_beacon(warp.execution.route.beacon_ids[next - 1]);
+            const auto* destination = simulation_state.find_star_system_for_beacon(warp.execution.route.beacon_ids[next]);
+            if (!source || !destination || simulation_state.map_galaxy_for_system(source->id) != &galaxy ||
+                simulation_state.map_galaxy_for_system(destination->id) != &galaxy) continue;
+            const auto a = interstellar_to_screen(source->interstellar_position_ly);
+            const auto b = interstellar_to_screen(destination->interstellar_position_ly);
+            const float progress = static_cast<float>(warp.transit_progress_at(simulation_state.tick()));
+            sf::CircleShape dot(3, 4);
+            dot.setOrigin(3, 3);
+            dot.setFillColor(sf::Color(251, 235, 199));
+            dot.setPosition(a + (b - a) * progress);
+            window.draw(dot);
+        }
+    }
     draw_label_candidates(labels);
 }
 
 // Рисует карту звёздной системы, маяки и граф маршрутов
 void Application::draw_system_map() {
-    const sim::StarSystem* map_system = strategic_system();
+    const sim::WorldSystem* map_system = strategic_system();
 
     if (!map_system) {
         return;
     }
 
-    const sim::StarSystem& system = *map_system;
+    const sim::WorldSystem& system = *map_system;
     const sim::RouteGraph& graph = simulation_state.route_graph();
     std::vector<LabelCandidate> labels;
 
-    for (const sim::CelestialBody& body : system.celestial_bodies) {
+    for (const sim::CelestialRead& body : system.celestial_bodies) {
         if (body.type == sim::CelestialBodyType::AsteroidBelt) {
             draw_asteroid_belt(system, body);
         } else {
@@ -693,8 +729,8 @@ void Application::draw_system_map() {
         }
     }
 
-    for (const sim::NavigationBeacon& beacon : system.navigation_beacons) {
-        const sim::CelestialBody* parent = sim::find_celestial_body(
+    for (const sim::BeaconRead& beacon : system.navigation_beacons) {
+        const sim::CelestialRead* parent = sim::find_celestial_body(
             system,
             beacon.parent_body_id
         );
@@ -725,7 +761,7 @@ void Application::draw_system_map() {
     }
 
     for (const sim::RouteEdge& edge : graph.edges()) {
-        if (!navigation_links_layer) continue;
+        if (!navigation_links_layer && !(game.frontier() && observer_mode == ObserverMode::Strategy)) continue;
         if (edge.from_node_id > edge.to_node_id) {
             continue;
         }
@@ -737,10 +773,10 @@ void Application::draw_system_map() {
             continue;
         }
 
-        const sim::StarSystem* from_system = simulation_state.find_star_system_for_beacon(
+        const sim::WorldSystem* from_system = simulation_state.find_star_system_for_beacon(
             from_node->beacon_id
         );
-        const sim::StarSystem* to_system = simulation_state.find_star_system_for_beacon(
+        const sim::WorldSystem* to_system = simulation_state.find_star_system_for_beacon(
             to_node->beacon_id
         );
 
@@ -749,10 +785,10 @@ void Application::draw_system_map() {
             continue;
         }
 
-        const sim::NavigationBeacon* from_beacon = simulation_state.find_beacon(
+        const sim::BeaconRead* from_beacon = simulation_state.find_beacon(
             from_node->beacon_id
         );
-        const sim::NavigationBeacon* to_beacon = simulation_state.find_beacon(
+        const sim::BeaconRead* to_beacon = simulation_state.find_beacon(
             to_node->beacon_id
         );
 
@@ -782,7 +818,7 @@ void Application::draw_system_map() {
         window.draw(line, 2, sf::Lines);
     }
 
-    for (const sim::CelestialBody& body : system.celestial_bodies) {
+    for (const sim::CelestialRead& body : system.celestial_bodies) {
         const sf::Vector2f center = world_to_screen(body.body.position);
 
         if (body.type == sim::CelestialBodyType::AsteroidBelt) {
@@ -813,7 +849,7 @@ void Application::draw_system_map() {
         }
     }
 
-    for (const sim::NavigationBeacon& beacon : system.navigation_beacons) {
+    for (const sim::BeaconRead& beacon : system.navigation_beacons) {
         const sf::Vector2f center = world_to_screen(beacon.body.position);
         const float radius = 5.0f * ui_scale();
         sf::CircleShape marker(radius, 24);
@@ -837,7 +873,7 @@ void Application::draw_system_map() {
         }
     }
 
-    for (const sim::Spacecraft& ship : simulation_state.spacecrafts()) {
+    for (const sim::SpacecraftRead& ship : simulation_state.spacecrafts()) {
         if (!ship.physically_present_in(system.id)
             || ship.id != simulation_state.active_spacecraft_id_value()) {
             continue;
@@ -859,7 +895,7 @@ void Application::draw_system_map() {
 
 // Рисует маяки как реальные навигационные объекты в локальном мире
 void Application::draw_navigation_beacons() {
-    const sim::StarSystem* viewed_system = simulation_state.find_star_system(
+    const sim::WorldSystem* viewed_system = simulation_state.find_star_system(
         camera.viewed_system_id
     );
 
@@ -867,11 +903,11 @@ void Application::draw_navigation_beacons() {
         return;
     }
 
-    const sim::StarSystem& system = *viewed_system;
+    const sim::WorldSystem& system = *viewed_system;
     const sf::Vector2u size = window.getSize();
     std::vector<LabelCandidate> labels;
 
-    for (const sim::NavigationBeacon& beacon : system.navigation_beacons) {
+    for (const sim::BeaconRead& beacon : system.navigation_beacons) {
         const sf::Vector2f center = world_to_screen(beacon.body.position);
         const float activation_radius = static_cast<float>(beacon.activation_radius * zoom);
 

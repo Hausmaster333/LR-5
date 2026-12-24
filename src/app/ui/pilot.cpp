@@ -43,7 +43,7 @@ void Application::draw_pilot_ui() {
         if (flight.has_progress) warp_status += "  " + fixed(flight.progress * 100.0, 0) + "%";
         warp_color = accent;
     }
-    switch (warp.issue) {
+    switch (warp.execution.issue) {
         case sim::WarpIssue::Cancelled: warp_status = "Варп отменён до входа"; warp_color = caution; break;
         case sim::WarpIssue::ShipUnavailable: warp_status = "Корабль недоступен"; warp_color = blocked; break;
         case sim::WarpIssue::DepartureChanged: warp_status = "Точка входа недоступна"; warp_color = blocked; break;
@@ -51,7 +51,6 @@ void Application::draw_pilot_ui() {
         case sim::WarpIssue::GateClosed: warp_status = "Переход закрыт"; warp_color = blocked; break;
         case sim::WarpIssue::AccessDenied: warp_status = "Нет допуска к переходу"; warp_color = blocked; break;
         case sim::WarpIssue::InsufficientResources: warp_status = "Не хватает ресурсов для варпа"; warp_color = blocked; break;
-        case sim::WarpIssue::WaitingGate: warp_status = "Ожидаем освобождения ворот"; warp_color = caution; break;
         case sim::WarpIssue::WaitingExit: warp_status = "Ожидаем безопасного выхода"; warp_color = caution; break;
         case sim::WarpIssue::None: break;
     }
@@ -102,19 +101,22 @@ void Application::draw_pilot_ui() {
         draw_text(location + (paused ? "  /  Пауза" : "  /  ×" + fixed(time_warp_values[time_warp_index], 2)),
             right - 285 * scale, 23 * scale, 17 * scale, muted);
     }
-    std::string task = std::string(class_name(ship.spacecraft_class)) + "  #" + std::to_string(ship.id);
-    if (civilian_agents) {
-        if (const auto record = civilian_agents->inspection(ship.id)) {
+    std::string task = std::string(game.frontier() ? ship.name : class_name(ship.spacecraft_class)) + "  #" + std::to_string(ship.id);
+    if (game.agents()) {
+        if (const auto record = game.agents()->inspection(ship.id)) {
             task = record->role == agents::Role::Cargo ? "Грузовой рейс" : "Разведка";
             task += "  /  " + std::to_string(record->task);
-            if (civilian_agents->complete(ship.id)) task += " · Выполнено";
+            if (game.agents()->complete(ship.id)) task += " · Выполнено";
         }
     }
     draw_text(task, margin, 78 * scale, 27 * scale, ink);
-    if (warp.active() || warp.issue != sim::WarpIssue::None)
+    if (warp.active() || warp.execution.issue != sim::WarpIssue::None)
         draw_text(warp_status, margin, 114 * scale, 17 * scale, warp_color);
     else if (status_timer > 0.0 && !status_message.empty())
         draw_text(status_message, margin, 114 * scale, 16 * scale, caution);
+
+    else if (game.frontier() && viewport.x > 800 * scale)
+        draw_text("W S  Тяга    A D  Вектор    Q E  Поворот    P  Пауза", margin, 114 * scale, 15 * scale, muted);
 
     const float strip = (right - margin) / 4.0f;
     const auto metric = [&](float number, const std::string& label, const std::string& value) {
@@ -127,7 +129,7 @@ void Application::draw_pilot_ui() {
             + " м/с");
     metric(1, "Топливо", fixed(100.0 * percent(ship.fuel_mass, ship.maximum_fuel_mass), 0) + "%");
     metric(2, "Варп-заряд", engineering(ship.warp_energy_j, "Дж"));
-    draw_text("V  Карта  ·  F6 Наблюдение", margin + 3 * strip, bottom + 19 * scale, 15 * scale, muted);
+    draw_text(game.frontier() ? "V  Система  ·  B  Атлас" : "V  Карта  ·  F6 Наблюдение", margin + 3 * strip, bottom + 19 * scale, 15 * scale, muted);
 
     if (!ship.alive()) {
         draw_text("Судно недоступно · Tab другой корабль", margin, 145 * scale, 18 * scale, caution);
@@ -138,7 +140,7 @@ void Application::draw_pilot_ui() {
         return;
     }
     if (!docking.has_port || docking.distance > 1500.0 || warp.active()) return;
-    const auto* station = simulation_state.find_station(docking.station_id);
+    const auto* station = simulation_state.find_docking_host(docking.station_id);
     if (!station || station->current_system_id != camera.viewed_system_id) return;
     const auto port = std::find_if(station->ports.begin(), station->ports.end(), [&](const auto& item) {
         return item.id == docking.port_id;

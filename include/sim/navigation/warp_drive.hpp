@@ -23,7 +23,6 @@ enum class WarpIssue {
     ShipUnavailable,
     DepartureChanged,
     NoFeasibleRoute,
-    WaitingGate,
     WaitingExit,
     GateClosed,
     AccessDenied,
@@ -48,8 +47,6 @@ struct WarpDrive {
 
     Route route;
     std::size_t current_route_index{0};
-    std::uint32_t reserved_gate{};
-    std::uint64_t request_order{};
 
     // Настройки принадлежат борту; сбрасывается только заявка.
     WarpDrive idle_with_settings() const {

@@ -22,25 +22,25 @@ jobs:
             fonts-dejavu-core xauth xvfb
 
       - name: Configure
-        run: cmake -S . -B build-ubuntu -DCMAKE_BUILD_TYPE=Release -DNEXUS_ENABLE_GRAPHICS_TESTS=ON
+        run: cmake -S . -B build/linux/release -DCMAKE_BUILD_TYPE=Release -DNEXUS_ENABLE_GRAPHICS_TESTS=ON
 
       - name: Build
-        run: cmake --build build-ubuntu --parallel 2
+        run: cmake --build build/linux/release --parallel 2
 
       - name: Test
-        run: ctest --test-dir build-ubuntu --output-on-failure -LE graphics
+        run: ctest --test-dir build/linux/release --output-on-failure -LE graphics
 
       - name: Native SFML contract
-        run: xvfb-run -a ctest --test-dir build-ubuntu --output-on-failure -L graphics
+        run: xvfb-run -a ctest --test-dir build/linux/release --output-on-failure -L graphics
 
       - name: Install runtime
-        run: cmake --install build-ubuntu --prefix dist-ubuntu --component Runtime
+        run: cmake --install build/linux/release --prefix build/linux/release/runtime --component Runtime
 
       - name: Smoke test executable
-        run: timeout 3s xvfb-run -a ./dist-ubuntu/space_sim || test $? -eq 124
+        run: timeout 3s xvfb-run -a ./build/linux/release/runtime/space_sim || test $? -eq 124
 
       - name: Installed integrated scenarios
-        working-directory: dist-ubuntu
+        working-directory: build/linux/release/runtime
         shell: bash
         run: |
           set -euo pipefail

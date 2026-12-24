@@ -3,6 +3,7 @@
 #include "app/camera_controller.hpp"
 #include "app/presentation_profile.hpp"
 #include "sim/simulation.hpp"
+#include "app/game_session.hpp"
 
 #include <SFML/Graphics.hpp>
 
@@ -22,7 +23,8 @@ namespace sim { class AgentSimulation; struct DeliveryOrder; }
 class Application {
     friend struct ApplicationTransitTest;
 public:
-    Application(const std::filesystem::path& executable_path, app::PresentationProfile presentation);
+    Application(const std::filesystem::path& executable_path, app::PresentationProfile presentation,
+                std::unique_ptr<sim::Frontier> session = {});
     ~Application();
 
     int run(bool civilian_session = false, bool smoke = false);
@@ -95,18 +97,18 @@ private:
     sim::Vec2 screen_to_world(sf::Vector2i point) const;
     double visible_world_radius() const;
     bool strategic_map_visible() const;
-    const sim::StarSystem* strategic_system() const;
-    const sim::Galaxy* strategic_galaxy() const;
+    const sim::WorldSystem* strategic_system() const;
+    const sim::WorldGalaxy* strategic_galaxy() const;
     bool view_has_decoration() const;
     std::size_t active_system_missile_count() const;
-    const sim::Missile* active_system_missile_at(std::size_t requested_index) const;
-    bool is_interstellar_beacon(const sim::NavigationBeacon& beacon) const;
+    const sim::MissileRead* active_system_missile_at(std::size_t requested_index) const;
+    bool is_interstellar_beacon(const sim::BeaconRead& beacon) const;
     void follow_ship();
     void return_to_ship();
-    sim::Vec2 system_map_center(const sim::StarSystem& system) const;
-    double system_map_zoom(const sim::StarSystem& system) const;
-    sim::Vec2 galaxy_map_center(const sim::Galaxy& galaxy) const;
-    double galaxy_map_zoom(const sim::Galaxy& galaxy) const;
+    sim::Vec2 system_map_center(const sim::WorldSystem& system) const;
+    double system_map_zoom(const sim::WorldSystem& system) const;
+    sim::Vec2 galaxy_map_center(const sim::WorldGalaxy& galaxy) const;
+    double galaxy_map_zoom(const sim::WorldGalaxy& galaxy) const;
     sim::Vec2 universe_map_center() const;
     double universe_map_zoom() const;
     void open_system_map(std::uint32_t system_id, bool fit_view = true);
@@ -114,6 +116,7 @@ private:
     double local_exit_zoom() const;
     bool tactical_beacons_visible() const;
     void enter_local_view_from_system_map();
+    void open_strategy_map();
     void open_galaxy_map(
         std::uint32_t galaxy_id,
         std::optional<sim::Vec2> forced_center = std::nullopt
@@ -201,6 +204,7 @@ private:
     void select_navigation_match(const NavigationMatch& match);
 
     void render();
+    void draw_frame();
     void draw_stars();
     void draw_profile_local_details();
     sf::Color body_color(const sim::RgbColor& color, sf::Uint8 alpha = 255) const;
@@ -209,12 +213,12 @@ private:
     bool route_contains_beacon(const sim::Route& route, std::uint32_t beacon_id) const;
     bool beacon_in_selected_route(std::uint32_t beacon_id) const;
     bool beacon_in_any_preview_route(std::uint32_t beacon_id) const;
-    bool beacon_near_active_ship(const sim::NavigationBeacon& beacon) const;
-    int body_label_priority(const sim::CelestialBody& body) const;
-    int beacon_label_priority(const sim::NavigationBeacon& beacon) const;
-    bool should_draw_body_label(const sim::CelestialBody& body, float screen_radius) const;
+    bool beacon_near_active_ship(const sim::BeaconRead& beacon) const;
+    int body_label_priority(const sim::CelestialRead& body) const;
+    int beacon_label_priority(const sim::BeaconRead& beacon) const;
+    bool should_draw_body_label(const sim::CelestialRead& body, float screen_radius) const;
     bool should_draw_beacon_label(
-        const sim::NavigationBeacon& beacon,
+        const sim::BeaconRead& beacon,
         const sf::Vector2f& screen_position
     ) const;
     sf::FloatRect label_bounds(const LabelCandidate& candidate) const;
@@ -227,9 +231,9 @@ private:
         int priority
     ) const;
     void draw_label_candidates(std::vector<LabelCandidate>& labels);
-    void draw_asteroid_belt(const sim::StarSystem& system, const sim::CelestialBody& belt);
+    void draw_asteroid_belt(const sim::WorldSystem& system, const sim::CelestialRead& belt);
     void draw_celestial_bodies();
-    void draw_body_orbit(const sim::StarSystem& system, const sim::CelestialBody& body);
+    void draw_body_orbit(const sim::WorldSystem& system, const sim::CelestialRead& body);
     bool route_has_edge(
         const sim::Route& route,
         std::uint32_t from_beacon_id,
@@ -241,8 +245,8 @@ private:
     std::string route_kind_text(const sim::Route& route) const;
     sf::Vector2f interstellar_to_screen(const sim::Vec2& point) const;
     sim::Vec2 screen_to_interstellar(sf::Vector2i point) const;
-    const sim::NavigationBeacon* interstellar_beacon_for_system(
-        const sim::StarSystem& system
+    const sim::BeaconRead* interstellar_beacon_for_system(
+        const sim::WorldSystem& system
     ) const;
 
     void draw_strategic_map();
@@ -265,12 +269,12 @@ private:
         sf::Color tint = sf::Color::White
     );
     void draw_stations();
-    std::vector<sf::Vector2f> asteroid_points(const sim::Asteroid& asteroid) const;
+    std::vector<sf::Vector2f> asteroid_points(const sim::AsteroidRead& asteroid) const;
     void draw_asteroids();
     void draw_missiles();
     void draw_projectiles();
     void draw_effect_particles();
-    void draw_engine_effects(const sim::Spacecraft& ship);
+    void draw_engine_effects(const sim::SpacecraftRead& ship);
     void draw_spacecrafts();
     void draw_lock_range();
 
@@ -316,8 +320,8 @@ private:
     sf::RenderWindow window;
     app::PresentationProfile presentation;
     std::unordered_map<std::uint32_t, std::string> session_beacon_labels;
-    sim::Simulation simulation_state;
-    std::unique_ptr<sim::AgentSimulation> civilian_agents;
+    app::GameSession game;
+    sim::Simulation& simulation_state;
     CameraController camera;
     std::filesystem::path executable_directory;
     sf::Font font;
@@ -349,6 +353,14 @@ private:
     bool missile_panel_hidden{false};
     sf::Vector2i last_mouse_position{};
     double zoom{1.0};
+    double zoom_remaining{};
+    sf::Vector2i zoom_anchor{};
+    sf::Texture chart_frame;
+    double chart_fade_until{};
+    bool chart_ready{};
+    void blend_charts();
+    sf::FloatRect session_tabs() const;
+    void draw_session_bar();
     const double minimum_zoom{5.0e-11};
     const double maximum_zoom{60.0};
     const std::array<double, 5> time_warp_values{{0.25, 1.0, 5.0, 20.0, 100.0}};

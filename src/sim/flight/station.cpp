@@ -1,4 +1,5 @@
 #include "sim/simulation.hpp"
+#include "../physics/gravity_frame.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6,15 +7,34 @@
 
 namespace sim {
 
-bool Simulation::valid_stationkeeping_target(const OrbitalStation& station) const {
-    const auto* system = find_star_system(station.current_system_id);
-    const auto* parent = system ? find_celestial_body(*system, station.orbit_parent_body_id) : nullptr;
-    if (!parent || !OrbitalMotionSystem::valid_orbit(station.target_orbit, parent->mass)) return false;
-    double extent = std::hypot(station.width * 0.5, station.height * 0.5);
-    for (const auto& collider : station.colliders) {
+struct OrbitMotion {
+    BodyView<false> body;
+    std::uint32_t current_system_id;
+    std::uint32_t orbit_parent_body_id;
+    const Orbit& target_orbit;
+    StationTelemetry& telemetry;
+    bool stationkeeping_enabled;
+    double stationkeeping_fuel_mass;
+    double width;
+    Vec2 center;
+
+    Vec2 structural_origin() const { return body.position - rotated(center, body.angle); }
+};
+
+bool Simulation::valid_stationkeeping_target(std::uint32_t station_id) const {
+    const auto& world = world_entities();
+    const auto entity = world.resolve(station_id);
+    const auto* local = std::get_if<InSystem>(&world.get<Location>(entity).value);
+    const auto& target = world.get<StationOrbit>(entity);
+    const auto& orbit = target.target_orbit;
+    const auto* system = local ? find_star_system(local->system) : nullptr;
+    const auto* parent = system ? find_celestial_body(*system, world.identity_of(target.parent)) : nullptr;
+    if (!parent || !OrbitalMotionSystem::valid_orbit(orbit, parent->mass)) return false;
+    const auto& station = world.get<Hull>(entity);
+    double extent = std::hypot(station.width * 0.5, station.length * 0.5);
+    for (const auto& collider : world.get<CollisionShape>(entity).colliders) {
         extent = std::max(extent, collider.local_center.length() + collider.radius);
     }
-    const auto& orbit = station.target_orbit;
     if (!(orbit.semi_major_axis * (1.0-orbit.eccentricity) > parent->radius + extent)) return false;
     try {
         const auto position = parent->body.position +
@@ -30,13 +50,13 @@ bool Simulation::valid_stationkeeping_target(const OrbitalStation& station) cons
 
 // Корректирует орбиту станции относительно ее родительского тела
 void Simulation::apply_stationkeeping(
-    OrbitalStation& station,
+    OrbitMotion& station,
     double time_step
 ) {
     RigidBody2D controlled_point = station.body;
     controlled_point.position = station.structural_origin();
-    controlled_point.velocity = station_point_velocity(
-        station,
+    controlled_point.velocity = point_velocity(
+        station.body,
         controlled_point.position
     );
     station.telemetry.orbit = orbital_elements_relative_to(
@@ -51,8 +71,8 @@ void Simulation::apply_stationkeeping(
         return;
     }
 
-    const StarSystem* system = find_star_system(station.current_system_id);
-    const CelestialBody* parent = system
+    const WorldSystem* system = find_star_system(station.current_system_id);
+    const CelestialRead* parent = system
         ? find_celestial_body(*system, station.orbit_parent_body_id)
         : nullptr;
 
@@ -127,21 +147,15 @@ void Simulation::apply_stationkeeping(
     station.telemetry.stationkeeping_mass_flow = requested_flow * available_scale;
     station.telemetry.stationkeeping_state = StationkeepingState::Correcting;
     station.body.apply_force(station.telemetry.stationkeeping_force);
-    station.stationkeeping_fuel_mass = std::max(
-        0.0,
-        station.stationkeeping_fuel_mass
-            - station.telemetry.stationkeeping_mass_flow * time_step
-    );
-
-    update_station_composite_properties(station, false);
 }
 
 // Стабилизирует поворот станции реальной тягой
 void Simulation::apply_station_attitude_control(
-    OrbitalStation& station,
+    OrbitMotion& station,
     double time_step
 ) {
-    if (station.stationkeeping_fuel_mass <= 0.0 || time_step <= 0.0) {
+    const auto available = station.stationkeeping_fuel_mass - station.telemetry.stationkeeping_mass_flow * time_step;
+    if (available <= 0.0 || time_step <= 0.0) {
         return;
     }
 
@@ -167,40 +181,47 @@ void Simulation::apply_station_attitude_control(
     const double available_scale = requested_flow > 0.0
         ? std::min(
             1.0,
-            station.stationkeeping_fuel_mass / (requested_flow * time_step)
+            available / (requested_flow * time_step)
         )
         : 0.0;
 
     station.telemetry.attitude_control_torque = requested_torque * available_scale;
     station.telemetry.attitude_control_mass_flow = requested_flow * available_scale;
     station.body.accumulated_torque += station.telemetry.attitude_control_torque;
-    station.stationkeeping_fuel_mass = std::max(
-        0.0,
-        station.stationkeeping_fuel_mass
-            - station.telemetry.attitude_control_mass_flow * time_step
-    );
-
-    update_station_composite_properties(station, false);
 }
 
 // Обновляет все станции и суммирует воздействие их щитов
-void Simulation::update_stations(double time_step) {
-    for (Asteroid& asteroid : asteroid_list) {
+void Simulation::update_stations(double time_step, GravityFrame& gravity) {
+    for (AsteroidWrite& asteroid : asteroid_list) {
         asteroid.body.clear_accumulators();
         asteroid.shield_affected = false;
     }
 
-    for (OrbitalStation& station : station_list) {
+    auto& world = world_entities();
+    for (auto [entity, orbit, address, motion, mass, assembly, resources, hull]
+        : world.view<StationOrbit, Location, Kinematics, RigidBody, AssemblyMass, AssemblyResources, Hull>()) {
+        const auto* local = std::get_if<InSystem>(&address.value);
+        if (!local) continue;
+        OrbitMotion station{
+            WorldRegistry::body<false>(motion, mass), local->system, world.identity_of(orbit.parent),
+            orbit.target_orbit, orbit.telemetry, orbit.stationkeeping_enabled, resources.totals.fuel,
+            hull.width, assembly.center
+        };
         station.telemetry = {};
         station.body.clear_accumulators();
+        const auto* health = world.try_get<Health>(entity);
+        if (health && health->hit_points <= 0) continue;
         apply_stationkeeping(station, time_step);
         apply_station_attitude_control(station, time_step);
     }
 
-    for (OrbitalStation& station : station_list) {
+    for (const auto& station : std::as_const(station_list)) {
+        if (station.shield_radius <= 0) continue;
+        if (!station.operational()) continue;
         const Vec2 shield_center = station.structural_origin();
+        auto body = WorldRegistry::body<false>(world, world.resolve(station.id));
 
-        for (Asteroid& asteroid : asteroid_list) {
+        for (AsteroidWrite& asteroid : asteroid_list) {
             if (!asteroid.alive
                 || asteroid.current_system_id != station.current_system_id) {
                 continue;
@@ -233,34 +254,21 @@ void Simulation::update_stations(double time_step) {
 
             asteroid.body.apply_force(force);
             asteroid.shield_affected = true;
-            station.body.apply_force_at_point(-force, asteroid.body.position);
+            body.apply_force_at_point(-force, asteroid.body.position);
         }
     }
 
-    for (OrbitalStation& station : station_list) {
-        station.previous_position = station.body.position;
-
-        const Vec2 gravity_before = gravity_acceleration_for_system_at_time(
-            station.current_system_id,
-            station.body.position,
-            clock.time()
-        );
-        const Vec2 predicted = predicted_position(
-            station.body,
-            time_step,
-            gravity_before
-        );
-        const Vec2 gravity_after = gravity_acceleration_for_system_at_time(
-            station.current_system_id,
-            predicted,
-            clock.time() + time_step
-        );
-
-        station.body.integrate_velocity_verlet(
-            time_step,
-            gravity_before,
-            gravity_after
-        );
+    for (auto [entity, orbit, address, motion, mass, previous]
+        : world.view<StationOrbit, Location, Kinematics, RigidBody, PreviousTransform>()) {
+        const auto* local = std::get_if<InSystem>(&address.value);
+        if (!local) continue;
+        gravity.integrate(WorldRegistry::body<false>(motion, mass), previous, local->system);
+        const auto burned = (orbit.telemetry.attitude_control_mass_flow + orbit.telemetry.stationkeeping_mass_flow)
+            * time_step;
+        if (burned > 0) {
+            const auto fuel = world.get<AssemblyResources>(entity).totals.fuel;
+            set_assembly_fuel(world, entity, std::max(0.0, fuel - burned));
+        }
     }
 }
 

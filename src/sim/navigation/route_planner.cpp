@@ -3,10 +3,61 @@
 
 #include <algorithm>
 #include <limits>
-#include <map>
+#include <unordered_map>
+#include <stdexcept>
 #include <utility>
 
 namespace sim {
+namespace {
+
+// Сохраняет ID исходной сети. Оценка и политика вычисляются один раз для
+// каждого просмотренного ребра, включая повторные проходы алгоритма Йена.
+struct RouteNetwork {
+    using EdgeDataType = travel::Link;
+    const RouteGraph& source;
+    const std::function<bool(const RouteEdge&)>& allow;
+    mutable std::unordered_map<std::uint32_t, travel::Link> links;
+
+    std::size_t vertex_count() const { return source.nodes().size(); }
+
+    graph::VertexIndex index_of(graph::VertexId id) const {
+        const auto* node = source.find_node(id.value);
+        if (!node) throw std::out_of_range("unknown route node");
+        return static_cast<graph::VertexIndex>(node - source.nodes().data());
+    }
+
+    graph::Endpoints endpoints(graph::EdgeId id) const {
+        const auto& original = *source.find_edge(id);
+        return {{original.from_node_id}, {original.to_node_id}};
+    }
+
+    const travel::Link& edge(graph::EdgeId id) const {
+        if (const auto found = links.find(id.value); found != links.end()) return found->second;
+        const auto& original = *source.find_edge(id);
+        auto link = travel_link(original);
+        link.open = link.open && (!allow || allow(original));
+        return links.emplace(id.value, link).first->second;
+    }
+
+    struct Cursor {
+        const RouteNetwork& network;
+        std::span<const graph::EdgeId> remaining;
+
+        std::optional<graph::Neighbor<travel::Link, graph::VertexIndex>> next() {
+            if (remaining.empty()) return {};
+            const auto id = remaining.front();
+            remaining = remaining.subspan(1);
+            return graph::Neighbor<travel::Link, graph::VertexIndex>{
+                id, network.index_of(network.endpoints(id).to), network.edge(id)};
+        }
+    };
+
+    Cursor neighbors_at(graph::VertexIndex index) const {
+        return {*this, source.outgoing_edges(source.nodes().at(index).id)};
+    }
+};
+
+} // namespace
 
 Route RoutePlanner::find_route(
     const RouteGraph& graph,
@@ -52,21 +103,9 @@ std::vector<Route> RoutePlanner::find_routes(
         if (diagnostics) diagnostics->coverage = RouteCoverage::SampleLimit;
         return {};
     }
-    travel::Network network;
-    std::map<std::uint32_t, graph::VertexId> vertices;
-    std::vector<const RouteEdge*> original_edges;
-    for (const auto& node : graph.nodes()) {
-        if (!vertices.contains(node.id)) vertices.emplace(node.id, network.add_vertex());
-    }
-    if (!vertices.contains(start_node_id) || !vertices.contains(target_node_id)) return {};
-    for (const auto& edge : graph.edges()) {
-        if (!vertices.contains(edge.from_node_id) || !vertices.contains(edge.to_node_id)) continue;
-        auto link = travel_link(edge);
-        link.open = link.open && (!allow_edge || allow_edge(edge));
-        network.add_edge(vertices.at(edge.from_node_id), vertices.at(edge.to_node_id), link);
-        original_edges.push_back(&edge);
-    }
-    const auto result = travel::plan(network, vertices.at(start_node_id), vertices.at(target_node_id),
+    if (!graph.find_node(start_node_id) || !graph.find_node(target_node_id)) return {};
+    const RouteNetwork network{graph, allow_edge, {}};
+    const auto result = travel::plan(network, {start_node_id}, {target_node_id},
         travel_profile(mode), available, graph.revision(), maximum_routes, limits, conservative);
     if (diagnostics) {
         auto& d = *diagnostics;
@@ -121,7 +160,7 @@ std::vector<Route> RoutePlanner::find_routes(
         route.node_ids.push_back(start_node_id);
         route.beacon_ids.push_back(graph.find_node(start_node_id)->beacon_id);
         for (const auto& leg : option.legs) {
-            const auto& original = *original_edges.at(leg.edge.value);
+            const auto& original = *graph.find_edge(leg.edge);
             route.legs.push_back({original.id, {original.from_node_id}, {original.to_node_id}, leg.quote});
             route.node_ids.push_back(original.to_node_id);
             route.beacon_ids.push_back(graph.find_node(original.to_node_id)->beacon_id);

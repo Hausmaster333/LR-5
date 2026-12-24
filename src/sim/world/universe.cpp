@@ -5,8 +5,8 @@
 
 namespace sim {
 
-const StarSystem& Simulation::active_star_system() const {
-    if (const StarSystem* system = find_star_system(active_star_system_id)) {
+const WorldSystem& Simulation::active_star_system() const {
+    if (const WorldSystem* system = find_star_system(active_star_system_id)) {
         return *system;
     }
 
@@ -18,14 +18,21 @@ const RouteGraph& Simulation::route_graph() const {
 }
 
 const Route* Simulation::active_route() const {
-    const WarpDrive& warp = active_spacecraft().warp_drive;
-    return warp.active() && warp.route.success ? &warp.route : nullptr;
+    if (!active_spacecraft_id) return nullptr;
+    const auto& warp = active_spacecraft().warp_drive;
+    return warp.active() && warp.execution.route.success ? &warp.execution.route : nullptr;
 }
 
-Simulation::WorldLookup Simulation::build_world_lookup(const Universe& universe) {
+Simulation::WorldLookup Simulation::build_world_lookup(const WorldUniverse& universe) {
     WorldLookup lookup;
     for (std::size_t g = 0; g < universe.galaxies.size(); ++g) {
         const auto& galaxy = universe.galaxies[g];
+        std::vector<spatial::Item> points;
+        for (const auto& system : galaxy.star_systems) {
+            const auto p = system.interstellar_position_ly;
+            points.push_back({system.id, {p.x, p.y}});
+        }
+        lookup.system_indices.emplace_back(std::move(points));
         for (std::size_t s = 0; s < galaxy.star_systems.size(); ++s) {
             const auto& system = galaxy.star_systems[s];
             const SystemPosition position{g, s};
@@ -77,54 +84,145 @@ Simulation::WorldLookup Simulation::build_world_lookup(const Universe& universe)
     return lookup;
 }
 
-const StarSystem& Simulation::system_at(SystemPosition position) const {
-    return universe_state.galaxies[position.galaxy].star_systems[position.system];
+void Simulation::register_gates(const RouteGraph& graph) {
+    for (const auto& edge : graph.edges()) {
+        if (!edge.gate_id) continue;
+        const auto existing = world_entities().resolve(edge.gate_id);
+        if (existing != ecs::null_entity) {
+            if (!world_entities().try_get<GateEndpoints>(existing))
+                throw std::invalid_argument("world: gate ID conflicts with a physical object");
+            continue;
+        }
+        const auto first = world_entities().resolve(graph.find_node(edge.from_node_id)->beacon_id);
+        const auto second = world_entities().resolve(graph.find_node(edge.to_node_id)->beacon_id);
+        const auto gate = world_entities().create(edge.gate_id);
+        world_entities().emplace<Location>(gate, Location{Contained{first}});
+        world_entities().emplace<GateEndpoints>(gate, GateEndpoints{first, second});
+    }
 }
 
-const StarSystem* Simulation::find_star_system(std::uint32_t system_id) const {
+bool Simulation::gate_connects(std::uint32_t gate, std::uint32_t from, std::uint32_t to) const {
+    if (!gate) return true;
+    const auto& world = world_entities();
+    const auto* endpoints = world.try_get<GateEndpoints>(world.resolve(gate));
+    if (!endpoints) return false;
+    const auto first = world.resolve(from);
+    const auto second = world.resolve(to);
+    return (endpoints->first == first && endpoints->second == second) ||
+        (endpoints->first == second && endpoints->second == first);
+}
+
+void WorldData::OrbitSchedule::initialize(const WorldUniverse& universe, const WorldLookup& lookup,
+        std::uint32_t active, const std::optional<CircularPairDefinition>& pair) {
+
+    live.reserve(lookup.systems.size());
+    for (const auto& [id, position] : lookup.systems) {
+        const auto& system = universe.galaxies[position.galaxy].star_systems[position.system];
+        if (id == active || !system.navigation_beacons.empty()
+            || (pair && id == pair->system)) live.push_back(position);
+        else deferred.insert(id);
+    }
+}
+
+void Simulation::defer_empty_systems() {
+    orbits.initialize(universe_state, world_lookup, active_star_system_id, circular_pair);
+    for (const auto& ship : std::as_const(spacecraft_list)) find_star_system(ship.current_system_id);
+    for (const auto& station : std::as_const(station_list)) find_star_system(station.current_system_id);
+    for (const auto& rock : asteroid_list) find_star_system(rock.current_system_id);
+}
+
+WorldSystem& WorldData::OrbitSchedule::observe(WorldUniverse& universe, const WorldLookup& lookup,
+        SystemPosition position) {
+    auto& system = universe.galaxies[position.galaxy].star_systems[position.system];
+    if (deferred.empty()) return system;
+    const auto entry = deferred.find(system.id);
+    if (entry == deferred.end()) return system;
+    const auto& order = lookup.orbit_orders.at(system.id);
+    OrbitalMotionSystem motion;
+    // Восстанавливаем обе границы шага для интерполяции и непрерывных столкновений.
+    motion.update(system, previous, {}, order);
+    motion.update(system, published, {}, order);
+    live.push_back(position);
+    deferred.erase(entry);
+    return system;
+}
+
+const WorldGalaxy& WorldData::OrbitSchedule::observe_galaxy(WorldUniverse& universe, const WorldLookup& lookup,
+        std::size_t index) {
+    const auto& galaxy = universe.galaxies[index];
+    if (pending())
+        for (std::size_t i = 0; i < galaxy.star_systems.size(); ++i) observe(universe, lookup, {index, i});
+    return galaxy;
+}
+
+const WorldUniverse& Simulation::universe() const {
+    for (std::size_t i = 0; i < universe_state.galaxies.size() && orbits.pending(); ++i)
+        orbits.observe_galaxy(universe_state, world_lookup, i);
+    return universe_state;
+}
+
+const WorldSystem& Simulation::system_at(SystemPosition position) const {
+    return orbits.observe(universe_state, world_lookup, position);
+}
+
+const WorldSystem* Simulation::find_star_system(std::uint32_t system_id) const {
     const auto found = world_lookup.systems.find(system_id);
     return found == world_lookup.systems.end() ? nullptr : &system_at(found->second);
 }
 
-StarSystem* Simulation::find_star_system_mutable(std::uint32_t system_id) {
+WorldSystem* Simulation::find_star_system_mutable(std::uint32_t system_id) {
     const auto found = world_lookup.systems.find(system_id);
     if (found == world_lookup.systems.end()) return nullptr;
-    const auto position = found->second;
-    return &universe_state.galaxies[position.galaxy].star_systems[position.system];
+    return &orbits.observe(universe_state, world_lookup, found->second);
 }
 
-const StarSystem* Simulation::find_star_system_for_beacon(std::uint32_t beacon_id) const {
+const WorldSystem* Simulation::find_star_system_for_beacon(std::uint32_t beacon_id) const {
     const auto found = world_lookup.beacons.find(beacon_id);
     return found == world_lookup.beacons.end() ? nullptr : &system_at(found->second.system);
 }
 
-const Galaxy* Simulation::find_galaxy_for_system(std::uint32_t system_id) const {
+const WorldGalaxy* Simulation::map_galaxy_for_system(std::uint32_t system_id) const {
     const auto found = world_lookup.systems.find(system_id);
-    return found == world_lookup.systems.end() ? nullptr : &universe_state.galaxies[found->second.galaxy];
+    return found == world_lookup.systems.end() ? nullptr : &atlas()[found->second.galaxy];
 }
 
-const Galaxy* Simulation::find_galaxy_for_beacon(std::uint32_t beacon_id) const {
+const WorldGalaxy* Simulation::map_galaxy_for_beacon(std::uint32_t beacon_id) const {
+    const auto found = world_lookup.beacons.find(beacon_id);
+    return found == world_lookup.beacons.end() ? nullptr : &atlas()[found->second.system.galaxy];
+}
+
+const WorldGalaxy* Simulation::find_galaxy_for_system(std::uint32_t system_id) const {
+    const auto found = world_lookup.systems.find(system_id);
+    return found == world_lookup.systems.end() ? nullptr : &orbits.observe_galaxy(universe_state, world_lookup, found->second.galaxy);
+}
+
+const WorldGalaxy* Simulation::find_galaxy_for_beacon(std::uint32_t beacon_id) const {
+    const auto found = world_lookup.beacons.find(beacon_id);
+    return found == world_lookup.beacons.end() ? nullptr : &orbits.observe_galaxy(universe_state, world_lookup, found->second.system.galaxy);
+}
+
+const WorldGalaxy* Simulation::beacon_galaxy(std::uint32_t beacon_id) const {
     const auto found = world_lookup.beacons.find(beacon_id);
     return found == world_lookup.beacons.end() ? nullptr
         : &universe_state.galaxies[found->second.system.galaxy];
 }
 
-const NavigationBeacon* Simulation::find_beacon(std::uint32_t beacon_id) const {
+const BeaconRead* Simulation::find_beacon(std::uint32_t beacon_id) const {
     const auto found = world_lookup.beacons.find(beacon_id);
     return found == world_lookup.beacons.end() ? nullptr
         : &system_at(found->second.system).navigation_beacons[found->second.beacon];
 }
 
-const NavigationBeacon* Simulation::find_nearest_beacon(
+const BeaconRead* Simulation::find_nearest_beacon(
     const Vec2& position,
     double radius
 ) const {
-    const StarSystem& system = active_star_system();
+    const WorldSystem& system = active_star_system();
 
-    const NavigationBeacon* best = nullptr;
+    const BeaconRead* best = nullptr;
     double best_distance = radius;
 
-    for (const NavigationBeacon& beacon : system.navigation_beacons) {
+    for (const BeaconRead& beacon : system.navigation_beacons) {
         const double distance = (beacon.body.position - position).length();
 
         if (beacon.jump_available && distance <= best_distance) {
@@ -176,92 +274,26 @@ bool Simulation::route_is_valid(const Route& route) const {
 }
 
 void Simulation::update_universe() {
-    for (Galaxy& galaxy : universe_state.galaxies) {
-        for (StarSystem& system : galaxy.star_systems) {
-            const auto& order = world_lookup.orbit_orders.at(system.id);
-            if (circular_pair && circular_pair->system == system.id) {
-                const BodyOrbitSample samples[] = {
-                    sample_pair_body(circular_pair->primary, clock.time()),
-                    sample_pair_body(circular_pair->secondary, clock.time())
-                };
-                orbital_motion.update(system, clock.time(), samples, order);
-            } else {
-                orbital_motion.update(system, clock.time(), {}, order);
-            }
+    orbits.publish(clock.time());
+    const auto update = [&](WorldSystem& system) {
+        const auto& order = world_lookup.orbit_orders.at(system.id);
+        if (circular_pair && circular_pair->system == system.id) {
+            const BodyOrbitSample samples[] = {
+                sample_pair_body(circular_pair->primary, clock.time()),
+                sample_pair_body(circular_pair->secondary, clock.time())
+            };
+            orbital_motion.update(system, clock.time(), samples, order);
+        } else {
+            orbital_motion.update(system, clock.time(), {}, order);
         }
+    };
+    if (orbits.pending()) {
+        for (auto position : orbits.active_systems())
+            update(universe_state.galaxies[position.galaxy].star_systems[position.system]);
+    } else {
+        for (auto& galaxy : universe_state.galaxies)
+            for (auto& system : galaxy.star_systems) update(system);
     }
-}
-
-Vec2 Simulation::celestial_position_in_system_at(
-    const StarSystem& system,
-    std::uint32_t body_id,
-    double time
-) const {
-    const CelestialBody* body = find_celestial_body(system, body_id);
-
-    if (!body || !body->parent_body_id) {
-        return {};
-    }
-
-    const CelestialBody* parent = find_celestial_body(
-        system,
-        *body->parent_body_id
-    );
-
-    if (!parent) {
-        return {};
-    }
-
-    return celestial_position_in_system_at(system, parent->id, time)
-        + OrbitalMotionSystem::orbit_position(body->orbit, parent->mass, time);
-}
-
-Vec2 Simulation::celestial_position_at(std::uint32_t body_id, double time) const {
-    for (const Galaxy& galaxy : universe_state.galaxies) {
-        for (const StarSystem& system : galaxy.star_systems) {
-            if (find_celestial_body(system, body_id)) {
-                return celestial_position_in_system_at(system, body_id, time);
-            }
-        }
-    }
-
-    return {};
-}
-
-Vec2 Simulation::celestial_velocity_in_system_at(
-    const StarSystem& system,
-    std::uint32_t body_id,
-    double time
-) const {
-    const CelestialBody* body = find_celestial_body(system, body_id);
-
-    if (!body || !body->parent_body_id) {
-        return {};
-    }
-
-    const CelestialBody* parent = find_celestial_body(
-        system,
-        *body->parent_body_id
-    );
-
-    if (!parent) {
-        return {};
-    }
-
-    return celestial_velocity_in_system_at(system, parent->id, time)
-        + OrbitalMotionSystem::orbit_velocity(body->orbit, parent->mass, time);
-}
-
-Vec2 Simulation::celestial_velocity_at(std::uint32_t body_id, double time) const {
-    for (const Galaxy& galaxy : universe_state.galaxies) {
-        for (const StarSystem& system : galaxy.star_systems) {
-            if (find_celestial_body(system, body_id)) {
-                return celestial_velocity_in_system_at(system, body_id, time);
-            }
-        }
-    }
-
-    return {};
 }
 
 } // namespace sim

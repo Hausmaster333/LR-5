@@ -1,3 +1,5 @@
+#include <type_traits>
+#include <utility>
 #include <agents/control.hpp>
 #include <agents/decision.hpp>
 #include <agents/execution.hpp>
@@ -9,6 +11,11 @@
 #include <stdexcept>
 
 namespace {
+
+static_assert(!std::is_assignable_v<decltype((std::declval<const agents::AgentRoster<>&>()
+    .find(0)->goal)), std::uint32_t>);
+static_assert(std::is_assignable_v<decltype((std::declval<agents::AgentRoster<>&>()
+    .find(0)->goal)), std::uint32_t>);
 
 void require(bool condition) {
     if (!condition) {
@@ -27,7 +34,7 @@ void navigation_knowledge() {
     require(first.route_use(edge, 11, 8, true) == agents::RouteUse::Excluded);
     require(second.route_use(edge, 11, 8, true) == agents::RouteUse::Conditional);
     require(second.route_use(edge, 11, 8, false) == agents::RouteUse::Excluded);
-    require(second.observe(edge, {agents::GateStatus::Busy, 1, 11}, 11));
+    require(second.observe(edge, {agents::GateStatus::Open, 1, 11}, 11));
     require(second.route_use(edge, 12, 8, false) == agents::RouteUse::Available);
     require(second.known(edge, 20, 8).freshness == agents::Freshness::Stale);
 }
@@ -110,11 +117,11 @@ class FixtureDomain : public agents::AgentDomain {
             return agents::OwnState{agent.ship, 42, {0, 0}, 100, 100, 1, true, 1};
         }
 
-        agents::PlanningInput evaluate(const agents::AgentRecord&, const agents::OwnState&) const override {
+        agents::PlanningInput evaluate(const agents::AgentRead&, const agents::OwnState&) const override {
             return {1, agents::NeedLevel::Normal, {{1, agents::NeedLevel::Normal, 1, true}}};
         }
 
-        agents::PlannerOutcome plan(const agents::AgentRecord&, const agents::OwnState&,
+        agents::PlannerOutcome plan(const agents::AgentRead&, const agents::OwnState&,
                                     std::uint32_t, std::size_t) const override {
             return {search::SearchStatus::Found, {{agents::ActionKind::Survey, 2, 0}}, 1};
         }

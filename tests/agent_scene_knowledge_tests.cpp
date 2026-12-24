@@ -7,9 +7,9 @@
 namespace sim {
 struct AgentObservationTestAccess {
     static bool has_policy(const AgentSimulation &controller, std::uint32_t ship, graph::EdgeId edge) {
-        return controller.missions.at(ship).known_edge_policy.contains(edge.value);
+        return controller.missions.at(ship).knowledge.known_edge_policy.contains(edge.value);
     }
-    static const agents::AgentRecord *record(const AgentSimulation &controller, std::uint32_t ship) {
+    static auto record(const AgentSimulation &controller, std::uint32_t ship) {
         return controller.runtime.agents().find(ship);
     }
 };
@@ -28,8 +28,8 @@ int main() {
         auto restricted = scenarios::make_lr5_simulation(871);
         sim::AgentSimulation controller(restricted);
         const auto &beacons = scenarios::require_lr5_solar_system(restricted).navigation_beacons;
-        const auto origin = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
-        const auto end = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
+        const auto origin = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        const auto end = std::ranges::find(beacons, "Mars: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
         require(origin != beacons.end() && end != beacons.end(), "station fixture points");
         const auto npc = restricted.spacecrafts().at(1).id;
         auto *carrier = sim::WorldGeometryFixture::find_ship_for_setup(restricted, npc);
@@ -47,7 +47,7 @@ int main() {
             carrier->body.position.x += 2 * carrier->radar_range;
         require(controller.assign(npc, {2, agents::Role::Scout, 0, {origin->id}}, origin->id), "assign");
         controller.tick(1);
-        const auto *record = sim::AgentObservationTestAccess::record(controller, npc);
+        const auto record = sim::AgentObservationTestAccess::record(controller, npc);
         const bool learned_locally = record->navigation.known(edge, 1, 360).last_status == agents::GateStatus::Closed;
         require(learned_locally == !remote,
                 "F4 foreign scene must not supply a local gate notice");

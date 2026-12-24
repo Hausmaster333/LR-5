@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -147,7 +148,8 @@ class StationService {
         }
 
         // Вызывается после проверки, что соответствующий корабль физически в доке.
-        std::optional<std::uint64_t> complete(std::uint64_t id, std::uint32_t ship, std::uint64_t now) {
+        std::optional<std::uint64_t> complete(std::uint64_t id, std::uint32_t ship, std::uint64_t now,
+            std::uint64_t maximum = std::numeric_limits<std::uint64_t>::max()) {
             if (dock != id) {
                 return std::nullopt;
             }
@@ -159,7 +161,11 @@ class StationService {
                 cancel(id);
                 return std::nullopt;
             }
-            const auto amount = ticket.result.amount;
+            const auto amount = std::min(ticket.result.amount, maximum);
+            if (!amount) {
+                cancel(id);
+                return std::nullopt;
+            }
             stock(ticket.request.kind) -= amount;
             ticket.result = {ServiceStatus::Completed, amount};
             dock.reset();

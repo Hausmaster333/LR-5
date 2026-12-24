@@ -15,8 +15,8 @@ travel::Link travel_link(const RouteEdge& edge) {
     const auto duration = travel::duration_ticks(edge.estimated_time);
     return {
         edge.gate_id ? travel::Passage::Gate : travel::Passage::Corridor,
-        edge.gate_id, edge.available, edge.access_allowed,
-        {duration.value_or(0), edge.travel_use, edge.risk},
+        edge.gate_id, edge.open(), edge.access_allowed,
+        {duration.value_or(0), edge.travel_use, edge.hazard()},
         !duration && std::isfinite(edge.estimated_time) && edge.estimated_time > 0.0
     };
 }
@@ -60,6 +60,8 @@ void RouteGraph::add_node(const RouteNode& node) {
 }
 
 void RouteGraph::add_edge(const RouteEdge& edge) {
+    if (!edge.conditions.valid(edge.gate_id != 0))
+        throw std::invalid_argument("RouteGraph: invalid warp conditions");
     if (next_edge_id == std::numeric_limits<std::uint32_t>::max()) {
         throw std::length_error("RouteGraph: edge IDs exhausted");
     }
@@ -82,16 +84,42 @@ void RouteGraph::add_edge(const RouteEdge& edge) {
     ++topology_generation;
 }
 
+RouteGraph RouteGraph::subset(std::span<const graph::EdgeId> selected) const {
+    RouteGraph result;
+    std::vector<graph::EdgeId> ordered(selected.begin(), selected.end());
+    std::ranges::sort(ordered, {}, &graph::EdgeId::value);
+    for (auto id : ordered) {
+        const auto* edge = find_edge(id);
+        if (!edge || (!result.route_edges.empty() && result.route_edges.back().id == id)) continue;
+        for (auto endpoint : {edge->from_node_id, edge->to_node_id}) {
+            if (!result.find_node(endpoint)) result.add_node(*find_node(endpoint));
+        }
+        // При выполнении маршрута используются исходные ID, включая пропуски.
+        result.next_edge_id = id.value;
+        result.add_edge(*edge);
+    }
+    result.next_edge_id = next_edge_id;
+    return result;
+}
+
 const RouteEdge* RouteGraph::find_edge(graph::EdgeId id) const {
     if (route_edges.empty() || id.value < route_edges.front().id.value) return nullptr;
     const auto offset = id.value - route_edges.front().id.value;
-    return offset < route_edges.size() ? &route_edges[offset] : nullptr;
+    if (offset < route_edges.size() && route_edges[offset].id == id) return &route_edges[offset];
+    if (id.value > route_edges.back().id.value) return nullptr;
+    const auto found = std::ranges::lower_bound(route_edges, id.value, {}, [](const auto& edge) {
+        return edge.id.value;
+    });
+    return found != route_edges.end() && found->id == id ? &*found : nullptr;
 }
 
 bool RouteGraph::set_edge_snapshot(graph::EdgeId id, bool open, bool allowed, double risk) {
-    if (!std::isfinite(risk) || risk < 0.0 || !find_edge(id)) return false;
-    auto& edge = route_edges[id.value - route_edges.front().id.value];
-    if (edge.risk != risk || edge.available != open || edge.access_allowed != allowed) {
+    const auto* existing = find_edge(id);
+    if (!std::isfinite(risk) || risk < 0.0 || !existing) return false;
+    auto& edge = route_edges[existing - route_edges.data()];
+    if (edge.hazard() != risk || edge.risk != risk || edge.available != open || edge.access_allowed != allowed) {
+        // Снимок хранит уже известную агенту итоговую оценку.
+        edge.conditions = {};
         edge.risk = risk;
         edge.available = open;
         edge.access_allowed = allowed;
@@ -101,10 +129,22 @@ bool RouteGraph::set_edge_snapshot(graph::EdgeId id, bool open, bool allowed, do
 }
 
 
+bool RouteGraph::set_conditions(graph::EdgeId id, WarpConditions conditions) {
+    const auto* edge = find_edge(id);
+    if (!edge || !conditions.valid(edge->gate_id != 0)) return false;
+    for (auto& direction : route_edges) {
+        if (direction.id == id) direction.conditions = conditions;
+        else if (edge->gate_id && direction.gate_id == edge->gate_id)
+            direction.conditions.gate_integrity = conditions.gate_integrity;
+    }
+    ++graph_revision;
+    return true;
+}
+
 bool RouteGraph::set_edge_status(graph::EdgeId id, bool open, bool allowed) {
     const auto* existing = find_edge(id);
     if (!existing) return false;
-    auto& edge = route_edges[id.value - route_edges.front().id.value];
+    auto& edge = route_edges[existing - route_edges.data()];
     edge.available = open;
     edge.access_allowed = allowed;
     if (edge.gate_id) {

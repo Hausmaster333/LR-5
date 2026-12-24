@@ -16,7 +16,8 @@ namespace ecs {
 class EntityCommandBuffer;
 
 // Реестр обслуживается в одном потоке. Ссылки на компоненты действуют до
-// следующего структурного изменения.
+// следующего структурного изменения. При T::StableStorage адрес сохраняется
+// до удаления самого компонента или уничтожения реестра.
 class Registry {
     private:
         friend class EntityCommandBuffer;
@@ -45,6 +46,19 @@ class Registry {
         Registry(Registry&&) = delete;
         Registry& operator=(const Registry&) = delete;
         Registry& operator=(Registry&&) = delete;
+
+        // Снимок сохраняет handles внутри копии, включая поколения свободных слотов.
+        std::unique_ptr<Registry> snapshot() const {
+            const TraversalGuard traversal{*this};
+            auto copy = std::make_unique<Registry>();
+            copy->entities = entities;
+            copy->pools.reserve(pools.size());
+            for (const auto& [type, pool] : pools) {
+                if (pool->size() == 0) continue;
+                copy->pools.emplace(type, pool->snapshot());
+            }
+            return copy;
+        }
 
         Entity create() {
             const MutationGuard mutation{*this};

@@ -22,10 +22,12 @@ std::vector<Simulation::GeneratedSystemRef> Simulation::install_generated_region
         !std::isfinite(profile.galaxy_lane_spacing.x) || !std::isfinite(profile.galaxy_lane_spacing.y))
         throw std::invalid_argument("invalid generated region profile");
     static_cast<void>(worldgen::analyze(region));
-    if (std::ranges::any_of(spacecraft_list, [](const auto& ship) { return ship.warp_drive.active(); }))
-        throw std::logic_error("cannot install a region during travel");
+    for (const auto& [entity, warp] : std::as_const(world_entities()).view<WarpExecution>()) {
+        if (warp.state != WarpState::Idle) throw std::logic_error("cannot install a region during travel");
+    }
 
-    Universe next = universe_state;
+    WorldRegistry::Insertion insertion(world_entities());
+    WorldUniverse next(world_entities(), universe_state);
     auto serial = next_entity_id;
     const auto allocate_id = [&] { return claim_entity_id(serial); };
     auto& graph = next.navigation_network.route_graph;
@@ -37,7 +39,7 @@ std::vector<Simulation::GeneratedSystemRef> Simulation::install_generated_region
         if (!spatial::valid(item.location.point) || item.name.empty()) throw std::invalid_argument("generated system");
         if (!galleries.contains(item.galaxy)) {
             galleries.emplace(item.galaxy, next.galaxies.size());
-            Galaxy galaxy;
+            WorldGalaxy galaxy;
             galaxy.id = allocate_id();
             galaxy.name = "Generated region " + std::to_string(item.galaxy);
             // Не помещаем учебные галактики поверх Млечного Пути на общей карте.
@@ -82,7 +84,7 @@ std::vector<Simulation::GeneratedSystemRef> Simulation::install_generated_region
         nodes.emplace(item.location.id, node);
         source_galaxies.emplace(item.location.id, item.galaxy);
         result.push_back({item.location.id, system.id, beacon.id});
-        next.galaxies[galleries.at(item.galaxy)].star_systems.push_back(std::move(system));
+        next.galaxies[galleries.at(item.galaxy)].star_systems.emplace_back(world_entities(), std::move(system));
     }
     for (const auto& link : region.connections) {
         if (source_galaxies.at(link.a) != source_galaxies.at(link.b)) {
@@ -140,10 +142,17 @@ std::vector<Simulation::GeneratedSystemRef> Simulation::install_generated_region
         }
     }
     // Снимок публикуется только после подготовки индекса и всей топологии.
-    auto next_lookup = build_world_lookup(next);
+    auto lookup = build_world_lookup(next);
+    auto schedule = orbits;
+    for (const auto& added : result) schedule.append(lookup.systems.at(added.system_id));
+    register_gates(graph);
+    static_assert(std::is_nothrow_move_assignable_v<WorldUniverse>);
+    static_assert(std::is_nothrow_move_assignable_v<WorldLookup>);
     universe_state = std::move(next);
-    world_lookup = std::move(next_lookup);
+    world_lookup = std::move(lookup);
+    orbits = std::move(schedule);
     next_entity_id = serial;
+    insertion.commit();
     return result;
 }
 

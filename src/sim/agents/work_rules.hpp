@@ -8,6 +8,10 @@
 
 namespace sim::civilian_rules {
 
+inline agents::ActionKind service_action(agents::ServiceKind kind) {
+    return kind == agents::ServiceKind::Refuel ? agents::ActionKind::Refuel : agents::ActionKind::Repair;
+}
+
 inline constexpr std::uint64_t loaded = 1U;
 inline constexpr std::uint64_t delivered = 2U;
 inline constexpr std::uint64_t surveyed = 4U;
@@ -20,6 +24,11 @@ inline constexpr std::uint32_t scout_goal_base = 100U;
 inline constexpr std::uint64_t status_period = 120U;
 inline constexpr std::uint64_t status_lifetime = 3U * status_period;
 inline constexpr double reserve_fuel = 30.0;
+
+inline bool needs_maintenance(double fuel, double integrity, double maximum) noexcept {
+    return fuel < 2.0 * reserve_fuel || integrity < maximum * 0.5;
+}
+
 
 inline std::uint64_t whole(double value) {
     constexpr auto safe_maximum = static_cast<double>(std::numeric_limits<std::uint64_t>::max()) / 2.0;
@@ -37,6 +46,8 @@ struct WorkEffect {
 };
 
 inline std::optional<WorkEffect> work_effect(const CivilianTask& task, std::uint32_t goal, bool has_cargo) {
+    if (goal == normal_goal && task.reposition)
+        return WorkEffect{agents::ActionKind::Arrive, task.objectives.front(), delivered};
     if (goal == normal_goal && task.role == agents::Role::Cargo)
         return has_cargo ? WorkEffect{agents::ActionKind::Deliver, task.objectives.front(), delivered}
                          : WorkEffect{agents::ActionKind::Load, task.pickup, loaded};
@@ -48,8 +59,8 @@ inline std::optional<WorkEffect> work_effect(const CivilianTask& task, std::uint
     return {};
 }
 
-inline bool in_warp_space(const Spacecraft& ship) {
-    return ship.warp_drive.state == WarpState::Transit;
+inline bool in_warp_space(const FlightRead& ship) {
+    return ship.warp_drive.execution.state == WarpState::Transit;
 }
 
 

@@ -33,7 +33,8 @@ struct Plan {
     std::size_t examined{}, resource_rejected{}, resource_edges_filtered{}, cost_rejected{};
 };
 
-inline Plan plan(const Network& net, graph::VertexId from, graph::VertexId to,
+template <graph::IndexedAdjacency G>
+Plan plan(const G& net, graph::VertexId from, graph::VertexId to,
     const Profile& profile, Resources available, std::uint64_t revision, std::size_t candidates,
     search::SearchLimits limits = {}, bool conservative = false) {
     Plan result;
@@ -85,20 +86,13 @@ inline Plan plan(const Network& net, graph::VertexId from, graph::VertexId to,
                 feasible = false;
                 break;
             }
-            auto cursor = net.neighbors(current);
-            std::optional<graph::VertexId> next;
-            while (auto neighbor = cursor.next()) {
-                if (neighbor->id == edge) {
-                    next = neighbor->to;
-                    break;
-                }
-            }
-            if (!next) {
+            const auto endpoints = net.endpoints(edge);
+            if (endpoints.from != current) {
                 feasible = false;
                 break;
             }
-            route.legs.push_back({edge, current, *next, *quote});
-            current = *next;
+            route.legs.push_back({edge, current, endpoints.to, *quote});
+            current = endpoints.to;
             route.duration += quote->metrics.duration;
             route.use.fuel_kg += quote->metrics.use.fuel_kg;
             route.use.energy_j += quote->metrics.use.energy_j;

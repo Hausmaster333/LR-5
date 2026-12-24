@@ -17,6 +17,7 @@ sim::WorldDefinition profile(bool occupied=false) {
     star.type=sim::CelestialBodyType::Star;
     region.celestial_bodies={star}; g.star_systems={region}; d.universe.galaxies={g};
     sim::Spacecraft ship; ship.id=10; ship.current_system_id=2;
+    ship.engines.push_back({"Main", sim::EngineRole::Main, {-5, 0}, 10000, 300});
     d.spacecraft={ship}; d.active_ship=10;
     sim::OrbitalStation station; station.id=12; station.current_system_id=2; station.orbit_parent_body_id=3;
     station.body.position=station.previous_position={1e7,0}; station.ports.push_back({});
@@ -39,7 +40,30 @@ void setup(sim::Simulation& world,double distance,double speed,double angle,doub
     ship.body.velocity=sim::Vec2{speed,0}+sim::perpendicular(offset)*rate;
 }
 
+void check_off_center_contact() {
+    auto scene = profile();
+    auto& ship = scene.spacecraft.front();
+    auto& station = scene.stations.front();
+    station.ports.clear();
+    station.stationkeeping_enabled = false;
+    station.colliders = {{{0, 3}, 5}};
+    ship.colliders = {{{0, 3}, 5}};
+    ship.body.position = ship.previous_position = station.body.position + sim::Vec2{9, 0};
+    ship.body.velocity = {-1, 0};
+    sim::Simulation world(std::move(scene));
+    world.step(sim::constants::fixed_time_step, {});
+    const auto& vessel = world.active_spacecraft().body;
+    const auto& base = world.find_station(12)->body;
+    check(vessel.angular_velocity < 0 && base.angular_velocity > 0,
+        "offset impact rotates the ship and the station in opposite directions");
+    const auto ship_spin = vessel.inertia * vessel.angular_velocity;
+    const auto station_spin = base.inertia * base.angular_velocity;
+    check(std::abs(ship_spin + station_spin) < 1e-8 * std::abs(ship_spin),
+        "equal contact arms transfer equal and opposite angular impulses");
+}
+
 int main() {
+    check_off_center_contact();
     struct Case { const char* name; double d,v,a,w; bool direct,assisted; };
     for (const auto& test : {
         Case{"direct_distance_on",25,0,0,0,true,false},
@@ -80,5 +104,19 @@ int main() {
     setup(occupied,15,0,0,0);
     check(!occupied.try_toggle_docking_for_ship(10,12,false).success && occupied.docking_solution().station_id==14,
         "an occupied port cannot be selected, distinct station still discoverable");
+    auto unpowered_profile = profile();
+    unpowered_profile.spacecraft.front().engines.clear();
+    sim::Simulation unpowered(std::move(unpowered_profile));
+    setup(unpowered,50,0,0,0);
+    check(!unpowered.try_toggle_docking_for_ship(10,12,false).success &&
+        !unpowered.active_spacecraft().docking_assist, "soft capture rejects unavailable propulsion");
+    auto reserve_profile = profile();
+    reserve_profile.spacecraft.front().fuel_mass = 1e-8;
+    sim::Simulation reserve(std::move(reserve_profile));
+    setup(reserve,50,0,0,0);
+    check(reserve.try_toggle_docking_for_ship(10,12,false).success, "soft capture begins with available fuel");
+    for (int step = 0; step < 3; ++step) reserve.step(sim::constants::fixed_time_step,{});
+    check(reserve.active_spacecraft().fuel_mass == 0 && !reserve.active_spacecraft().docking_assist &&
+        !reserve.active_spacecraft().docked(), "soft capture stops after exhausting the tank");
     std::cout << "A11 PASS 16 tight/soft threshold variants, bounded, access changed, occupied, second StationId\n";
 }

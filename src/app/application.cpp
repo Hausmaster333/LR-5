@@ -15,15 +15,19 @@
 #include <utility>
 #include <vector>
 
-Application::Application(const std::filesystem::path& executable_path, app::PresentationProfile profile)
-    : window(sf::VideoMode(1280, 720), utf8("Орбитальный комплекс — симулятор"), sf::Style::Default),
-      presentation(std::move(profile)), simulation_state(presentation.build_world(), 42),
+Application::Application(const std::filesystem::path& executable_path, app::PresentationProfile profile,
+                         std::unique_ptr<sim::Frontier> session_world)
+    : window(sf::VideoMode(1280, 720), utf8("NEXUS"), sf::Style::Default),
+      presentation(std::move(profile)), game(presentation, std::move(session_world)),
+      simulation_state(game.world()),
       executable_directory(std::filesystem::absolute(executable_path).parent_path()) {
+    if (game.frontier() && !simulation_state.active_pilot()) throw std::invalid_argument("missing pilot");
     refresh_session_beacon_labels();
     window.setVerticalSyncEnabled(true);
     window.setKeyRepeatEnabled(false);
     load_assets();
     create_stars();
+    if (game.frontier()) zoom = 3.0;
     follow_ship();
     observed_active_system_id = simulation_state.active_star_system_id_value();
 }
@@ -33,7 +37,7 @@ void Application::refresh_session_beacon_labels() {
     // Маяки, добавленные позже, сохраняют полное имя.
     std::unordered_map<std::uint32_t, std::string> labels;
     if (presentation.initial_beacon_label) {
-        for (const auto& galaxy : simulation_state.universe().galaxies) {
+        for (const auto& galaxy : simulation_state.atlas()) {
             for (const auto& system : galaxy.star_systems) {
                 for (const auto& beacon : system.navigation_beacons) {
                     if (!presentation.beacon_labels.contains(beacon.id)) {
@@ -48,49 +52,23 @@ void Application::refresh_session_beacon_labels() {
 
 Application::~Application() = default;
 
-// Запускает главный цикл приложения
 bool Application::start_civilian_session() {
     if (!presentation.lr5_demonstrations) {
         show_status("У профиля нет ролей учебной гражданской сессии");
         return false;
     }
-    scenarios::reset_lr5_civilian_session(simulation_state, simulation_state.seed());
+    auto session = scenarios::make_lr5_civilian_controller(simulation_state);
+    if (!session) return false;
     refresh_session_beacon_labels();
-    const auto* pickup = simulation_state.find_beacon(scenarios::lr5_earth_beacon);
-    const auto* survey = simulation_state.find_beacon(scenarios::lr5_mars_beacon);
-    const auto* delivery = simulation_state.find_beacon(scenarios::lr5_saturn_beacon);
-    if (!pickup || !survey || !delivery ||
-        !simulation_state.find_spacecraft(scenarios::lr5_scout_ship)) return false;
-    auto session = std::make_unique<sim::AgentSimulation>(simulation_state);
-    sim::CivilianTask cargo_task{}, scout_task{};
-    cargo_task.id = 1;
-    cargo_task.role = agents::Role::Cargo;
-    cargo_task.pickup = pickup->id;
-    cargo_task.objectives = {delivery->id};
-    scout_task.id = 2;
-    scout_task.role = agents::Role::Scout;
-    scout_task.pickup = survey->id;
-    scout_task.objectives = {delivery->id, survey->id};
-    scout_task.use_a_star = true;
-    if (!session->assign(scenarios::lr5_cargo_ship, std::move(cargo_task), pickup->id)
-        || !session->assign(scenarios::lr5_scout_ship, std::move(scout_task), survey->id)) return false;
-    for (const auto& station : simulation_state.stations()) {
-        const auto* system = simulation_state.find_star_system(station.current_system_id);
-        if (!system || system->navigation_beacons.empty()) continue;
-        const auto waypoint = std::ranges::min_element(system->navigation_beacons, {}, [&](const auto& beacon) {
-            return (beacon.body.position - station.body.position).length();
-        });
-        session->add_service({station.id, waypoint->id, 1000, 100});
-    }
-    civilian_agents = std::move(session);
+    game.attach(std::move(session));
     follow_ship();
     show_status("Гражданская сессия: Tab — корабль, F8 — передача управления");
     return true;
 }
 
 bool Application::player_owns_active_ship() const {
-    const auto agent = civilian_agents
-        ? civilian_agents->inspect(simulation_state.active_spacecraft_id_value()) : std::nullopt;
+    const auto agent = game.agents()
+        ? game.agents()->inspect(simulation_state.active_spacecraft_id_value()) : std::nullopt;
     return !agent || agent->permit.owner == agents::Controller::Player;
 }
 
@@ -135,9 +113,9 @@ int Application::run(bool civilian_session, bool smoke) {
         // Сначала обрабатываем ввод, затем накопленные шаги физики
         process_events();
         if (smoke && simulation_state.tick() >= 360) {
-            const auto cargo = std::ranges::any_of(civilian_agents->trace(),
+            const auto cargo = std::ranges::any_of(game.agents()->trace(),
                 [](const auto& entry) { return entry.state.role == agents::Role::Cargo && entry.state.goal.has_value(); });
-            const auto scout = std::ranges::any_of(civilian_agents->trace(),
+            const auto scout = std::ranges::any_of(game.agents()->trace(),
                 [](const auto& entry) { return entry.state.role == agents::Role::Scout && entry.state.goal.has_value(); });
             std::cout << "Agents session: cargo=" << cargo << ", scout=" << scout
                 << ", handoff=" << smoke_agent_observed << '\n';
@@ -152,13 +130,8 @@ int Application::run(bool civilian_session, bool smoke) {
                     if (simulation_state.tick() >= 360) return;
                     drive_smoke_handoff();
                 }
-                if (civilian_agents) {
-                    civilian_agents->tick(simulation_state.tick());
-                    simulation_state.step(sim::constants::fixed_time_step,
-                        player_owns_active_ship() ? controls : sim::ControlState{});
-                } else {
-                    simulation_state.step(sim::constants::fixed_time_step, controls);
-                }
+                const auto input = !game.agents() || player_owns_active_ship() ? controls : sim::ControlState{};
+                game.step(input);
             });
             if (driver.behind() && time_warp_index > 0) {
                 // Отставание сохраняется, сбрасывается только дальнейшая скорость.

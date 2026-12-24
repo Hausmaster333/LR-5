@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -30,7 +31,7 @@ struct Result {
     std::uint64_t wall_us;
 };
 
-Result run(unsigned seed, unsigned zones, bool scale) {
+Result run(unsigned seed, unsigned zones, bool scale, bool motion_only) {
     auto world = scenarios::make_lr5_simulation(seed);
     world.enable_isolated_coasting(scale);
     sim::AgentSimulation agents(world, scale ? sim::CivilianSchedule{24, true, true} : sim::CivilianSchedule{});
@@ -40,7 +41,7 @@ Result run(unsigned seed, unsigned zones, bool scale) {
     const auto started = Clock::now();
     for (unsigned i = 0; i < 240; ++i) {
         const auto first = Clock::now();
-        agents.tick(world.tick());
+        if (!motion_only) agents.tick(world.tick());
         world.step(sim::constants::fixed_time_step,{});
         result.tick_us.push_back(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-first).count());
     }
@@ -57,13 +58,19 @@ Result run(unsigned seed, unsigned zones, bool scale) {
 
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const bool motion_only = argc == 2 && std::string_view(argv[1]) == "--motion-only";
+    if (argc > 1 && !motion_only) {
+        std::cerr << "usage: populated_world_benchmark [--motion-only]\n";
+        return 1;
+    }
     std::cout << "zones,ships,seed,rep,mode,wall_us,p50_tick_us,p95_tick_us,p99_tick_us,decision_entries,coast_steps,position_delta_m,speed_delta_m_per_s\n";
-    for (const auto zones : {8U, 24U, 64U}) {
+    const std::vector<unsigned> sizes = motion_only ? std::vector{32U, 128U, 512U} : std::vector{8U, 24U, 64U};
+    for (const auto zones : sizes) {
         for (unsigned rep = 0; rep < 6; ++rep) {
             const auto seed = 539 + rep;
-            auto x = run(seed,zones,rep % 2);
-            auto y = run(seed,zones,!(rep % 2));
+            auto x = run(seed, zones, rep % 2, motion_only);
+            auto y = run(seed, zones, !(rep % 2), motion_only);
             if (rep % 2) std::swap(x,y);
             if (x.outcomes.size() != y.outcomes.size()) throw std::logic_error("outcome count");
             double distance = 0, speed = 0;
@@ -71,7 +78,7 @@ int main() {
                 const auto& a = x.outcomes[i];
                 const auto& b = y.outcomes[i];
                 if (std::tie(a.id,a.system,a.fuel,a.energy,a.complete)
-                    != std::tie(b.id,b.system,b.fuel,b.energy,b.complete) || !a.complete) {
+                    != std::tie(b.id,b.system,b.fuel,b.energy,b.complete) || (!motion_only && !a.complete)) {
                     throw std::logic_error("inconsistent result in populated world");
                 }
                 const auto position_error = (a.position-b.position).length();
@@ -83,7 +90,8 @@ int main() {
                 speed = std::max(speed,velocity_error);
             }
             if (distance > 0.02 || speed > 1e-6) throw std::logic_error("motion tolerance exceeded");
-            if (!y.coast_steps || y.selections >= x.selections || x.coast_steps) {
+            const bool wrong_schedule = motion_only ? (x.selections || y.selections) : y.selections >= x.selections;
+            if (!y.coast_steps || wrong_schedule || x.coast_steps) {
                 throw std::logic_error("benchmark did not exercise both model paths");
             }
             const auto print = [&](Result& r, const char* mode) {

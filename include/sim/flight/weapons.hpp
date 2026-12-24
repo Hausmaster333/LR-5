@@ -70,6 +70,7 @@ struct MissileSpecification {
     bool heavy_sprite{false}; // Использовать ли спрайт тяжёлой ракеты
 
     double dry_mass() const { return wet_mass - fuel_mass; } // "Сухая" масса ракеты
+    bool operator==(const MissileSpecification&) const = default;
 };
 
 struct RailgunSpecification {

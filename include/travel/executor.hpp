@@ -55,12 +55,6 @@ class Executor {
         std::vector<Request> requests;
         TransitId serial{};
 
-        bool occupied(std::uint32_t gate) const {
-            return gate != 0 && std::ranges::any_of(ships, [&](const auto& entry) {
-                return entry.second.transit && entry.second.transit->gate == gate;
-            });
-        }
-
         static std::optional<Quote> check(const Network& network, const RouteLeg& leg, const Profile& profile) {
             if (!network.contains_edge(leg.edge)) return std::nullopt;
             if (network.endpoints(leg.edge) != graph::Endpoints{leg.from, leg.to}) return std::nullopt;
@@ -101,7 +95,7 @@ class Executor {
         std::vector<std::pair<ShipId, Outcome>> admit(const Network& network, Tick now) {
             std::vector<std::pair<ShipId, Outcome>> result;
             result.reserve(requests.size());
-            for (auto it = requests.begin(); it != requests.end();) {
+            for (auto it = requests.begin(); it != requests.end(); ++it) {
                 auto& current = ships.at(it->ship);
                 const auto quote = check(network, it->leg, it->profile);
                 const auto actual_gate = quote && network.edge(it->leg.edge).passage == Passage::Gate
@@ -111,9 +105,6 @@ class Executor {
                     || serial == std::numeric_limits<TransitId>::max()) {
                     current.state = State::Located;
                     result.emplace_back(it->ship, Outcome::Replan);
-                } else if (occupied(it->gate)) {
-                    ++it;
-                    continue;
                 } else {
                     auto actual = it->leg;
                     actual.quote = *quote;
@@ -123,8 +114,8 @@ class Executor {
                     current.state = State::InTransit;
                     result.emplace_back(it->ship, Outcome::Accepted);
                 }
-                it = requests.erase(it);
             }
+            requests.clear();
             return result;
         }
 

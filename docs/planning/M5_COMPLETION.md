@@ -46,9 +46,9 @@
   Обычная сессия без параметра сохраняет прежний режим.
 
 ```sh
-./build/space_sim --agents-session
-./build/space_sim --agents-session-smoke
-ctest --test-dir build --output-on-failure -R 'agents_|civilian_approach|travel_|worldgen_'
+./build/linux/release/space_sim --agents-session
+./build/linux/release/space_sim --agents-session-smoke
+ctest --test-dir build/linux/release --output-on-failure -R 'agents_|civilian_approach|travel_|worldgen_'
 ```
 
 Окно показывает гражданский статус и причины поиска; не заменяет полную

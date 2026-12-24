@@ -75,6 +75,19 @@ struct AsteroidFieldProfile {
     std::size_t maximum_spawn_per_update{4};
 };
 
+enum class OrbitalRegionKind {
+    PlanetaryRing,
+    AsteroidBelt
+};
+
+// Границы отсчитываются от центра родительского тела в метрах.
+struct OrbitalRegion {
+    OrbitalRegionKind kind{};
+    std::uint32_t parent_body_id{};
+    double inner_radius_m{};
+    double outer_radius_m{};
+};
+
 struct StarSystem {
     std::uint32_t id{0};
     std::string name;
@@ -83,6 +96,7 @@ struct StarSystem {
     std::vector<NavigationBeacon> navigation_beacons;
     AsteroidFieldProfile asteroid_field;
     double last_asteroid_maintenance_time{-1'000.0};
+    std::vector<OrbitalRegion> orbital_regions;
 };
 
 const CelestialBody* find_celestial_body(

@@ -17,6 +17,8 @@ int main() {
     require(ledger.add(3,0,9,1,sim::CargoKind::RepairSupplies), "typed depot");
     const auto wrong_kind = ledger.submit(4,1,3,1,1);
     require(!ledger.reserve(wrong_kind), "incompatible supplies cannot be mixed");
+    const auto stale = ledger.submit(4, 1, 2, 4, 1, sim::DeliveryPurpose::Supply);
+    require(!ledger.reserve(stale) && !ledger.busy(4), "supply respects desired stock");
     const auto first = ledger.submit(4,1,2,4,1);
     const auto excess = ledger.submit(5,1,2,2,1);
     require(ledger.reserve(first) && !ledger.reserve(excess), "protected capacity");
@@ -45,8 +47,8 @@ int main() {
     const auto* source_system = world.find_star_system_for_beacon(demo.source);
     const auto far = world.add_civilian_coaster(source_system->id, 2.52e9, 0);
     world.set_ship_faction(far, 1);
-    sim::WorldGeometryFixture::find_ship_for_setup(world, far)->engines = copied_engines;
-    sim::WorldGeometryFixture::find_ship_for_setup(world, far)->cargo_capacity_lots = 8;
+    sim::WorldGeometryFixture::equip_engines(world, far, copied_engines);
+    sim::WorldGeometryFixture::set_cargo_capacity_for_setup(world, far, 8);
     const auto off_beacon = agents.submit_delivery(far,demo.source,demo.target,1);
     const auto unauthorized = agents.submit_delivery(world.active_spacecraft_id_value(),demo.source,demo.target,1);
     const auto oversized = agents.submit_delivery(demo.ship,demo.source,demo.target,9);
@@ -58,17 +60,17 @@ int main() {
     while (world.tick() < 18'000 && agents.delivery_order(accepted)->status != sim::DeliveryStatus::Delivered) {
         const auto* carrier = world.find_spacecraft(demo.ship);
         const auto& warp = carrier->warp_drive;
-        if (!closed && warp.state == sim::WarpState::Opening &&
-            warp.route.legs.front().edge == demo.shortcut) {
+        if (!closed && warp.execution.state == sim::WarpState::Opening &&
+            warp.execution.route.legs.front().edge == demo.shortcut) {
             require(agents.delivery_order(accepted)->status == sim::DeliveryStatus::InCargo, "cargo before departure");
             closed = world.set_warp_edge_status(demo.shortcut,false,false);
             const auto bypass = world.preview_hierarchical_for_ship(demo.ship,demo.source,demo.target,hierarchy,&witness);
             require(bypass.success && !witness.snapshot_reused && bypass.routes.front().legs.size() == 2,
                 "closure invalidates shortcut and expands two concrete edges");
         }
-        if (warp.state == sim::WarpState::Transit) {
+        if (warp.execution.state == sim::WarpState::Transit) {
             in_transit = true;
-            require(warp.route.legs.front().edge != demo.shortcut, "closed gate never entered");
+            require(warp.execution.route.legs.front().edge != demo.shortcut, "closed gate never entered");
         }
         if (carrier->current_system_id == world.find_star_system_for_beacon(demo.transfer)->id) detoured = true;
         agents.tick(world.tick());
@@ -92,8 +94,8 @@ int main() {
     auto restricted = scenarios::make_lr5_simulation(871);
     sim::AgentSimulation controller(restricted);
     const auto& beacons = scenarios::require_lr5_solar_system(restricted).navigation_beacons;
-    const auto origin = std::ranges::find(beacons, "Earth: beacon 1", &sim::NavigationBeacon::name);
-    const auto end = std::ranges::find(beacons, "Mars: beacon 1", &sim::NavigationBeacon::name);
+    const auto origin = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    const auto end = std::ranges::find(beacons, "Mars: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
     require(origin != beacons.end() && end != beacons.end(), "station fixture points");
     const auto station = scenarios::require_lr5_solar_station(restricted).id;
     const auto npc = restricted.spacecrafts().at(1).id;
@@ -101,7 +103,7 @@ int main() {
     if (carrier->docked()) restricted.try_toggle_docking_for_ship(npc);
     carrier->body.position = carrier->previous_position = origin->body.position;
     carrier->body.velocity = origin->body.velocity;
-    carrier->cargo_capacity_lots = 2;
+    sim::WorldGeometryFixture::set_cargo_capacity_for_setup(restricted, carrier->id, 2);
     restricted.set_ship_faction(npc,1);
     controller.configure_strategy(1);
     require(controller.add_depot(origin->id,4,8,2,station) &&

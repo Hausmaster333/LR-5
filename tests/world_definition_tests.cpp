@@ -11,12 +11,12 @@
 #include <utility>
 
 static_assert(std::is_same_v<decltype(std::declval<sim::Simulation&>().find_station(0)),
-    const sim::OrbitalStation*>);
+    const sim::OrbitalStationRead*>);
 
 static_assert(std::is_same_v<decltype(std::declval<sim::Simulation&>().find_spacecraft(0)),
-    const sim::Spacecraft*>);
+    const sim::SpacecraftRead*>);
 static_assert(std::is_same_v<decltype(std::declval<sim::Simulation&>().active_spacecraft()),
-    const sim::Spacecraft&>);
+    const sim::SpacecraftRead&>);
 
 namespace {
 sim::WorldDefinition example(std::uint32_t active, double mass) {
@@ -45,7 +45,7 @@ sim::WorldDefinition example(std::uint32_t active, double mass) {
     return d;
 }
 
-void require_mass_properties(const sim::Spacecraft& ship) {
+void require_mass_properties(const sim::SpacecraftRead& ship) {
     graph_tests::expect(ship.body.mass == ship.total_mass() &&
         ship.body.inertia == ship.moment_of_inertia() &&
         std::isfinite(ship.body.mass) && std::isfinite(ship.body.inertia),
@@ -80,9 +80,9 @@ void check_weapons_and_mass() {
     expect(world.missiles().size() == 1, "missile continues its flight");
     const auto& missile = world.missiles().front();
     expect(missile.fuel_mass < missile_fuel && missile.body.mass == missile.total_mass() &&
-        missile.body.inertia == std::max(1.0, 0.5 * missile.body.mass *
-            missile.collision_radius * missile.collision_radius),
-        "missile publishes updated mass and inertia after burning fuel");
+        missile.body.inertia == 0.5 * missile.dry_mass *
+            missile.collision_radius * missile.collision_radius,
+        "central point fuel reduces missile mass without changing the dry hull inertia");
     const auto check_invalid = [&](const auto& change, std::string_view field) {
         auto candidate = profile;
         auto second = ship;
@@ -290,7 +290,7 @@ void exit_at_physical_pair(double orbital_radius, bool blocked) {
         world.step(sim::constants::fixed_time_step,{});
         const auto& ship = world.active_spacecraft();
         require_mass_properties(ship);
-        if (ship.warp_drive.issue == sim::WarpIssue::WaitingExit || ship.current_system_id == 10) break;
+        if (ship.warp_drive.execution.issue == sim::WarpIssue::WaitingExit || ship.current_system_id == 10) break;
     }
     const auto& ship = world.active_spacecraft();
     const auto centre = world.gravity_source(10,11).value();
@@ -299,7 +299,7 @@ void exit_at_physical_pair(double orbital_radius, bool blocked) {
         std::abs((anchor->body.position - centre.position).length() - orbital_radius) < 1e-8,
         "A26 endpoint is anchored to the physical centre, not the reference orbit");
     expect(ship.warp_energy_j == energy - 12 && ship.fuel_mass == fuel - 7 && (blocked ?
-        !ship.physically_present() && ship.warp_drive.issue == sim::WarpIssue::WaitingExit :
+        !ship.physically_present() && ship.warp_drive.execution.issue == sim::WarpIssue::WaitingExit :
         ship.physically_present_in(10)),
         "A26 exit test uses physical centre consistently on both sides of the hull threshold");
 }
@@ -549,12 +549,12 @@ int main() {
         canonical.initial_docking.push_back({11,13,0});
         invalid(std::move(canonical));
         auto ghost_reservation = example(11, 1e25);
-        ghost_reservation.spacecraft.front().warp_drive.reserved_gate = 17;
+        ghost_reservation.spacecraft.front().warp_drive.phase_ticks = 17;
         invalid(std::move(ghost_reservation));
         auto tuned_drive = example(11, 1e25);
         tuned_drive.spacecraft.front().warp_drive.preparation_duration = 0.25;
         sim::Simulation configured(tuned_drive);
-        expect(configured.active_spacecraft().warp_drive.preparation_duration == 0.25,
+        expect(configured.active_spacecraft().warp_drive.execution.preparation_duration == 0.25,
             "a legitimate idle drive still retains its timing configuration");
         auto anchored = example(11, 1e25);
         sim::Asteroid rock;
@@ -565,6 +565,13 @@ int main() {
         anchored.asteroids.push_back(rock);
         invalid(anchored);
         anchored.asteroids.front().orbital_anchor = {2e7,0};
+        auto invalid_parent = anchored;
+        auto second_rock = rock;
+        second_rock.id = 32;
+        second_rock.motion = sim::AsteroidMotion::Inertial;
+        second_rock.orbit_parent_body_id = rock.id;
+        invalid_parent.asteroids.push_back(second_rock);
+        invalid(std::move(invalid_parent));
         sim::Simulation orbital_rock(anchored);
         expect(orbital_rock.asteroids().front().body.position.x == 2e7 &&
             orbital_rock.asteroids().front().body.velocity.y > 0.0, "static rock starts at its declared anchor");
@@ -720,7 +727,7 @@ int main() {
         sim::Simulation fleet(docked);
         require_mass_properties(fleet.active_spacecraft());
         require_mass_properties(*fleet.find_spacecraft(10));
-        sim::WorldGeometryFixture::active_ship_for_setup(fleet).warp_energy_j = 0;
+        sim::WorldGeometryFixture::active_ship_for_setup(fleet).set_warp_energy(0);
         sim::WorldGeometryFixture::active_ship_for_setup(fleet).hit_points *= 0.5;
         expect(fleet.find_spacecraft(10)->warp_energy_j == docked.spacecraft.back().warp_energy_j &&
             fleet.find_spacecraft(10)->hit_points == docked.spacecraft.back().hit_points &&

@@ -1,5 +1,6 @@
 #include "scenarios/lr5_roles.hpp"
 #include "app/application.hpp"
+#include "app/view_model.hpp"
 
 #include <algorithm>
 #include <array>
@@ -137,7 +138,7 @@ void Application::draw_radar() {
     const std::uint32_t active_system_id = simulation_state.active_spacecraft()
         .current_system_id;
 
-    for (const sim::OrbitalStation& station : simulation_state.stations()) {
+    for (const sim::OrbitalStationRead& station : simulation_state.stations()) {
         if (station.current_system_id != active_system_id) {
             continue;
         }
@@ -212,7 +213,7 @@ std::string Application::camera_label() const {
 
 // Рисует телеметрию станции
 void Application::draw_station_hud() {
-    const sim::OrbitalStation* station_pointer = camera.followed_station
+    const sim::OrbitalStationRead* station_pointer = camera.followed_station
         ? simulation_state.find_station(*camera.followed_station)
         : nullptr;
 
@@ -220,9 +221,9 @@ void Application::draw_station_hud() {
         return;
     }
 
-    const sim::OrbitalStation& station = *station_pointer;
+    const sim::OrbitalStationRead& station = *station_pointer;
     const sim::StationTelemetry& telemetry = station.telemetry;
-    const sim::Spacecraft& active_ship = simulation_state.active_spacecraft();
+    const sim::SpacecraftRead& active_ship = simulation_state.active_spacecraft();
     const float scale = ui_scale();
     const float x = 12.0f * scale;
     const float y = 12.0f * scale;
@@ -348,23 +349,14 @@ void Application::draw_hud() {
     line("Warp: " + fixed(time_warp_values[time_warp_index], 2) + "x  T: "
          + fixed(simulation_state.time(), 1) + " с", 10,
          sf::Color(120, 225, 255));
-    const auto warp_duration = [&]() {
-        if (ship.warp_drive.state == sim::WarpState::Preparing) return ship.warp_drive.preparation_duration;
-        if (ship.warp_drive.state == sim::WarpState::Opening) return ship.warp_drive.opening_duration;
-        if (ship.warp_drive.state == sim::WarpState::Transit) return ship.warp_drive.transit_duration;
-        if (ship.warp_drive.state == sim::WarpState::Exiting) return ship.warp_drive.exit_duration;
-        if (ship.warp_drive.state == sim::WarpState::Cooldown) return ship.warp_drive.cooldown_duration;
-        return 1.0;
-    };
-    const double warp_progress = 100.0 * (ship.warp_drive.state == sim::WarpState::Transit
-        ? ship.warp_drive.transit_progress_at(simulation_state.tick())
-        : sim::clamp(ship.warp_drive.state_timer / std::max(warp_duration(), 1e-6), 0.0, 1.0));
+    const auto flight = app::warp_presentation(ship.warp_drive, simulation_state.tick());
+    const double warp_progress = 100.0 * flight.progress;
     const std::string warp_text = ship.warp_drive.active()
-        ? "Варп-прыжок: " + std::string(warp_state_name(ship.warp_drive.state))
+        ? "Варп-прыжок: " + std::string(warp_state_name(ship.warp_drive.execution.state))
             + " " + fixed(warp_progress, 0) + "%"
         : "Варп-прыжок: IDLE";
     const auto warp_issue = [&]() -> const char* {
-        switch (ship.warp_drive.issue) {
+        switch (ship.warp_drive.execution.issue) {
             case sim::WarpIssue::Cancelled: return "отменён до входа";
             case sim::WarpIssue::ShipUnavailable: return "корабль недоступен";
             case sim::WarpIssue::DepartureChanged: return "вход недоступен";
@@ -372,7 +364,6 @@ void Application::draw_hud() {
             case sim::WarpIssue::GateClosed: return "Переход закрыт";
             case sim::WarpIssue::AccessDenied: return "Нет допуска к переходу";
             case sim::WarpIssue::InsufficientResources: return "Не хватает ресурсов";
-            case sim::WarpIssue::WaitingGate: return "ожидание ворот";
             case sim::WarpIssue::WaitingExit: return "ожидание безопасного выхода";
             case sim::WarpIssue::None: return nullptr;
         }
@@ -380,10 +371,10 @@ void Application::draw_hud() {
     }();
     line(warp_issue ? std::string("Варп-прыжок: ") + warp_issue : warp_text, 11,
          ship.warp_drive.active() ? sf::Color(95, 235, 255) : sf::Color(160, 175, 190));
-    const sim::StarSystem* viewed_system = simulation_state.find_star_system(
+    const sim::WorldSystem* viewed_system = simulation_state.find_star_system(
         camera.viewed_system_id
     );
-    const sim::StarSystem* controlled_system = simulation_state.find_star_system(
+    const sim::WorldSystem* controlled_system = simulation_state.find_star_system(
         ship.current_system_id
     );
     const std::string context = viewed_system && controlled_system
@@ -391,7 +382,9 @@ void Application::draw_hud() {
         ? "Наблюдение: " + viewed_system->name
             + " / Управление: " + controlled_system->name
         : "Камера: " + camera_label();
-    line(context + "  Счёт: " + std::to_string(simulation_state.score()), 12);
+    if (presentation.lr5_demonstrations)
+        line(context + "  Счёт: " + std::to_string(100 * simulation_state.destroyed_asteroids()), 12);
+    else line(context, 12);
     line("W/Q/E тяга, S реверс, Space огонь, F стыковка, K коррекция", 13,
          sf::Color(155, 175, 200));
     line("Home корабль, O станция, C камера, V система, B карта, H помощь", 14,
@@ -416,7 +409,7 @@ void Application::draw_diagnostics() {
     const float y = 322.0f * scale;
     draw_panel(x, y, width, 350.0f * scale, sf::Color(8, 14, 27, 230));
     const auto& t = simulation_state.telemetry();
-    const sim::OrbitalStation* station = camera.followed_station
+    const sim::OrbitalStationRead* station = camera.followed_station
         ? simulation_state.find_station(*camera.followed_station)
         : simulation_state.find_nearest_station(
             simulation_state.active_spacecraft().current_system_id,
@@ -432,14 +425,14 @@ void Application::draw_diagnostics() {
     const std::size_t asteroid_count = static_cast<std::size_t>(std::count_if(
         simulation_state.asteroids().begin(),
         simulation_state.asteroids().end(),
-        [system_id](const sim::Asteroid& asteroid) {
+        [system_id](const sim::AsteroidRead& asteroid) {
             return asteroid.current_system_id == system_id;
         }
     ));
     const std::size_t projectile_count = static_cast<std::size_t>(std::count_if(
         simulation_state.projectiles().begin(),
         simulation_state.projectiles().end(),
-        [system_id](const sim::Projectile& projectile) {
+        [system_id](const sim::ProjectileRead& projectile) {
             return projectile.current_system_id == system_id;
         }
     ));
@@ -542,13 +535,13 @@ void Application::draw_missile_panel() {
              bounds.top + 8.0f * scale, 15.0f * scale,
              sf::Color(95, 220, 255));
     for (std::size_t i = 0; i < missile_count; ++i) {
-        const sim::Missile* missile_pointer = active_system_missile_at(i);
+        const sim::MissileRead* missile_pointer = active_system_missile_at(i);
 
         if (!missile_pointer) {
             continue;
         }
 
-        const sim::Missile& missile = *missile_pointer;
+        const sim::MissileRead& missile = *missile_pointer;
         const float y = bounds.top + (40.0f + i * 24.0f) * scale;
         const double initial_fuel = std::max(missile.initial_fuel_mass, 1e-9);
         const std::string state = missile.guidance_state == sim::GuidanceState::Tracking ? "TRACKING"

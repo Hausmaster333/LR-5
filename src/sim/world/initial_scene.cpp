@@ -13,14 +13,14 @@ static double random_range(std::mt19937& random, double minimum, double maximum)
     return std::uniform_real_distribution<double>(minimum, maximum)(random);
 }
 
-void Simulation::validate_field_profile(const OrbitalStation& station, const StarSystem& system) const {
+void Simulation::validate_field_profile(const OrbitalStationRead& station, const WorldSystem& system) const {
     const auto& field = system.asteroid_field;
     const auto range = [](double minimum, double maximum, bool strictly_positive) {
         return std::isfinite(minimum) && std::isfinite(maximum) && maximum >= minimum &&
             (strictly_positive ? minimum > 0.0 : minimum >= 0.0);
     };
     const auto fraction = [](double value) { return std::isfinite(value) && value >= 0.0 && value <= 1.0; };
-    const auto existing = std::ranges::count_if(asteroid_list, [&](const Asteroid& asteroid) {
+    const auto existing = std::ranges::count_if(std::as_const(asteroid_list), [&](const AsteroidRead& asteroid) {
         return asteroid.alive && asteroid.current_system_id == system.id;
     });
     if (field.target_population > field.maximum_population ||
@@ -52,7 +52,7 @@ void Simulation::spawn_asteroid(
     double maximum_distance,
     std::mt19937& rng
 ) {
-    const StarSystem* system = find_star_system(system_id);
+    const WorldSystem* system = find_star_system(system_id);
 
     if (!system) {
         return;
@@ -92,9 +92,9 @@ void Simulation::spawn_asteroid(
             + sim::Vec2{std::cos(angle), std::sin(angle)} * distance;
 
         const bool inside_station_shield = std::any_of(
-            station_list.begin(),
-            station_list.end(),
-            [&](const OrbitalStation& station) {
+            std::as_const(station_list).begin(),
+            std::as_const(station_list).end(),
+            [&](const OrbitalStationRead& station) {
                 return station.current_system_id == system_id
                     && (asteroid.body.position - station.structural_origin()).length()
                         <= station.shield_radius + asteroid.radius + 50.0;
@@ -123,7 +123,7 @@ void Simulation::spawn_asteroid(
     );
     asteroid.body.angular_velocity = random_range(rng, -0.25, 0.25);
     // Основой служит локальная круговая орбитальная скорость
-    const CelestialBody* parent = dominant_celestial_body_at(
+    const CelestialRead* parent = dominant_celestial_body_at(
         asteroid.current_system_id,
         asteroid.body.position,
         clock.time()
@@ -170,7 +170,7 @@ void Simulation::spawn_asteroid(
     }
     if (!std::isfinite(asteroid.body.mass) || !std::isfinite(asteroid.body.inertia) ||
         !std::isfinite(asteroid.body.velocity.x) || !std::isfinite(asteroid.body.velocity.y)) return;
-    asteroid_list.push_back(asteroid);
+    asteroid_list.insert(world_entities(), asteroid);
     static_cast<void>(claim_entity_id(next_entity_id));
 }
 
@@ -195,7 +195,7 @@ void Simulation::maintain_station_asteroid_fields() {
     }
 }
 
-void Simulation::replenish_asteroids(const OrbitalStation& station, const StarSystem& system,
+void Simulation::replenish_asteroids(const OrbitalStationRead& station, const WorldSystem& system,
                                     std::mt19937& rng, bool initial) {
     const auto& profile = system.asteroid_field;
     const auto anchor = station.structural_origin();

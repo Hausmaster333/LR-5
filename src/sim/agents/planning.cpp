@@ -10,53 +10,60 @@ namespace sim {
 
 using namespace civilian_rules;
 
-bool AgentSimulation::in_beacon_zone(const Spacecraft& ship, std::uint32_t id) const {
+bool AgentSimulation::in_beacon_zone(const FlightRead& ship, std::uint32_t id) const {
     const auto* point = simulation.find_beacon(id);
     const auto* scene = simulation.find_star_system_for_beacon(id);
     return point && scene && ship.physically_present_in(scene->id) &&
         (ship.body.position - point->body.position).length() <= point->activation_radius;
 }
 
-bool AgentSimulation::at_work_point(const Spacecraft& ship, const Mission& mission, std::uint32_t id) const {
+bool AgentSimulation::at_work_point(const FlightRead& ship, const Mission& mission, std::uint32_t id) const {
     if (!ship.alive() || ship.warp_drive.active()) return false;
     if (in_beacon_zone(ship, id)) return true;
-    if (mission.delivery || mission.task.role != agents::Role::Cargo || !ship.docking) return false;
-    const auto point = service_points.find(ship.docking->station_id);
-    const auto* station = simulation.find_station(ship.docking->station_id);
+    if (mission.assignment.delivery || mission.assignment.task.role != agents::Role::Cargo || !ship.docking) return false;
+    const auto point = service_beacons.find(ship.docking->station_id);
+    const auto* station = simulation.find_docking_host(ship.docking->station_id);
     return station && station->current_system_id == ship.current_system_id &&
-        point != service_points.end() && point->second.beacon == id;
+        point != service_beacons.end() && point->second == id;
 }
 
-bool AgentSimulation::critical_for_service(const Spacecraft& ship) noexcept {
+bool AgentSimulation::critical_for_service(const FlightRead& ship) noexcept {
     return ship.fuel_mass < reserve_fuel || ship.hit_points < ship.maximum_hit_points * 0.2;
 }
 
-agents::PlanningInput AgentSimulation::evaluate(const agents::AgentRecord& agent,
+agents::PlanningInput AgentSimulation::evaluate(const agents::AgentRead& agent,
                                                 const agents::OwnState& observed) const {
-    const auto& mission = missions.at(agent.ship);
+    const auto mission = missions.at(agent.ship);
+    if (mission.assignment.task.service) {
+        const auto& task = *mission.assignment.task.service;
+        const bool available = observed.scene && mission.knowledge.readiness &&
+            !mission.knowledge.readiness->present_points.empty() && !complete(agent.ship) &&
+            supports_action(agent.ship, service_action(task.kind));
+        return {mission.progress.revision, agents::NeedLevel::Normal,
+            {{service_goal, agents::NeedLevel::Normal, 20, available}}};
+    }
     const auto* ship = simulation.find_spacecraft(agent.ship);
     const bool critical = critical_for_service(*ship);
-    const bool maintenance = observed.fuel_kg < 2.0 * reserve_fuel ||
-        observed.integrity < ship->maximum_hit_points * 0.5;
-    agents::PlanningInput result{mission.revision,
+    const bool maintenance = needs_maintenance(observed.fuel_kg, observed.integrity, ship->maximum_hit_points);
+    agents::PlanningInput result{mission.progress.revision,
         critical ? agents::NeedLevel::Critical : agents::NeedLevel::Normal, {}};
-    if (mission.task.role == agents::Role::Cargo) {
-        result.goals.push_back({normal_goal, agents::NeedLevel::Normal, 20, !mission.work_retired && !complete(agent.ship) && mission.logistics_access.value_or(true)});
+    if (mission.assignment.task.role == agents::Role::Cargo) {
+        result.goals.push_back({normal_goal, agents::NeedLevel::Normal, 20, !mission.progress.work_retired && !complete(agent.ship) && mission.assignment.logistics_access.value_or(true)});
     } else {
-        for (std::size_t i = 0; i < mission.task.objectives.size(); ++i) {
-            const auto point = mission.task.objectives[i];
-            const bool available = mission.observation == agents::ObservationStatus::Valid &&
-                std::ranges::find(mission.visited, point) == mission.visited.end() &&
-                std::ranges::find(mission.blocked_objectives, point) == mission.blocked_objectives.end();
-            const auto utility = point == mission.route_anchor ? 30 : 20 - static_cast<int>(i);
+        for (std::size_t i = 0; i < mission.assignment.task.objectives.size(); ++i) {
+            const auto point = mission.assignment.task.objectives[i];
+            const bool available = mission.knowledge.observation == agents::ObservationStatus::Valid &&
+                std::ranges::find(mission.progress.visited, point) == mission.progress.visited.end() &&
+                std::ranges::find(mission.knowledge.blocked_objectives, point) == mission.knowledge.blocked_objectives.end();
+            const auto utility = point == mission.assignment.route_anchor ? 30 : 20 - static_cast<int>(i);
             result.goals.push_back({scout_goal_base + static_cast<std::uint32_t>(i),
                 agents::NeedLevel::Normal, utility, available});
         }
     }
     const bool need_repair = observed.integrity < ship->maximum_hit_points * 0.5;
-    const bool service_known_possible = std::ranges::any_of(service_points, [&](const auto& entry) {
-        const auto status = mission.known_services.find(entry.first);
-        return status == mission.known_services.end() || now - status->second.observed_at > status_lifetime ||
+    const bool service_known_possible = std::ranges::any_of(service_beacons, [&](const auto& entry) {
+        const auto status = mission.knowledge.known_services.find(entry.first);
+        return status == mission.knowledge.known_services.end() || now - status->second.observed_at > status_lifetime ||
             (need_repair ? status->second.available.second : status->second.available.first);
     });
     result.goals.push_back({service_goal,
@@ -65,14 +72,9 @@ agents::PlanningInput AgentSimulation::evaluate(const agents::AgentRecord& agent
     return result;
 }
 
-agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRecord& agent,
+agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRead& agent,
     const agents::OwnState& observed, std::uint32_t goal, std::size_t limit) const {
-    const auto& mission = missions.at(agent.ship);
-    const auto* ship = simulation.find_spacecraft(agent.ship);
-    const auto snapshot = knowledge_graph(agent, observed.fuel_kg > reserve_fuel);
-    const bool repairing = observed.integrity < ship->maximum_hit_points * 0.5;
-    const auto goal_fact = goal == service_goal ? serviced :
-        mission.task.role == agents::Role::Cargo ? delivered : surveyed;
+    const auto mission = missions.at(agent.ship);
     struct Budget {
         std::size_t remaining;
         bool cut{};
@@ -95,13 +97,52 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRecord& agent,
         if (!ledger.remaining) throw Exhausted{};
         --ledger.remaining;
     }};
+    const auto solve = [&](agents::PlanningState initial, std::uint64_t objective,
+                           agents::GoapProblem::Enumerate available) -> agents::PlannerOutcome {
+        agents::GoapProblem problem(initial, {objective, 0},
+            [&, available = std::move(available)](agents::PlanningState state) {
+                auto transitions = available(state);
+                std::erase_if(transitions, [&](const auto& step) {
+                    return !supports_action(agent.ship, step.action.kind);
+                });
+                return transitions;
+            });
+        search::SearchSolver<agents::PlannedAction, agents::GoapProblem::Cost> solver;
+        try {
+            auto result = mission.assignment.task.use_a_star
+                ? solver.a_star(problem, [&](auto index) { return problem.is_goal(index) ? 0U : 1U; },
+                                {limit}, observer)
+                : solver.dijkstra(problem, {limit}, observer);
+            if (!result.is_found() && budget.cut) result.status = search::SearchStatus::BudgetExceeded;
+            return {result.status, std::move(result.path), limit - budget.remaining};
+        } catch (const Exhausted&) {
+            return {search::SearchStatus::BudgetExceeded, {}, limit - budget.remaining};
+        }
+    };
+
+    if (mission.assignment.task.service) {
+        const auto& task = *mission.assignment.task.service;
+        const bool available = observed.scene && mission.knowledge.readiness &&
+            !mission.knowledge.readiness->present_points.empty() && !complete(agent.ship);
+        return solve({mission.assignment.route_anchor, mission.assignment.task.id, 0U}, serviced,
+            [&](agents::PlanningState state) -> std::vector<agents::PlanningTransition> {
+                if (!available || goal != service_goal) return {};
+                state.facts |= serviced;
+                return {{state, {service_action(task.kind), task.client, 0}, 1}};
+            });
+    }
+    const auto* ship = simulation.find_spacecraft(agent.ship);
+    const auto snapshot = knowledge_graph(agent, observed.fuel_kg > reserve_fuel);
+    const bool repairing = observed.integrity < ship->maximum_hit_points * 0.5;
+    const auto goal_fact = goal == service_goal ? serviced :
+        mission.assignment.task.role == agents::Role::Cargo ? delivered : surveyed;
     auto candidates = [&](agents::PlanningState state) {
         using agents::ActionKind;
         std::vector<agents::PlanningTransition> result;
         const auto add = [&](agents::PlanningState next, ActionKind kind, auto id, std::uint64_t price) {
             result.push_back({next, {kind, static_cast<std::uint32_t>(id), 0}, price});
         };
-        const auto work = work_effect(mission.task, goal, (state.facts & loaded) != 0);
+        const auto work = work_effect(mission.assignment.task, goal, (state.facts & loaded) != 0);
         if (work && work->point == state.location && (state.facts & on_site)) {
             // Эффект на месте не расходует ресурс и не меняет точку или док.
             // После Load обслуживание доступно из того же состояния; не
@@ -111,16 +152,16 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRecord& agent,
             return result;
         }
         std::vector<std::uint32_t> targets;
-        for (const auto& [id, service] : service_points) {
-            const auto status = mission.known_services.find(id);
-            const auto available = status == mission.known_services.end() ||
+        for (const auto& [id, beacon] : service_beacons) {
+            const auto status = mission.knowledge.known_services.find(id);
+            const auto available = status == mission.knowledge.known_services.end() ||
                 now - status->second.observed_at > status_lifetime ||
                 (repairing ? status->second.available.second : status->second.available.first);
-            if (available && (!work || work->point != service.beacon) &&
+            if (available && (!work || work->point != beacon) &&
                 (goal == service_goal || state.fuel < whole(ship->maximum_fuel_mass))) {
-                targets.push_back(service.beacon);
+                targets.push_back(beacon);
             }
-            if (state.location != service.beacon || !(state.facts & on_site)) continue;
+            if (state.location != beacon || !(state.facts & on_site)) continue;
             if (!(state.facts & docked) && available) {
                 auto next = state;
                 next.facts |= docked;
@@ -162,7 +203,7 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRecord& agent,
             RoutePreviewResult paths;
             // Утверждённое иерархическое предложение — только подсказка. Каждый EdgeId
             // заново проверяется по знанию агента и входит в общий бюджет GOAP.
-            const auto* hint = mission.strategy_route ? &*mission.strategy_route : nullptr;
+            const auto* hint = mission.assignment.strategy_route ? &*mission.assignment.strategy_route : nullptr;
             if (hint && hint->beacon_ids.front() == state.location && hint->beacon_ids.back() == target &&
                 hint->legs.size() <= navigation_allowance()) {
                 Route validated = *hint;
@@ -197,14 +238,14 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRecord& agent,
             if (paths.routes.empty()) {
                 paths = simulation.preview_known_routes_for_ship(agent.ship, state.location,
                     target, snapshot, resources,
-                    mission.delivery ? RouteCostMode::EarliestArrival : RouteCostMode::Fast,
-                    {mission.task.free_warp ? navigation_allowance() / 2 : navigation_allowance()}, 3, true);
+                    mission.assignment.delivery ? RouteCostMode::EarliestArrival : RouteCostMode::Fast,
+                    {mission.assignment.task.free_warp ? navigation_allowance() / 2 : navigation_allowance()}, 3, true);
                 charge(paths);
             }
-            if (mission.task.free_warp && !navigation_allowance()) budget.cut = true;
-            if (mission.task.free_warp && navigation_allowance()) {
+            if (mission.assignment.task.free_warp && !navigation_allowance()) budget.cut = true;
+            if (mission.assignment.task.free_warp && navigation_allowance()) {
                 auto hybrid = simulation.preview_known_hybrid_for_ship(agent.ship, state.location,
-                    target, snapshot, resources, *mission.task.free_warp, {navigation_allowance()});
+                    target, snapshot, resources, *mission.assignment.task.free_warp, {navigation_allowance()});
                 charge(hybrid);
                 for (auto& path : hybrid.routes) {
                     if (std::ranges::any_of(path.implicit_legs, [](const auto& leg) { return leg.has_value(); })) {
@@ -239,27 +280,17 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRecord& agent,
         }
         return result;
     };
-    const auto work = work_effect(mission.task, goal, delivery_loaded(mission));
-    const auto actual_point = work && at_work_point(*ship, mission, work->point) ? work->point : mission.route_anchor;
-    const auto* bound_service = ship->docking ? simulation.find_station(ship->docking->station_id) : nullptr;
-    const auto dock_matches = bound_service && service_points.contains(bound_service->id) &&
-        service_points.at(bound_service->id).beacon == actual_point;
+    const auto work = work_effect(mission.assignment.task, goal, delivery_loaded(agent.ship, mission));
+    const auto actual_point = work && at_work_point(*ship, mission, work->point) ? work->point : mission.assignment.route_anchor;
+    const auto* bound_service = ship->docking ? simulation.find_docking_host(ship->docking->station_id) : nullptr;
+    const auto dock_matches = bound_service && service_beacons.contains(bound_service->id) &&
+        service_beacons.at(bound_service->id) == actual_point;
     const auto work_present = at_work_point(*ship, mission, actual_point) || (goal == service_goal && dock_matches);
-    const auto facts = (delivery_loaded(mission) ? loaded : 0U) | (ship->docked() ? docked : 0U) | (work_present ? on_site : 0U);
-    agents::GoapProblem problem({actual_point, mission.task.id, facts,
+    const auto facts = (delivery_loaded(agent.ship, mission) ? loaded : 0U) | (ship->docked() ? docked : 0U) | (work_present ? on_site : 0U);
+    return solve({actual_point, mission.assignment.task.id, facts,
         whole(observed.fuel_kg), whole(observed.energy_j),
-        ship->docking ? ship->docking->station_id : 0U}, {goal_fact, 0}, candidates);
-    search::SearchSolver<agents::PlannedAction, agents::GoapProblem::Cost> solver;
-    try {
-        auto result = mission.task.use_a_star
-            ? solver.a_star(problem, [&](auto index) { return problem.is_goal(index) ? 0U : 1U; },
-                            {limit}, observer)
-            : solver.dijkstra(problem, {limit}, observer);
-        if (!result.is_found() && budget.cut) result.status = search::SearchStatus::BudgetExceeded;
-        return {result.status, std::move(result.path), limit - budget.remaining};
-    } catch (const Exhausted&) {
-        return {search::SearchStatus::BudgetExceeded, {}, limit - budget.remaining};
-    }
+        ship->docking ? ship->docking->station_id : 0U}, goal_fact, candidates);
+
 }
 
 }

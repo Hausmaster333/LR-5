@@ -53,7 +53,7 @@ auto a_star(const G& graph, graph::VertexId from, graph::VertexId to,
     return a_star(GraphSearch{graph, from, to, std::ref(price)}, heuristic, limits);
 }
 
-template <graph::Graph G, class Price, class Filter>
+template <graph::IndexedAdjacency G, class Price, class Filter>
 requires std::invocable<Price&, const typename G::EdgeDataType&> && std::predicate<Filter&, graph::EdgeId>
 auto yen(const G& graph, graph::VertexId from, graph::VertexId to, std::size_t k,
     Price&& get_price, Filter&& allow_edge, SearchLimits limits) {
@@ -259,14 +259,14 @@ auto yen(const G& graph, graph::VertexId from, graph::VertexId to, std::size_t k
     return result;
 }
 
-template <graph::Graph G, class Price>
+template <graph::IndexedAdjacency G, class Price>
 requires std::invocable<Price&, const typename G::EdgeDataType&>
 auto yen(const G& graph, graph::VertexId from, graph::VertexId to, std::size_t k,
     Price&& get_price, SearchLimits limits) {
     return yen(graph, from, to, k, std::forward<Price>(get_price), [](graph::EdgeId) { return true; }, limits);
 }
 
-template <graph::Graph G>
+template <graph::IndexedAdjacency G>
 auto yen(const G& graph, graph::VertexId from, graph::VertexId to, std::size_t k, SearchLimits limits) {
     return yen(graph, from, to, k, std::identity{}, limits);
 }

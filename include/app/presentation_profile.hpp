@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim/world/celestial_objects.hpp"
 #include "sim/world/definition.hpp"
 
 #include <cstdint>
@@ -22,7 +23,7 @@ struct PresentationProfile {
     double ring_inner_radius{};
     double ring_outer_radius{};
     double companion_orbit_radius{};
-    std::function<std::string(const sim::NavigationBeacon&)> initial_beacon_label;
+    std::function<std::string(const sim::BeaconRead&)> initial_beacon_label;
 };
 
 PresentationProfile lr5_presentation();

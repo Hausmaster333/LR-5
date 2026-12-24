@@ -13,7 +13,7 @@
 | Понять общую архитектуру | [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md) |
 | Понять правила Вселенной | [DOMAIN_DESIGN.md](DOMAIN_DESIGN.md) |
 | Реализовывать графы и поиск | [Карта решений и интерфейс](algorithms/GRAPH_CORE.md#adr-041) · [Контракт поиска](algorithms/GRAPH_CORE.md#adr-037) · [Нумерация состояний](algorithms/DATA_STRUCTURES.md#search-indexer) |
-| Реализовывать ECS | [architecture/ECS.md](architecture/ECS.md) |
+| Реализовывать ECS | [Контракт](architecture/ECS.md) · [План миграции мира](planning/ECS_MIGRATION.md) |
 | Реализовывать агентов | [architecture/AGENTS.md](architecture/AGENTS.md) → [UTILITY_AI](algorithms/UTILITY_AI.md) → [GOAP](algorithms/GOAP.md) |
 | Посмотреть классы и модули кораблей | [domain/SPACECRAFT.md](domain/SPACECRAFT.md) |
 | Узнать, что согласовано | [DOM](adr/DOMAIN_DECISIONS.md) и [ADR](adr/INDEX.md) |

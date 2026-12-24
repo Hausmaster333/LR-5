@@ -19,7 +19,7 @@ int main() {
         if (simulator.active_spacecraft().docked()) simulator.try_toggle_docking();
         auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(simulator);
         const auto& beacons = simulator.active_star_system().navigation_beacons;
-        const auto start = std::ranges::find(beacons, scenarios::lr5_interstellar_entry, &sim::NavigationBeacon::id);
+        const auto start = std::ranges::find(beacons, scenarios::lr5_interstellar_entry, [](const auto& object) -> decltype(auto) { return (object.id); });
         expect(start != beacons.end(), "entry beacon available");
         const auto start_position = start->body.position;
         const auto start_velocity = start->body.velocity;
@@ -32,7 +32,7 @@ int main() {
         expect(entry.success && simulator.start_warp_route(entry.routes.front()).success, "enter region through explicit gate");
         const auto step = [&] { simulator.step(sim::constants::fixed_time_step, {}); };
         for (int i = 0; i < 3600 && ship.warp_drive.active(); ++i) step();
-        expect(ship.current_system_id == refs[0].system_id && ship.warp_drive.state == sim::WarpState::Idle,
+        expect(ship.current_system_id == refs[0].system_id && ship.warp_drive.execution.state == sim::WarpState::Idle,
             "arrived at generated system");
         const auto fixed = simulator.preview_warp_routes_to_beacon(refs[1].beacon_id);
         expect(fixed.success && fixed.routes.front().legs.size() == 1, "normal route uses generated gate");

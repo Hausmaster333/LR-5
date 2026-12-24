@@ -15,13 +15,24 @@ namespace sim {
 enum class SpacecraftClass {
     Interceptor, // Перехватчик
     MediumCruiser, // Крейсер
-    HeavyBattleship // Тяжёлый линкор
+    HeavyBattleship, // Тяжёлый линкор
+    Unclassified
 };
 
 enum class EngineRole {
     Main, // Основной двигатель / центральная группа
     Left, // Левая дополнительная группа
     Right // Правая дополнительная группа
+};
+
+struct LauncherDefinition {
+    Vec2 exit_offset{};
+    double reload_time{0.55};
+};
+
+struct LauncherMount {
+    Vec2 position{};
+    LauncherDefinition launcher{};
 };
 
 struct ControlState {
@@ -73,10 +84,11 @@ struct Spacecraft { // Состояния одного корабля
     double maximum_hit_points{100.0}; // Максимальная прочность
     double impact_energy_per_hit_point{3.0e6}; // Энергия на единицу урона, Дж
     double bounding_radius{15.0}; // Радиус широкого поиска контактов, м.
+    std::vector<LauncherMount> launchers{{}};
     double weapon_cooldown{0.0}; // Задержка следующего пуска, с
     double radar_range{10000.0}; // Дальность РЛС, м
     double target_acquisition_range{6000.0}; // Дальность захвата цели, м
-    int next_missile_hatch{0}; // Индекс игровой стороны: только 0 или 1
+    int next_missile_hatch{0}; // Индекс следующей пусковой установки
     std::size_t next_turret{0}; // Индекс следующей турели
     std::vector<Engine> engines;
     std::vector<GunTurret> turrets;
@@ -89,6 +101,7 @@ struct Spacecraft { // Состояния одного корабля
     std::optional<DockingReference> docking; // Текущая станция и порт стыковки
     std::optional<DockingReference> docking_assist; // Цель мягкого захвата
     WarpDrive warp_drive;
+    bool warp_capable{true};
 
     double total_mass() const;
     double moment_of_inertia() const;
@@ -103,7 +116,6 @@ struct Spacecraft { // Состояния одного корабля
         return physically_present() && current_system_id == system_id;
     }
     bool docked() const { return docking.has_value(); }
-    bool supports_weapon(WeaponType type) const { return type != WeaponType::Railgun || !turrets.empty(); }
 };
 
 } // namespace sim

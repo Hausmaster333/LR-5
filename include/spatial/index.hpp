@@ -152,15 +152,8 @@ class KdTree {
             build(mid + 1, hi, !y);
         }
 
-        void query(std::size_t lo, std::size_t hi, bool y, Box box, std::vector<Item>& result) const {
-            if (lo == hi) return;
-            const auto mid = lo + (hi - lo) / 2;
-            const auto item = points[mid];
-            const auto split = axis(item.point, y);
-            if (contains(box, item.point)) result.push_back(item);
-            if (axis(box.lo, y) <= split) query(lo, mid, !y, box, result);
-            if (axis(box.hi, y) >= split) query(mid + 1, hi, !y, box, result);
-        }
+        template <class Visitor>
+        void query(std::size_t lo, std::size_t hi, bool y, Box box, Visitor& visit) const;
 
         void nearest_at(std::size_t lo, std::size_t hi, bool y, Point p,
             std::size_t k, std::vector<std::pair<double, Id>>& heap) const {
@@ -196,10 +189,13 @@ class KdTree {
             build(0, points.size(), false);
         }
 
+        // Порядок обхода зависит от дерева. Для сортировки по ID используйте query_aabb.
+        template <class Visitor>
+        void visit_aabb(Box box, Visitor&& visit) const;
+
         std::vector<Item> query_aabb(Box box) const {
-            if (!valid_box(box)) throw std::invalid_argument("KD box");
             std::vector<Item> result;
-            query(0, points.size(), false, box, result);
+            visit_aabb(box, [&](Item item) { result.push_back(item); });
             std::ranges::sort(result, {}, &Item::id);
             return result;
         }
@@ -207,7 +203,7 @@ class KdTree {
         std::vector<Item> query_radius(Point p, double radius) const {
             const auto box = radius_box(p, radius);
             std::vector<Item> result;
-            query(0, points.size(), false, box, result);
+            visit_aabb(box, [&](Item item) { result.push_back(item); });
             std::erase_if(result, [&](Item i) { return distance_squared(i.point, p) > radius * radius; });
             std::ranges::sort(result, {}, &Item::id);
             return result;
@@ -227,3 +223,5 @@ class KdTree {
 };
 
 } // namespace spatial
+
+#include "index.tpp"

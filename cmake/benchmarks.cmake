@@ -1,0 +1,27 @@
+function(nexus_benchmarks library)
+    foreach(target IN LISTS ARGN)
+        add_executable(${target} benchmarks/${target}.cpp)
+        target_link_libraries(${target} PRIVATE ${library})
+    endforeach()
+endfunction()
+
+if(ECS_BUILD_BENCHMARKS)
+    nexus_benchmarks(ecs_core ecs_benchmark)
+    nexus_warnings(ecs_benchmark)
+endif()
+
+if(SEARCH_BUILD_BENCHMARKS)
+    nexus_benchmarks(search_core search_lab world_lab search_route_benchmark)
+    nexus_warnings(search_route_benchmark)
+endif()
+
+if(SIMULATION_BUILD_BENCHMARKS)
+    nexus_benchmarks(search_core simulation_scale_benchmark)
+    if(TARGET sim_core)
+        nexus_benchmarks(sim_core hierarchical_navigation_benchmark frontier_benchmark)
+    endif()
+    if(TARGET nexus_scenarios)
+        nexus_benchmarks(nexus_scenarios populated_world_benchmark
+            navigation_adapter_benchmark mixed_world_benchmark autonomy_benchmark)
+    endif()
+endif()

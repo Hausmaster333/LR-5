@@ -35,7 +35,7 @@ struct Run {
     std::uint64_t destination_stock{};
     std::uint64_t destination_reserve{};
     std::uint64_t loss{};
-    std::uint32_t waiting_ship{};
+    bool parallel_transit{};
     unsigned transit_count{};
     std::array<sim::SimTick, 2> admitted{};
     std::array<sim::SimTick, 2> exited{};
@@ -51,9 +51,9 @@ void require(bool condition, const char* message) {
 Run execute(unsigned seed, unsigned zones, bool scaled) {
     auto profile = scenarios::make_lr5();
     profile.keep_starting_asteroids = false;
-    const auto client_profile = std::ranges::find(profile.spacecraft, profile.active_ship, &sim::Spacecraft::id);
-    require(client_profile != profile.spacecraft.end(), "mixed benchmark active client");
-    client_profile->fuel_mass = 10;
+    const auto client_profile = std::ranges::find(profile.models, profile.active_ship, &sim::ModelPlacement::id);
+    require(client_profile != profile.models.end(), "mixed benchmark active client");
+    client_profile->fuel = 10;
 
     sim::Simulation world(std::move(profile), seed);
     world.enable_isolated_coasting(scaled);
@@ -90,7 +90,7 @@ Run execute(unsigned seed, unsigned zones, bool scaled) {
     for (unsigned index = 0; index < 4800; ++index) {
         const auto start = Clock::now();
         const auto& carrier_warp = world.find_spacecraft(demo.ship)->warp_drive;
-        if (!submitted_peer && carrier_warp.state == sim::WarpState::Preparing) {
+        if (!submitted_peer && carrier_warp.execution.state == sim::WarpState::Preparing) {
             require(world.start_warp_route_for_ship(peer, peer_plan.routes.front(), false).success,
                 "mixed benchmark competitor command");
             submitted_peer = true;
@@ -105,16 +105,18 @@ Run execute(unsigned seed, unsigned zones, bool scaled) {
         if (!result.delivered_tick && status == sim::DeliveryStatus::Delivered) result.delivered_tick = world.tick();
         for (auto id : {demo.ship, peer}) {
             const auto& warp = world.find_spacecraft(id)->warp_drive;
-            if (warp.issue == sim::WarpIssue::WaitingGate) result.waiting_ship = id;
+            if (warp.execution.state == sim::WarpState::Transit &&
+                world.find_spacecraft(id == peer ? demo.ship : peer)->warp_drive.execution.state == sim::WarpState::Transit)
+                result.parallel_transit = true;
             auto& prior = id == peer ? prior_peer : prior_cargo;
             const auto flight = id == peer ? 1U : 0U;
-            if (warp.state == sim::WarpState::Transit && warp.state != prior) {
+            if (warp.execution.state == sim::WarpState::Transit && warp.execution.state != prior) {
                 ++result.transit_count;
-                if (!result.admitted[flight]) result.admitted[flight] = warp.admitted_tick;
+                if (!result.admitted[flight]) result.admitted[flight] = warp.execution.admitted_tick;
             }
-            if (prior == sim::WarpState::Transit && warp.state == sim::WarpState::Exiting && !result.exited[flight])
+            if (prior == sim::WarpState::Transit && warp.execution.state == sim::WarpState::Exiting && !result.exited[flight])
                 result.exited[flight] = world.tick();
-            prior = warp.state;
+            prior = warp.execution.state;
         }
     }
     result.wall_us = std::chrono::duration<double, std::micro>(Clock::now() - wall_start).count();
@@ -123,9 +125,9 @@ Run execute(unsigned seed, unsigned zones, bool scaled) {
         "mixed benchmark delivery did not finish");
     require(world.find_spacecraft(client_id)->fuel_mass == 50, "mixed benchmark fuel service did not finish");
     const auto* arrival = world.find_star_system_for_beacon(demo.target);
-    require(submitted_peer && result.waiting_ship && result.transit_count >= 2 &&
+    require(submitted_peer && result.parallel_transit && result.transit_count >= 2 &&
         world.find_spacecraft(peer)->current_system_id == arrival->id,
-        "mixed benchmark gate queue did not release and complete");
+        "mixed benchmark parallel gate transit missing");
     result.origin_stock = agents.depots().at(demo.source).stock;
     result.destination_stock = agents.depots().at(demo.target).stock;
     result.destination_reserve = agents.depots().at(demo.target).reserved_in;
@@ -151,7 +153,7 @@ void measure(unsigned zones, unsigned repeat) {
     auto first = execute(seed, zones, repeat % 2);
     auto second = execute(seed, zones, !(repeat % 2));
     if (repeat % 2) std::swap(first, second);
-    require(first.outcomes.size() == second.outcomes.size() && first.waiting_ship == second.waiting_ship &&
+    require(first.outcomes.size() == second.outcomes.size() && first.parallel_transit == second.parallel_transit &&
         first.transit_count == second.transit_count && !first.coast_steps && second.coast_steps,
         "mixed benchmark mode event mismatch");
     require(first.admitted == second.admitted && first.exited == second.exited &&
@@ -176,7 +178,7 @@ void measure(unsigned zones, unsigned repeat) {
             fraction * (run.tick_us.size() - 1))]; };
         std::cout << zones << ',' << seed << ',' << repeat << ',' << mode << ',' << run.outcomes.size() << ','
                   << run.tick_us.size() << ',' << run.wall_us << ',' << q(.5) << ',' << q(.95) << ',' << q(.99)
-                  << ',' << run.decisions << ',' << run.coast_steps << ',' << run.waiting_ship << ','
+                  << ',' << run.decisions << ',' << run.coast_steps << ',' << run.parallel_transit << ','
                   << run.transit_count << ',' << run.origin_stock << ',' << run.destination_stock << ','
                   << position_delta << ',' << speed_delta << ',' << run.admitted[0] << ',' << run.exited[0]
                   << ',' << run.admitted[1] << ',' << run.exited[1] << ',' << run.service_tick
@@ -190,7 +192,7 @@ void measure(unsigned zones, unsigned repeat) {
 
 int main() {
     std::cout << "zones,seed,repeat,mode,ships,ticks,wall_us,p50_tick_us,p95_tick_us,p99_tick_us,decision_entries,"
-                 "coast_steps,waiting_ship,admitted_transits,source_stock,destination_stock,position_delta_m,speed_delta_m_s,carrier_admit_tick,carrier_exit_tick,peer_admit_tick,peer_exit_tick,service_tick,load_tick,deliver_tick\n";
+                 "coast_steps,parallel_transit,admitted_transits,source_stock,destination_stock,position_delta_m,speed_delta_m_s,carrier_admit_tick,carrier_exit_tick,peer_admit_tick,peer_exit_tick,service_tick,load_tick,deliver_tick\n";
     for (auto zones : {8U, 24U, 64U}) {
         for (unsigned repeat = 0; repeat <= 5; ++repeat) measure(zones, repeat);
     }

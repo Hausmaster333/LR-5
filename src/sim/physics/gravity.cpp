@@ -1,4 +1,4 @@
-#include "sim/simulation.hpp"
+#include "gravity_frame.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -47,19 +47,32 @@ double Missile::mass_flow_at_full_thrust() const {
     return maximum_thrust / (specific_impulse * constants::standard_gravity);
 }
 
+namespace {
+
+// Для центра пары берём невозмущённую орбиту. Вызов физической выборки
+// здесь снова привёл бы к расчёту той же пары.
+BodyOrbitSample orbital_origin(const WorldSystem& system, const CelestialRead& body, double time) {
+    const auto* parent = body.parent_body_id ? find_celestial_body(system, *body.parent_body_id) : nullptr;
+    if (!parent) return {body.id, {}, {}};
+    const auto base = orbital_origin(system, *parent, time);
+    return {body.id, base.position + OrbitalMotionSystem::orbit_position(body.orbit, parent->mass, time),
+        base.velocity + OrbitalMotionSystem::orbit_velocity(body.orbit, parent->mass, time)};
+}
+
+} // namespace
+
 BodyOrbitSample Simulation::sample_pair_body(std::uint32_t body_id, double time) const {
     const auto& pair = *circular_pair;
     const auto* system = find_star_system(pair.system);
     const auto* primary = find_celestial_body(*system, pair.primary);
     const auto* secondary = find_celestial_body(*system, pair.secondary);
-    const auto origin = celestial_position_in_system_at(*system, pair.primary, time);
-    const auto velocity = celestial_velocity_in_system_at(*system, pair.primary, time);
+    const auto origin = orbital_origin(*system, *primary, time);
     const double mass = body_id == pair.primary ? secondary->mass : primary->mass;
     const double radius = pair.separation * mass / (primary->mass + secondary->mass);
     const double sign = body_id == pair.primary ? -1.0 : 1.0;
     const double angle = pair_angular_velocity * (time - pair.epoch) + pair.phase;
     const Vec2 offset{sign * radius * std::cos(angle), sign * radius * std::sin(angle)};
-    return {body_id, origin + offset, velocity + perpendicular(offset) * pair_angular_velocity};
+    return {body_id, origin.position + offset, origin.velocity + perpendicular(offset) * pair_angular_velocity};
 }
 
 std::optional<GravitySource> Simulation::gravity_source(std::uint32_t system_id, std::uint32_t body_id) const {
@@ -109,13 +122,13 @@ sim::Vec2 Simulation::gravity_acceleration_from_body_at_time(
     const sim::Vec2& position,
     double time
 ) const {
-    const StarSystem* system = find_star_system(system_id);
+    const WorldSystem* system = find_star_system(system_id);
 
     if (!system) {
         return {};
     }
 
-    const CelestialBody* body = find_celestial_body(*system, body_id);
+    const CelestialRead* body = find_celestial_body(*system, body_id);
 
     if (!body
         || body->type == CelestialBodyType::AsteroidBelt
@@ -146,69 +159,62 @@ sim::Vec2 Simulation::gravity_acceleration_from_body_at_time(
         * (constants::gravitational_constant * body->mass / distance_squared);
 }
 
+const std::vector<Vec2>& Simulation::predicted_positions(const WorldSystem& system, double time) const {
+    auto& next = world_lookup.predicted[system.id];
+    if (next.time != time || next.positions.size() != system.celestial_bodies.size()) {
+        next.positions.clear();
+        next.positions.reserve(system.celestial_bodies.size());
+        for (const auto& body : system.celestial_bodies)
+            next.positions.push_back(physical_celestial_position_at(system.id, body.id, time));
+        next.time = time;
+    }
+    return next.positions;
+}
+
 sim::Vec2 Simulation::gravity_acceleration_for_system_at_time(
     std::uint32_t system_id,
     const sim::Vec2& position,
     double time
 ) const {
-    const StarSystem* system = find_star_system(system_id);
+    const WorldSystem* system = find_star_system(system_id);
 
     if (!system) {
         return {};
     }
 
+    // Все интеграторы в системе используют одинаковые положения источников в момент t.
+    const std::vector<Vec2>* positions = nullptr;
+    if (time != orbits.published_time()) positions = &predicted_positions(*system, time);
     sim::Vec2 acceleration;
+    std::size_t index = 0;
+    for (const CelestialRead& body : system->celestial_bodies) {
+        const auto body_position = positions ? (*positions)[index] : body.body.position;
+        ++index;
+        if (body.type == CelestialBodyType::AsteroidBelt || body.mass <= 0.0 ||
+            disabled_gravity_sources.contains(body.id)) continue;
 
-    for (const CelestialBody& body : system->celestial_bodies) {
-        if (body.type == CelestialBodyType::AsteroidBelt || body.mass <= 0.0) {
-            continue;
-        }
-
-        // Пропускаем тела, чья гравитация отключена
-        if (disabled_gravity_sources.contains(body.id)) {
-            continue;
-        }
-
-        const sim::Vec2 body_position = physical_celestial_position_at(
-            system_id,
-            body.id,
-            time
-        );
-
-        const sim::Vec2 delta = body_position - position;
-        const double delta_squared = delta.length_squared();
-
-        if (delta_squared <= 1e-18) {
-            continue;
-        }
-
-        const double distance_squared = std::max(
-            delta_squared,
-            body.radius * body.radius
-        );
-
-        acceleration += delta.normalized()
-            * (constants::gravitational_constant * body.mass / distance_squared);
+        acceleration += GravityFrame::contribution(body_position - position,
+            constants::gravitational_constant * body.mass, body.radius * body.radius);
     }
 
     return acceleration;
 }
 
-const CelestialBody* Simulation::dominant_celestial_body_at(
+const CelestialRead* Simulation::dominant_celestial_body_at(
     std::uint32_t system_id,
     const sim::Vec2& position,
     double time
 ) const {
-    const StarSystem* system = find_star_system(system_id);
+    const WorldSystem* system = find_star_system(system_id);
 
     if (!system) {
         return nullptr;
     }
 
-    const CelestialBody* dominant = nullptr;
+    const CelestialRead* dominant = nullptr;
     double maximum_acceleration = 0.0;
 
-    for (const CelestialBody& body : system->celestial_bodies) {
+    for (const CelestialRead& body : system->celestial_bodies) {
         if (body.type == CelestialBodyType::AsteroidBelt || body.mass <= 0.0) {
             continue;
         }
@@ -250,7 +256,7 @@ std::optional<Vec2> Simulation::gravity_contribution_at(std::uint32_t system, st
     const Vec2& position) const {
     const auto* region = find_star_system(system);
     if (!region || std::ranges::none_of(region->celestial_bodies,
-            [source](const CelestialBody& body) { return body.id == source; })) {
+            [source](const CelestialRead& body) { return body.id == source; })) {
         return std::nullopt;
     }
     return gravity_acceleration_from_body_at_time(system, source, position, clock.time());
@@ -260,7 +266,7 @@ sim::Vec2 Simulation::circular_orbit_velocity_for_system_at(
     std::uint32_t system_id,
     const sim::Vec2& position
 ) const {
-    const CelestialBody* primary = dominant_celestial_body_at(
+    const CelestialRead* primary = dominant_celestial_body_at(
         system_id,
         position,
         clock.time()
@@ -312,7 +318,7 @@ OrbitalElements Simulation::orbital_elements_for_system(
     std::uint32_t system_id
 ) const {
     OrbitalElements result;
-    const CelestialBody* primary = dominant_celestial_body_at(
+    const CelestialRead* primary = dominant_celestial_body_at(
         system_id,
         body.position,
         clock.time()
@@ -332,8 +338,8 @@ OrbitalElements Simulation::orbital_elements_relative_to(
     std::uint32_t parent_body_id
 ) const {
     OrbitalElements result;
-    const StarSystem* system = find_star_system(system_id);
-    const CelestialBody* primary = system
+    const WorldSystem* system = find_star_system(system_id);
+    const CelestialRead* primary = system
         ? find_celestial_body(*system, parent_body_id)
         : nullptr;
 
@@ -391,14 +397,6 @@ sim::Vec2 Simulation::point_velocity(
 ) const {
     return body.velocity
         + sim::perpendicular(world_point - body.position) * body.angular_velocity;
-}
-
-// Возвращает скорость точки станции
-sim::Vec2 Simulation::station_point_velocity(
-    const OrbitalStation& station,
-    const sim::Vec2& world_point
-) const {
-    return point_velocity(station.body, world_point);
 }
 
 } // namespace sim

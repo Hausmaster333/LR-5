@@ -60,7 +60,7 @@ void validate_weapons(const Spacecraft& ship) {
     validate_missile(ship.homing_missile, ship.homing_ammo, "homing_missile");
 
     const auto& railgun = ship.railgun;
-    const bool armed = ship.railgun_ammo > 0 && !ship.turrets.empty();
+    const bool armed = ship.railgun_ammo > 0;
     const auto quantity = [&](double value) {
         return armed ? positive(value) : travel::valid_quantity(value);
     };
@@ -133,9 +133,9 @@ void validate_starting_flight(const Spacecraft& ship) {
     const auto& route = warp.route;
     if (warp.issue != WarpIssue::None || warp.state_timer != 0.0 || warp.phase_ticks != 0 ||
         warp.transit_ticks != 0 || warp.admitted_tick != 0 || warp.transit_id != 0 ||
-        warp.current_route_index != 0 || warp.reserved_gate != 0 || warp.request_order != 0 ||
+        warp.current_route_index != 0 ||
         route.success || !route.error.empty() || !route.node_ids.empty() || !route.beacon_ids.empty() ||
-        !route.legs.empty() || !route.implicit_legs.empty() || route.hybrid_profile ||
+        !route.legs.empty() || !route.implicit_legs.empty() || route.hybrid_profile || route.expedition ||
         route.total_estimated_time != 0.0 || route.total_risk != 0.0 || route.total_cost != 0.0 ||
         route.graph_revision != 0) {
         reject("warp progress");
@@ -146,7 +146,7 @@ void validate_starting_flight(const Spacecraft& ship) {
             reject("warp duration");
         }
     }
-    if (ship.next_missile_hatch < 0 || ship.next_missile_hatch > 1 ||
+    if (ship.next_missile_hatch < 0 || (ship.next_missile_hatch != 0 && static_cast<std::size_t>(ship.next_missile_hatch) >= ship.launchers.size()) ||
         (ship.turrets.empty() ? ship.next_turret != 0 : ship.next_turret >= ship.turrets.size()) ||
         ship.standard_ammo < 0 || ship.homing_ammo < 0 || ship.railgun_ammo < 0 ||
         ship.weapon_cooldown != 0.0) reject("game inventory state");
@@ -181,7 +181,8 @@ void Simulation::validate_passive_engines(const Spacecraft& ship) {
     }
 }
 
-void Simulation::validate_spacecraft_pose(const Spacecraft& ship) {
+template <class Ship>
+void Simulation::validate_spacecraft_pose(const Ship& ship) {
     const auto require = [&](bool ok, const char* field) {
         if (!ok) throw std::invalid_argument("world: spacecraft " + std::to_string(ship.id)
             + " invalid " + field);
@@ -214,14 +215,30 @@ void Simulation::publish_session(Simulation& candidate) {
     static_cast<WorldState&>(*this) = std::move(static_cast<WorldState&>(candidate));
 }
 
+template void Simulation::validate_spacecraft_pose(const Spacecraft&);
+
 void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed) {
     seed_value = seed;
     random_generator.seed(seed);
-    universe_state = std::move(definition.universe);
+    universe_state = WorldUniverse(world_entities(), std::move(definition.universe));
     world_lookup = build_world_lookup(universe_state);
-    spacecraft_list = std::move(definition.spacecraft);
-    station_list = std::move(definition.stations);
-    asteroid_list = std::move(definition.asteroids);
+    register_gates(route_graph());
+    if (definition.catalog) prototype_catalog = definition.catalog->snapshot();
+    for (const auto& station : definition.stations) {
+        if (!travel::valid_quantity(station.stationkeeping_fuel_mass)) {
+            throw std::invalid_argument("world: invalid station fuel");
+        }
+        const auto model = define_station_model(*prototype_catalog, station);
+        publish_model(*prototype_catalog, ModelPlacement{model, station.id, station.current_system_id,
+            station.body.position, station.body.velocity, station.body.angle, station.body.angular_velocity,
+            station.stationkeeping_fuel_mass, StationPlacement{station.orbit_parent_body_id, station.target_orbit,
+                station.stationkeeping_enabled}});
+        auto instance = write_station(station.id);
+        for (std::size_t index = 0; index < station.ports.size(); ++index) {
+            instance->ports[index].occupied_ship = station.ports[index].occupied_ship;
+        }
+    }
+    for (auto& rock : definition.asteroids) asteroid_list.insert(world_entities(), std::move(rock));
     std::uint32_t largest = 0;
     const auto account = [&](auto id) { largest = std::max(largest, id); };
     for (const auto& galaxy : universe_state.galaxies) {
@@ -234,10 +251,9 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
     }
     for (const auto& node : route_graph().nodes()) account(node.id);
     for (const auto& edge : route_graph().edges()) account(edge.gate_id);
-    for (const auto& station : station_list) account(station.id);
+    for (const auto& station : std::as_const(station_list)) account(station.id);
     for (const auto& rock : asteroid_list) account(rock.id);
-    for (std::size_t n = 0; n < spacecraft_list.size(); ++n) {
-        auto& ship = spacecraft_list[n];
+    for (auto& ship : definition.spacecraft) {
         validate_starting_flight(ship);
         validate_passive_engines(ship);
         validate_ship_configuration(ship);
@@ -250,21 +266,62 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
         ship.update_mass_properties();
         validate_spacecraft_pose(ship);
         account(ship.id);
-        if (!spacecraft_indices.emplace(ship.id, n).second)
-            throw std::invalid_argument("world: duplicate spacecraft ID");
+        if (ship.docking) {
+            const auto* station = find_docking_host(ship.docking->station_id);
+            if (!station || ship.current_system_id != station->current_system_id)
+                throw std::invalid_argument("world: spacecraft docking reference is not in system");
+        }
+        const auto model = define_spacecraft_model(*prototype_catalog, ship);
+        publish_model(*prototype_catalog, ModelPlacement{model, ship.id, ship.current_system_id,
+            ship.body.position, ship.body.velocity, ship.body.angle, ship.body.angular_velocity,
+            ship.fuel_mass, {}, {}, ship.hit_points});
+        auto writable = write_spacecraft(ship.id);
+        auto& instance = *writable;
+        if (ship.docking) instance.docking = *ship.docking;
+        for (std::size_t index = 0; index < ship.engines.size(); ++index) {
+            instance.engines[index].gimbal_angle = ship.engines[index].gimbal_angle;
+            instance.engine_work |= ship.engines[index].gimbal_angle != 0;
+        }
+        for (std::size_t index = 0; index < ship.turrets.size(); ++index) {
+            instance.turrets[index].apply_aim(ship.turrets[index]);
+        }
+    }
+    for (const auto& placement : definition.models) {
+        if (!placement.id || placement.id == std::numeric_limits<std::uint32_t>::max()) {
+            throw std::invalid_argument("world: invalid model instance ID");
+        }
+        if (std::ranges::any_of(universe_state.galaxies, [&](const auto& galaxy) {
+            return galaxy.id == placement.id;
+        }) || find_star_system(placement.id) || route_graph().find_node(placement.id)) {
+            throw std::invalid_argument("world: duplicate model instance ID");
+        }
+        publish_model(*prototype_catalog, placement);
+        account(placement.id);
     }
     if (largest == std::numeric_limits<std::uint32_t>::max())
         throw std::invalid_argument("world: exhausted entity IDs");
     next_entity_id = largest + 1;
     active_spacecraft_id = definition.active_ship;
-    const auto* pilot = find_spacecraft(active_spacecraft_id);
-    if (!pilot || !pilot->alive()) throw std::invalid_argument("world: active spacecraft does not exist or is destroyed");
-    active_star_system_id = pilot->current_system_id;
+    if (active_spacecraft_id) {
+        const auto* pilot = active_pilot();
+        if (!pilot || !pilot->alive()) throw std::invalid_argument("world: invalid active pilot");
+        active_star_system_id = pilot->current_system_id;
+    } else if (definition.observer_system) {
+        active_star_system_id = *definition.observer_system;
+        if (!find_star_system(active_star_system_id)) throw std::invalid_argument("world: invalid observer system");
+    } else {
+        for (const auto& galaxy : universe_state.galaxies) {
+            if (galaxy.star_systems.empty()) continue;
+            active_star_system_id = galaxy.star_systems.front().id;
+            break;
+        }
+        if (!active_star_system_id) throw std::invalid_argument("world: no observable system");
+    }
     validate_world();
     if (!definition.initial_docking.empty()) {
         // У профиля один источник занятости порта, не две конкурирующие записи.
-        const bool legacy_docking = std::ranges::any_of(spacecraft_list, &Spacecraft::docked) ||
-            std::ranges::any_of(station_list, [](const OrbitalStation& station) {
+        const bool legacy_docking = std::ranges::any_of(std::as_const(spacecraft_list), &SpacecraftRead::docked) ||
+            std::ranges::any_of(std::as_const(station_list), [](const OrbitalStationRead& station) {
                 return std::ranges::any_of(station.ports, [](const DockingPort& port) {
                     return port.occupied_ship.has_value();
                 });
@@ -277,21 +334,25 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
                 return "world: spacecraft " + std::to_string(placement.ship) + " station "
                     + std::to_string(placement.station) + " port " + std::to_string(placement.port);
             };
-            auto* ship = find_spacecraft_mutable(placement.ship);
-            auto* station = find_station_mutable(placement.station);
-            if (!ship || !station || ship->docked() || ship->current_system_id != station->current_system_id) {
+            auto ship = write_flight(placement.ship);
+            auto station = write_docking_host(placement.station);
+            const auto* carrier = find_spacecraft(placement.station);
+            const auto* own_ports = find_docking_host(placement.ship);
+            if (!ship || !station || !station->operational() || ship->docked() || ship->current_system_id != station->current_system_id
+                || placement.ship == placement.station || (carrier && carrier->docked())
+                || (own_ports && std::ranges::any_of(own_ports->ports, [](const auto& slot) { return slot.occupied_ship.has_value(); }))) {
                 throw std::invalid_argument(context() + ": invalid starting docking placement");
             }
             const auto port = std::ranges::find(station->ports, placement.port, &DockingPort::id);
             if (port == station->ports.end()) throw std::invalid_argument(context() + ": unknown port");
             if (port->occupied_ship) throw std::invalid_argument(context() + ": occupied by spacecraft "
                 + std::to_string(*port->occupied_ship));
-            if (!fits_port(*ship, *port)) throw std::invalid_argument(context() + ": incompatible port");
+            if (!fits_port(ship->read, *port)) throw std::invalid_argument(context() + ": incompatible port");
             ship->docking = DockingReference{station->id, port->id};
             port->occupied_ship = ship->id;
         }
     }
-    for (const auto& station : station_list) {
+    for (const auto& station : std::as_const(station_list)) {
         const auto finite_positive = [](double value) { return std::isfinite(value) && value > 0.0; };
         if (!finite_positive(station.dry_mass) || !finite_positive(station.base_mass()) ||
             !std::isfinite(station.stationkeeping_fuel_mass) || station.stationkeeping_fuel_mass < 0.0 ||
@@ -323,9 +384,9 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
                     + std::to_string(port.id) + " inconsistent spacecraft " + std::to_string(*port.occupied_ship));
         }
     }
-    for (const auto& ship : spacecraft_list) {
+    for (const auto& ship : std::as_const(spacecraft_list)) {
         if (!ship.docking) continue;
-        const auto* station = find_station(ship.docking->station_id);
+        const auto* station = find_docking_host(ship.docking->station_id);
         if (!station || station->current_system_id != ship.current_system_id ||
             !std::ranges::any_of(station->ports, [&](const DockingPort& port) {
                 return port.id == ship.docking->port_id && port.occupied_ship == ship.id;
@@ -361,17 +422,18 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
             throw std::invalid_argument("world: asteroid " + std::to_string(asteroid.id) + " invalid physical state");
         }
         asteroid.previous_position = asteroid.body.position;
+        asteroid.previous_angle = asteroid.body.angle;
     }
     std::set<std::uint32_t> orbital_placements;
     for (auto id : definition.initial_orbit_stations) {
-        auto* station = find_station_mutable(id);
+        auto station = write_station(id);
         if (!station) throw std::invalid_argument("world: initial station orbit refers to an unknown station");
         const auto* system = find_star_system(station->current_system_id);
         const auto* parent = find_celestial_body(*system, station->orbit_parent_body_id);
         if (!orbital_placements.insert(id).second) {
             throw std::invalid_argument("world: repeated orbital station placement");
         }
-        if (!valid_stationkeeping_target(*station)) {
+        if (!valid_stationkeeping_target(station->id)) {
             throw std::invalid_argument("world: station " + std::to_string(id) + " invalid start orbit or periapsis");
         }
         // Орбита описывает конструктивный центр. Смещение сборки вычисляется ниже.
@@ -380,19 +442,17 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
             + OrbitalMotionSystem::orbit_position(station->target_orbit, parent->mass, 0.0);
         station->body.velocity = physical_celestial_velocity_at(system->id, parent->id, 0.0)
             + OrbitalMotionSystem::orbit_velocity(station->target_orbit, parent->mass, 0.0);
-        station->body.mass = station->base_mass();
-        station->body.inertia = station->body.mass *
-            (station->width * station->width + station->height * station->height) / 12.0;
         if (!std::isfinite(station->body.position.x) || !std::isfinite(station->body.position.y) ||
             !std::isfinite(station->body.velocity.x) || !std::isfinite(station->body.velocity.y) ||
             !std::isfinite(station->body.inertia)) {
             throw std::invalid_argument("world: station " + std::to_string(id) + " nonfinite orbital placement");
         }
         station->previous_position = station->body.position;
+        station->previous_angle = station->body.angle;
     }
     std::set<std::uint32_t> placed_ships;
     for (const auto& placement : definition.beacon_placements) {
-        auto* ship = find_spacecraft_mutable(placement.ship);
+        auto ship = write_flight(placement.ship);
         const auto* beacon = find_beacon(placement.beacon);
         const auto* system = find_star_system_for_beacon(placement.beacon);
         if (!ship || !beacon || !system || ship->current_system_id != system->id || ship->docked() ||
@@ -402,28 +462,33 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
         ship->body.position = ship->previous_position = beacon->body.position;
         ship->body.velocity = beacon->body.velocity;
     }
+    for (const auto& carrier : std::as_const(mobile_hosts)) {
+        auto host = write_docking_host(carrier.id);
+        update_station_composite_properties(*host, false);
+    }
     warp_work.reserve(spacecraft_list.size());
-    for (auto& station : station_list) {
-        if (station.stationkeeping_enabled && !valid_stationkeeping_target(station)) {
-            throw std::invalid_argument("world: station " + std::to_string(station.id) + " invalid stationkeeping target");
+    for (const auto& read : std::as_const(station_list)) {
+        if (read.stationkeeping_enabled && !valid_stationkeeping_target(read.id)) {
+            throw std::invalid_argument("world: station " + std::to_string(read.id) + " invalid stationkeeping target");
         }
-        const auto old_offset = rotated(station.center_of_mass_offset, station.body.angle);
+        auto writable = write_station(read.id);
+        auto& station = *writable;
         update_station_composite_properties(station, false);
-        const auto new_offset = rotated(station.center_of_mass_offset, station.body.angle);
-        station.body.velocity += perpendicular(new_offset - old_offset) * station.body.angular_velocity;
         station.previous_position = station.body.position;
+        station.previous_angle = station.body.angle;
         if (!finite_vector(station.body.position) || !finite_vector(station.body.velocity) ||
             !std::isfinite(station.body.mass) || !std::isfinite(station.body.inertia)) {
             throw std::invalid_argument("world: station " + std::to_string(station.id) + " nonfinite composite pose");
         }
     }
     update_docked_ships();
-    for (auto& ship : spacecraft_list) {
+    auto& entities = world_entities();
+    for (const auto& ship : std::as_const(spacecraft_list)) {
         validate_spacecraft_pose(ship);
-        ship.previous_position = ship.body.position;
+        entities.get<PreviousTransform>(entities.resolve(ship.id)) = {ship.body.position, ship.body.angle};
     }
     for (auto id : definition.initial_field_stations) {
-        const auto* station = find_station_mutable(id);
+        const auto* station = find_station(id);
         if (!station) throw std::invalid_argument("world: initial field refers to an unknown station");
         if (!asteroid_field_anchors.try_emplace(station->current_system_id, id).second)
             throw std::invalid_argument("world: multiple initial field anchors in one system");
@@ -431,7 +496,10 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
         validate_field_profile(*station, system);
         replenish_asteroids(*station, system, random_generator, true);
     }
-    if (!definition.keep_starting_asteroids) asteroid_list.clear();
+    if (definition.defer_unobserved_orbits) defer_empty_systems();
+    if (!definition.keep_starting_asteroids) {
+        asteroid_list.erase_if(world_entities(), [](const auto&) { return true; });
+    }
 }
 
 void Simulation::validate_circular_pair() {

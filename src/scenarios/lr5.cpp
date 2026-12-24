@@ -1,11 +1,13 @@
 #include "scenarios/lr5_parameters.hpp"
 #include "scenarios/lr5.hpp"
+#include "sim/agents/agent_simulation.hpp"
 
 #include "sim/physics/constants.hpp"
 #include "sim/world/orbital_motion.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <stdexcept>
 #include <utility>
 
@@ -49,6 +51,7 @@ struct Lr5Builder {
     OrbitalMotionSystem orbital_motion;
     std::vector<OrbitalStation> station_list;
     std::vector<Spacecraft> spacecraft_list;
+    std::map<std::uint32_t, std::uint32_t> source_design;
     Spacecraft medium_design;
     Spacecraft heavy_design;
     std::uint32_t next_entity_id = 1;
@@ -74,6 +77,47 @@ struct Lr5Builder {
     void initialize_andromeda_battleship();
 
     std::uint32_t next_id() { return next_entity_id++; }
+    std::uint32_t add_body(StarSystem& system, const std::string& name,
+                              CelestialBodyType type,
+                              std::optional<std::uint32_t> parent_body_id,
+                              double mass,
+                              double radius,
+                              Orbit orbit,
+                              RgbColor color) {
+        CelestialBody body;
+        body.id = next_id();
+        body.name = name;
+        body.type = type;
+        body.parent_body_id = parent_body_id;
+        body.mass = mass;
+        body.radius = radius;
+        body.orbit = orbit;
+        body.body.mass = mass;
+        body.body.inertia = std::max(1.0, 0.4 * mass * radius * radius);
+        body.color = color;
+        system.celestial_bodies.push_back(body);
+        return body.id;
+    }
+
+    std::uint32_t add_beacon(StarSystem& system, const std::string& name,
+                                std::uint32_t parent_body_id,
+                                double orbital_radius,
+                                double phase,
+                                double activation_radius,
+                                double safe_exit_radius,
+                                NavigationBeaconType type = NavigationBeaconType::Local) {
+        NavigationBeacon beacon;
+        beacon.id = next_id();
+        beacon.name = name;
+        beacon.parent_body_id = parent_body_id;
+        beacon.type = type;
+        beacon.orbit = make_orbit(orbital_radius, 0.0, phase);
+        beacon.activation_radius = activation_radius;
+        beacon.safe_exit_radius = safe_exit_radius;
+        system.navigation_beacons.push_back(beacon);
+        return beacon.id;
+    }
+
     OrbitalStation* station_for(std::uint32_t id) {
         const auto station = std::ranges::find(station_list, id, &OrbitalStation::id);
         return station == station_list.end() ? nullptr : &*station;
@@ -136,29 +180,7 @@ void Lr5Builder::initialize_solar_system(Galaxy& galaxy) {
     solar_system_id = system.id;
     active_star_system_id = system.id;
 
-    const auto add_body = [&](const std::string& name,
-                              CelestialBodyType type,
-                              std::optional<std::uint32_t> parent_body_id,
-                              double mass,
-                              double radius,
-                              Orbit orbit,
-                              RgbColor color) {
-        CelestialBody body;
-        body.id = next_id();
-        body.name = name;
-        body.type = type;
-        body.parent_body_id = parent_body_id;
-        body.mass = mass;
-        body.radius = radius;
-        body.orbit = orbit;
-        body.body.mass = mass;
-        body.body.inertia = std::max(1.0, 0.4 * mass * radius * radius);
-        body.color = color;
-        system.celestial_bodies.push_back(body);
-        return body.id;
-    };
-
-    const std::uint32_t sun_body_id = add_body(
+    const std::uint32_t sun_body_id = add_body(system,
         "Sun",
         CelestialBodyType::Star,
         {},
@@ -167,78 +189,59 @@ void Lr5Builder::initialize_solar_system(Galaxy& galaxy) {
         {},
         {255, 216, 120}
     );
-    const std::uint32_t mercury = add_body("Mercury", CelestialBodyType::Planet, sun_body_id,
+    const std::uint32_t mercury = add_body(system, "Mercury", CelestialBodyType::Planet, sun_body_id,
         3.3011e23, 2.4397e6, make_orbit(57.909e9, 0.2056, 0.1), {170, 160, 145});
-    const std::uint32_t venus = add_body("Venus", CelestialBodyType::Planet, sun_body_id,
+    const std::uint32_t venus = add_body(system, "Venus", CelestialBodyType::Planet, sun_body_id,
         4.8675e24, 6.0518e6, make_orbit(108.21e9, 0.0068, 1.2), {220, 185, 120});
-    const std::uint32_t earth = add_body("Earth", CelestialBodyType::Planet, sun_body_id,
+    const std::uint32_t earth = add_body(system, "Earth", CelestialBodyType::Planet, sun_body_id,
         5.97237e24, 6.371e6, make_orbit(149.598e9, 0.0167, 2.0), {95, 150, 255});
-    add_body("Moon", CelestialBodyType::Satellite, earth,
+    add_body(system, "Moon", CelestialBodyType::Satellite, earth,
         7.342e22, 1.7374e6, make_orbit(384.4e6, 0.0549, 0.4), {190, 190, 185});
-    const std::uint32_t mars = add_body("Mars", CelestialBodyType::Planet, sun_body_id,
+    const std::uint32_t mars = add_body(system, "Mars", CelestialBodyType::Planet, sun_body_id,
         6.4171e23, 3.3895e6, make_orbit(227.956e9, 0.0934, 2.8), {210, 100, 70});
-    add_body("Phobos", CelestialBodyType::Satellite, mars,
+    add_body(system, "Phobos", CelestialBodyType::Satellite, mars,
         1.0659e16, 11.1e3, make_orbit(9.376e6, 0.0151, 0.2), {150, 135, 120});
-    add_body("Deimos", CelestialBodyType::Satellite, mars,
+    add_body(system, "Deimos", CelestialBodyType::Satellite, mars,
         1.4762e15, 6.2e3, make_orbit(23.463e6, 0.00033, 1.8), {155, 140, 125});
-    const std::uint32_t jupiter = add_body("Jupiter", CelestialBodyType::Planet, sun_body_id,
+    const std::uint32_t jupiter = add_body(system, "Jupiter", CelestialBodyType::Planet, sun_body_id,
         1.898e27, 69.911e6, make_orbit(778.479e9, 0.0489, 3.3), {215, 170, 125});
-    add_body("Io", CelestialBodyType::Satellite, jupiter,
+    add_body(system, "Io", CelestialBodyType::Satellite, jupiter,
         8.93e22, 1.821e6, make_orbit(421.7e6, 0.0041, 0.8), {230, 205, 95});
-    add_body("Europa", CelestialBodyType::Satellite, jupiter,
+    add_body(system, "Europa", CelestialBodyType::Satellite, jupiter,
         4.8e22, 1.5608e6, make_orbit(671.1e6, 0.009, 1.7), {190, 195, 205});
-    add_body("Ganymede", CelestialBodyType::Satellite, jupiter,
+    add_body(system, "Ganymede", CelestialBodyType::Satellite, jupiter,
         1.4819e23, 2.634e6, make_orbit(1.0704e9, 0.0013, 2.6), {175, 160, 140});
-    add_body("Callisto", CelestialBodyType::Satellite, jupiter,
+    add_body(system, "Callisto", CelestialBodyType::Satellite, jupiter,
         1.0759e23, 2.410e6, make_orbit(1.8827e9, 0.0074, 3.1), {135, 125, 115});
-    saturn_body_id = add_body("Saturn", CelestialBodyType::Planet, sun_body_id,
+    saturn_body_id = add_body(system, "Saturn", CelestialBodyType::Planet, sun_body_id,
         scenarios::lr5_parameters::saturn_mass, scenarios::lr5_parameters::saturn_mean_radius,
         make_orbit(1.4335e12, 0.0565, 4.2), {220, 190, 130});
-    pan_body_id = add_body("Pan", CelestialBodyType::Satellite, saturn_body_id,
+    pan_body_id = add_body(system, "Pan", CelestialBodyType::Satellite, saturn_body_id,
         scenarios::lr5_parameters::pan_mass, scenarios::lr5_parameters::pan_mean_radius,
         make_orbit(scenarios::lr5_parameters::pan_orbital_radius, 0.0, 0.0), {180, 165, 130});
-    add_body("Titan", CelestialBodyType::Satellite, saturn_body_id,
+    add_body(system, "Titan", CelestialBodyType::Satellite, saturn_body_id,
         1.3452e23, 2.5747e6, make_orbit(1.22187e9, 0.0288, 2.2), {205, 155, 90});
-    add_body("Enceladus", CelestialBodyType::Satellite, saturn_body_id,
+    add_body(system, "Enceladus", CelestialBodyType::Satellite, saturn_body_id,
         1.08e20, 252.1e3, make_orbit(237.948e6, 0.0047, 1.3), {210, 230, 245});
-    const std::uint32_t uranus = add_body("Uranus", CelestialBodyType::Planet, sun_body_id,
+    const std::uint32_t uranus = add_body(system, "Uranus", CelestialBodyType::Planet, sun_body_id,
         8.681e25, 25.362e6, make_orbit(2.870972e12, 0.0463, 5.0), {120, 215, 225});
-    add_body("Titania", CelestialBodyType::Satellite, uranus,
+    add_body(system, "Titania", CelestialBodyType::Satellite, uranus,
         3.527e21, 788.9e3, make_orbit(435.91e6, 0.0011, 0.5), {170, 170, 165});
-    add_body("Oberon", CelestialBodyType::Satellite, uranus,
+    add_body(system, "Oberon", CelestialBodyType::Satellite, uranus,
         3.014e21, 761.4e3, make_orbit(583.52e6, 0.0014, 2.1), {150, 145, 140});
-    const std::uint32_t neptune = add_body("Neptune", CelestialBodyType::Planet, sun_body_id,
+    const std::uint32_t neptune = add_body(system, "Neptune", CelestialBodyType::Planet, sun_body_id,
         1.024e26, 24.622e6, make_orbit(4.5e12, 0.0086, 5.7), {75, 120, 235});
-    add_body("Triton", CelestialBodyType::Satellite, neptune,
+    add_body(system, "Triton", CelestialBodyType::Satellite, neptune,
         2.14e22, 1.353e6, make_orbit(354.759e6, 0.000016, 1.1), {185, 205, 225});
-    add_body("Asteroid Belt", CelestialBodyType::AsteroidBelt, sun_body_id,
+    add_body(system, "Asteroid Belt", CelestialBodyType::AsteroidBelt, sun_body_id,
         0.0, 80.0e9, make_orbit(414.0e9, 0.10, 0.0), {165, 135, 95});
 
-    const auto add_beacon = [&](const std::string& name,
-                                std::uint32_t parent_body_id,
-                                double orbital_radius,
-                                double phase,
-                                double activation_radius,
-                                double safe_exit_radius,
-                                NavigationBeaconType type = NavigationBeaconType::Local) {
-        NavigationBeacon beacon;
-        beacon.id = next_id();
-        beacon.name = name;
-        beacon.parent_body_id = parent_body_id;
-        beacon.type = type;
-        beacon.orbit = make_orbit(orbital_radius, 0.0, phase);
-        beacon.activation_radius = activation_radius;
-        beacon.safe_exit_radius = safe_exit_radius;
-        system.navigation_beacons.push_back(beacon);
-        return beacon.id;
-    };
-
-    add_beacon("Mercury: beacon 1", mercury, 80.0e6, 0.0, 60.0e6, 15.0e6);
-    add_beacon("Venus: beacon 1", venus, 160.0e6, 0.4, 100.0e6, 25.0e6);
-    add_beacon("Earth: beacon 1", earth, 180.0e6, 0.8, 120.0e6, 30.0e6);
-    add_beacon("Mars: beacon 1", mars, 140.0e6, 1.2, 100.0e6, 25.0e6);
-    add_beacon("Jupiter: beacon 1", jupiter, 2.6e9, 1.6, 900.0e6, 120.0e6);
-    add_beacon(
+    add_beacon(system, "Mercury: beacon 1", mercury, 80.0e6, 0.0, 60.0e6, 15.0e6);
+    add_beacon(system, "Venus: beacon 1", venus, 160.0e6, 0.4, 100.0e6, 25.0e6);
+    add_beacon(system, "Earth: beacon 1", earth, 180.0e6, 0.8, 120.0e6, 30.0e6);
+    add_beacon(system, "Mars: beacon 1", mars, 140.0e6, 1.2, 100.0e6, 25.0e6);
+    add_beacon(system, "Jupiter: beacon 1", jupiter, 2.6e9, 1.6, 900.0e6, 120.0e6);
+    add_beacon(system,
         "Saturn: beacon 1",
         saturn_body_id,
         scenarios::lr5_parameters::pan_orbital_radius + 40'000.0,
@@ -246,9 +249,9 @@ void Lr5Builder::initialize_solar_system(Galaxy& galaxy) {
         120'000.0,
         10'000.0
     );
-    add_beacon("Uranus: beacon 1", uranus, 900.0e6, 2.4, 350.0e6, 80.0e6);
-    add_beacon("Neptune: beacon 1", neptune, 700.0e6, 2.8, 300.0e6, 70.0e6);
-    add_beacon(
+    add_beacon(system, "Uranus: beacon 1", uranus, 900.0e6, 2.4, 350.0e6, 80.0e6);
+    add_beacon(system, "Neptune: beacon 1", neptune, 700.0e6, 2.8, 300.0e6, 70.0e6);
+    add_beacon(system,
         "Solar System: interstellar beacon 1",
         sun_body_id,
         50.0 * constants::astronomical_unit,
@@ -271,28 +274,6 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         0.20, 0.35, 0.45, 1'000.0, 12'000.0, 25'000.0, 8'000.0, 0.5, 4
     };
 
-    const auto add_body = [&](const std::string& name,
-                              CelestialBodyType type,
-                              std::optional<std::uint32_t> parent_body_id,
-                              double mass,
-                              double radius,
-                              Orbit orbit,
-                              RgbColor color) {
-        CelestialBody body;
-        body.id = next_id();
-        body.name = name;
-        body.type = type;
-        body.parent_body_id = parent_body_id;
-        body.mass = mass;
-        body.radius = radius;
-        body.orbit = orbit;
-        body.body.mass = mass;
-        body.body.inertia = std::max(1.0, 0.4 * mass * radius * radius);
-        body.color = color;
-        system.celestial_bodies.push_back(body);
-        return body.id;
-    };
-
     const auto earth_masses = [](double value) {
         return value * scenarios::lr5_parameters::earth_mass;
     };
@@ -303,7 +284,7 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         return value * constants::astronomical_unit;
     };
 
-    const std::uint32_t star = add_body(
+    const std::uint32_t star = add_body(system,
         "TRAPPIST-1",
         CelestialBodyType::Star,
         {},
@@ -313,7 +294,7 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         {255, 95, 65}
     );
 
-    const std::uint32_t trappist_b = add_body(
+    const std::uint32_t trappist_b = add_body(system,
         "TRAPPIST-1 b",
         CelestialBodyType::Planet,
         star,
@@ -322,7 +303,7 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         make_orbit(astronomical_units(0.01154), 0.006, 0.15, 0.05),
         {190, 120, 85}
     );
-    const std::uint32_t trappist_c = add_body(
+    const std::uint32_t trappist_c = add_body(system,
         "TRAPPIST-1 c",
         CelestialBodyType::Planet,
         star,
@@ -331,7 +312,7 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         make_orbit(astronomical_units(0.01580), 0.007, 1.05, 0.12),
         {155, 125, 105}
     );
-    const std::uint32_t trappist_d = add_body(
+    const std::uint32_t trappist_d = add_body(system,
         "TRAPPIST-1 d",
         CelestialBodyType::Planet,
         star,
@@ -340,7 +321,7 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         make_orbit(astronomical_units(0.02227), 0.008, 2.10, 0.20),
         {150, 145, 135}
     );
-    const std::uint32_t trappist_e = add_body(
+    const std::uint32_t trappist_e = add_body(system,
         "TRAPPIST-1 e",
         CelestialBodyType::Planet,
         star,
@@ -349,7 +330,7 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         make_orbit(astronomical_units(0.02925), 0.005, 3.05, 0.28),
         {120, 150, 170}
     );
-    const std::uint32_t trappist_f = add_body(
+    const std::uint32_t trappist_f = add_body(system,
         "TRAPPIST-1 f",
         CelestialBodyType::Planet,
         star,
@@ -358,7 +339,7 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         make_orbit(astronomical_units(0.03849), 0.010, 4.00, 0.36),
         {145, 155, 165}
     );
-    const std::uint32_t trappist_g = add_body(
+    const std::uint32_t trappist_g = add_body(system,
         "TRAPPIST-1 g",
         CelestialBodyType::Planet,
         star,
@@ -367,7 +348,7 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         make_orbit(astronomical_units(0.04683), 0.002, 4.85, 0.44),
         {125, 155, 180}
     );
-    const std::uint32_t trappist_h = add_body(
+    const std::uint32_t trappist_h = add_body(system,
         "TRAPPIST-1 h",
         CelestialBodyType::Planet,
         star,
@@ -377,26 +358,7 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         {95, 110, 130}
     );
 
-    const auto add_beacon = [&](const std::string& name,
-                                std::uint32_t parent_body_id,
-                                double orbital_radius,
-                                double phase,
-                                double activation_radius,
-                                double safe_exit_radius,
-                                NavigationBeaconType type = NavigationBeaconType::Local) {
-        NavigationBeacon beacon;
-        beacon.id = next_id();
-        beacon.name = name;
-        beacon.parent_body_id = parent_body_id;
-        beacon.type = type;
-        beacon.orbit = make_orbit(orbital_radius, 0.0, phase);
-        beacon.activation_radius = activation_radius;
-        beacon.safe_exit_radius = safe_exit_radius;
-        system.navigation_beacons.push_back(beacon);
-        return beacon.id;
-    };
-
-    add_beacon(
+    add_beacon(system,
         "TRAPPIST-1: interstellar beacon 1",
         star,
         astronomical_units(0.09),
@@ -406,19 +368,19 @@ void Lr5Builder::initialize_trappist_system(Galaxy& galaxy) {
         NavigationBeaconType::Interstellar
     );
 
-    add_beacon("TRAPPIST-1 b: beacon 1", trappist_b, earth_radii(1.116) * 8.0,
+    add_beacon(system, "TRAPPIST-1 b: beacon 1", trappist_b, earth_radii(1.116) * 8.0,
         0.4, 5'000'000.0, 2'000'000.0);
-    add_beacon("TRAPPIST-1 c: beacon 1", trappist_c, earth_radii(1.097) * 9.0,
+    add_beacon(system, "TRAPPIST-1 c: beacon 1", trappist_c, earth_radii(1.097) * 9.0,
         0.9, 5'500'000.0, 2'200'000.0);
-    add_beacon("TRAPPIST-1 d: beacon 1", trappist_d, earth_radii(0.788) * 10.0,
+    add_beacon(system, "TRAPPIST-1 d: beacon 1", trappist_d, earth_radii(0.788) * 10.0,
         1.4, 6'000'000.0, 2'400'000.0);
-    add_beacon("TRAPPIST-1 e: beacon 1", trappist_e, earth_radii(0.920) * 12.0,
+    add_beacon(system, "TRAPPIST-1 e: beacon 1", trappist_e, earth_radii(0.920) * 12.0,
         1.9, 8'000'000.0, 3'000'000.0);
-    add_beacon("TRAPPIST-1 f: beacon 1", trappist_f, earth_radii(1.045) * 14.0,
+    add_beacon(system, "TRAPPIST-1 f: beacon 1", trappist_f, earth_radii(1.045) * 14.0,
         2.4, 9'000'000.0, 3'500'000.0);
-    add_beacon("TRAPPIST-1 g: beacon 1", trappist_g, earth_radii(1.129) * 16.0,
+    add_beacon(system, "TRAPPIST-1 g: beacon 1", trappist_g, earth_radii(1.129) * 16.0,
         2.9, 10'000'000.0, 4'000'000.0);
-    add_beacon("TRAPPIST-1 h: beacon 1", trappist_h, earth_radii(0.755) * 20.0,
+    add_beacon(system, "TRAPPIST-1 h: beacon 1", trappist_h, earth_radii(0.755) * 20.0,
         3.4, 12'000'000.0, 5'000'000.0);
 
     galaxy.star_systems.push_back(system);
@@ -434,33 +396,11 @@ void Lr5Builder::initialize_andromeda_system(Galaxy& galaxy) {
         0.10, 0.45, 0.45, 1'000.0, 12'000.0, 25'000.0, 8'000.0, 0.5, 4
     };
 
-    const auto add_body = [&](const std::string& name,
-                              CelestialBodyType type,
-                              std::optional<std::uint32_t> parent_body_id,
-                              double mass,
-                              double radius,
-                              Orbit orbit,
-                              RgbColor color) {
-        CelestialBody body;
-        body.id = next_id();
-        body.name = name;
-        body.type = type;
-        body.parent_body_id = parent_body_id;
-        body.mass = mass;
-        body.radius = radius;
-        body.orbit = orbit;
-        body.body.mass = mass;
-        body.body.inertia = std::max(1.0, 0.4 * mass * radius * radius);
-        body.color = color;
-        system.celestial_bodies.push_back(body);
-        return body.id;
-    };
-
     const auto astronomical_units = [](double value) {
         return value * constants::astronomical_unit;
     };
 
-    const std::uint32_t star = add_body(
+    const std::uint32_t star = add_body(system,
         "Andromeda Gateway",
         CelestialBodyType::Star,
         {},
@@ -469,7 +409,7 @@ void Lr5Builder::initialize_andromeda_system(Galaxy& galaxy) {
         {},
         {180, 210, 255}
     );
-    const std::uint32_t inner = add_body(
+    const std::uint32_t inner = add_body(system,
         "Andromeda Gateway b",
         CelestialBodyType::Planet,
         star,
@@ -478,7 +418,7 @@ void Lr5Builder::initialize_andromeda_system(Galaxy& galaxy) {
         make_orbit(astronomical_units(0.62), 0.04, 0.5),
         {150, 145, 135}
     );
-    const std::uint32_t middle = add_body(
+    const std::uint32_t middle = add_body(system,
         "Andromeda Gateway c",
         CelestialBodyType::Planet,
         star,
@@ -487,7 +427,7 @@ void Lr5Builder::initialize_andromeda_system(Galaxy& galaxy) {
         make_orbit(astronomical_units(1.35), 0.08, 2.1),
         {110, 160, 205}
     );
-    const std::uint32_t outer = add_body(
+    const std::uint32_t outer = add_body(system,
         "Andromeda Gateway d",
         CelestialBodyType::Planet,
         star,
@@ -497,26 +437,7 @@ void Lr5Builder::initialize_andromeda_system(Galaxy& galaxy) {
         {115, 120, 190}
     );
 
-    const auto add_beacon = [&](const std::string& name,
-                                std::uint32_t parent_body_id,
-                                double orbital_radius,
-                                double phase,
-                                double activation_radius,
-                                double safe_exit_radius,
-                                NavigationBeaconType type = NavigationBeaconType::Local) {
-        NavigationBeacon beacon;
-        beacon.id = next_id();
-        beacon.name = name;
-        beacon.parent_body_id = parent_body_id;
-        beacon.type = type;
-        beacon.orbit = make_orbit(orbital_radius, 0.0, phase);
-        beacon.activation_radius = activation_radius;
-        beacon.safe_exit_radius = safe_exit_radius;
-        system.navigation_beacons.push_back(beacon);
-        return beacon.id;
-    };
-
-    add_beacon(
+    add_beacon(system,
         "Andromeda Gateway: interstellar beacon 1",
         star,
         astronomical_units(6.0),
@@ -525,9 +446,9 @@ void Lr5Builder::initialize_andromeda_system(Galaxy& galaxy) {
         140.0e6,
         NavigationBeaconType::Interstellar
     );
-    add_beacon("Andromeda Gateway b: beacon 1", inner, 160.0e6, 0.6, 120.0e6, 30.0e6);
-    add_beacon("Andromeda Gateway c: beacon 1", middle, 240.0e6, 1.3, 160.0e6, 40.0e6);
-    add_beacon("Andromeda Gateway d: beacon 1", outer, 900.0e6, 2.4, 350.0e6, 80.0e6);
+    add_beacon(system, "Andromeda Gateway b: beacon 1", inner, 160.0e6, 0.6, 120.0e6, 30.0e6);
+    add_beacon(system, "Andromeda Gateway c: beacon 1", middle, 240.0e6, 1.3, 160.0e6, 40.0e6);
+    add_beacon(system, "Andromeda Gateway d: beacon 1", outer, 900.0e6, 2.4, 350.0e6, 80.0e6);
 
     galaxy.star_systems.push_back(system);
 }
@@ -820,6 +741,7 @@ void Lr5Builder::initialize_interceptor() {
     ship.id = next_id();
     ship.current_system_id = solar_system_id;
     ship.name = "INTERCEPTOR";
+    ship.cargo_capacity_lots = 1;
     ship.bounding_radius = 16.0;
     ship.colliders = {{{-5.0, 0.0}, 9.0}, {{7.0, 0.0}, 7.0}};
     ship.homing_missile = {
@@ -847,7 +769,12 @@ void Lr5Builder::initialize_medium_cruiser() {
     ship.id = next_id();
     ship.current_system_id = solar_system_id;
     ship.spacecraft_class = SpacecraftClass::MediumCruiser;
+    ship.launchers = {
+        {{0, 12}, {{}, 0.35}},
+        {{0, -12}, {{}, 0.35}}
+    };
     ship.name = "MEDIUM CRUISER";
+    ship.cargo_capacity_lots = 1;
     ship.length = 250.0;
     ship.width = 100.0;
     ship.dry_mass = 12.0e6;
@@ -900,6 +827,10 @@ void Lr5Builder::initialize_heavy_battleship() {
     ship.id = next_id();
     ship.current_system_id = solar_system_id;
     ship.spacecraft_class = SpacecraftClass::HeavyBattleship;
+    ship.launchers = {
+        {{0, 55}, {{}, 0.8}},
+        {{0, -55}, {{}, 0.8}}
+    };
     ship.name = "HEAVY BATTLESHIP";
     ship.length = 800.0;
     ship.width = 320.0;
@@ -966,6 +897,7 @@ void Lr5Builder::initialize_trappist_cruiser() {
     if (!station) throw std::logic_error("LR-5 station role not linked");
     Spacecraft ship = medium_design;
     ship.id = next_id();
+    source_design.emplace(ship.id, medium_design.id);
     ship.name = "TRAPPIST RESEARCH CRUISER";
     ship.current_system_id = station->current_system_id;
     ship.selected_target.reset();
@@ -985,6 +917,7 @@ void Lr5Builder::initialize_andromeda_battleship() {
     if (!station) throw std::logic_error("LR-5 station role not linked");
     Spacecraft ship = heavy_design;
     ship.id = next_id();
+    source_design.emplace(ship.id, heavy_design.id);
     ship.name = "ANDROMEDA GUARD BATTLESHIP";
     ship.current_system_id = station->current_system_id;
     ship.selected_target.reset();
@@ -1011,16 +944,6 @@ std::vector<sim::Engine> lr5_interceptor_engines() {
     };
 }
 
-void reset_lr5_strategy_demo(sim::Simulation& world, std::uint32_t seed) {
-    auto profile = make_lr5();
-    auto scout = std::ranges::find(profile.spacecraft, lr5_scout_ship, &sim::Spacecraft::id);
-    if (scout == profile.spacecraft.end()) {
-        throw std::logic_error("LR-5 strategy scout role is missing");
-    }
-    scout->cargo_capacity_lots = 1;
-    world.reset(std::move(profile), seed);
-}
-
 sim::WorldDefinition make_lr5() {
     Lr5Builder builder;
     builder.initialize_universe();
@@ -1028,17 +951,29 @@ sim::WorldDefinition make_lr5() {
     builder.initialize_spacecrafts();
     sim::WorldDefinition world;
     world.universe = std::move(builder.universe_state);
-    world.stations = std::move(builder.station_list);
-    world.spacecraft = std::move(builder.spacecraft_list);
     world.active_ship = builder.active_spacecraft_id;
-    for (auto& ship : world.spacecraft) {
-        if (!ship.docking) continue;
-        world.initial_docking.push_back({ship.id, ship.docking->station_id, ship.docking->port_id});
-        ship.docking.reset();
+    auto catalog = std::make_shared<PrototypeCatalog>();
+    for (const auto& station : builder.station_list) {
+        world.models.push_back({define_station_model(*catalog, station), station.id, station.current_system_id,
+            station.body.position, station.body.velocity, station.body.angle, station.body.angular_velocity,
+            station.stationkeeping_fuel_mass, StationPlacement{station.orbit_parent_body_id, station.target_orbit,
+                station.stationkeeping_enabled}});
     }
-    for (auto& station : world.stations) {
-        for (auto& port : station.ports) port.occupied_ship.reset();
+    std::map<std::uint32_t, PrototypeId> spacecraft_models;
+    for (const auto& ship : builder.spacecraft_list) {
+        // Только явно клонированные конструкции разделяют публикацию.
+        const auto design_id = builder.source_design.find(ship.id);
+        const auto key = design_id == builder.source_design.end() ? ship.id : design_id->second;
+        auto [design, inserted] = spacecraft_models.try_emplace(key);
+        if (inserted) design->second = define_spacecraft_model(*catalog, ship);
+        world.models.push_back({design->second, ship.id, ship.current_system_id, ship.body.position,
+            ship.body.velocity, ship.body.angle, ship.body.angular_velocity, ship.fuel_mass, {}, {},
+            ship.hit_points, ship.name});
+        if (ship.docking) {
+            world.initial_docking.push_back({ship.id, ship.docking->station_id, ship.docking->port_id});
+        }
     }
+    world.catalog = std::move(catalog);
     world.circular_pair = sim::CircularPairDefinition{builder.solar_system_id, builder.saturn_body_id,
         builder.pan_body_id, scenarios::lr5_parameters::pan_orbital_radius, 0.0, "Сатурн", "Пан"};
     world.initial_orbit_stations = {lr5_solar_station, lr5_trappist_station, lr5_andromeda_station};
@@ -1046,11 +981,15 @@ sim::WorldDefinition make_lr5() {
     return world;
 }
 
+void reset_lr5_strategy_demo(sim::Simulation& world, std::uint32_t seed) {
+    world.reset(make_lr5(), seed);
+}
+
 namespace {
 
 void assign_beacon_start(sim::WorldDefinition& profile, std::uint32_t ship_id, std::uint32_t beacon) {
-    auto ship = std::ranges::find(profile.spacecraft, ship_id, &sim::Spacecraft::id);
-    if (ship == profile.spacecraft.end()) throw std::logic_error("LR-5 required ship missing");
+    auto ship = std::ranges::find(profile.models, ship_id, &sim::ModelPlacement::id);
+    if (ship == profile.models.end()) throw std::logic_error("LR-5 required ship missing");
     std::erase_if(profile.initial_docking, [ship_id](const sim::InitialDockingPlacement& placement) {
         return placement.ship == ship_id;
     });
@@ -1073,6 +1012,37 @@ void reset_lr5_civilian_session(sim::Simulation& simulation, std::uint32_t seed)
     assign_beacon_start(profile, lr5_cargo_ship, lr5_earth_beacon);
     assign_beacon_start(profile, lr5_scout_ship, lr5_mars_beacon);
     simulation.reset(std::move(profile), seed);
+}
+
+std::unique_ptr<sim::AgentSimulation> make_lr5_civilian_controller(sim::Simulation& world) {
+    reset_lr5_civilian_session(world, world.seed());
+    const auto* pickup = world.find_beacon(lr5_earth_beacon);
+    const auto* survey = world.find_beacon(lr5_mars_beacon);
+    const auto* delivery = world.find_beacon(lr5_saturn_beacon);
+    if (!pickup || !survey || !delivery ||
+        !world.find_spacecraft(lr5_scout_ship)) return {};
+    auto session = std::make_unique<sim::AgentSimulation>(world);
+    sim::CivilianTask cargo_task{}, scout_task{};
+    cargo_task.id = 1;
+    cargo_task.role = agents::Role::Cargo;
+    cargo_task.pickup = pickup->id;
+    cargo_task.objectives = {delivery->id};
+    scout_task.id = 2;
+    scout_task.role = agents::Role::Scout;
+    scout_task.pickup = survey->id;
+    scout_task.objectives = {delivery->id, survey->id};
+    scout_task.use_a_star = true;
+    if (!session->assign(lr5_cargo_ship, std::move(cargo_task), pickup->id)
+        || !session->assign(lr5_scout_ship, std::move(scout_task), survey->id)) return {};
+    for (const auto& station : world.stations()) {
+        const auto* system = world.find_star_system(station.current_system_id);
+        if (!system || system->navigation_beacons.empty()) continue;
+        const auto waypoint = std::ranges::min_element(system->navigation_beacons, {}, [&](const auto& beacon) {
+            return (beacon.body.position - station.body.position).length();
+        });
+        session->add_service({station.id, waypoint->id, 1000, 100});
+    }
+    return session;
 }
 
 } // namespace scenarios

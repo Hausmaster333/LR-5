@@ -34,6 +34,18 @@ void explicit_routes() {
                 "T24: candidate limit must not hide affordable parallel edge");
         require(info.resource_edges_filtered == 32 && info.examined == 1, "T24: accounting");
     }
+    graph.add_node({300, 300});
+    RouteEdge unrelated{};
+    unrelated.from_node_id = 300;
+    unrelated.to_node_id = 1;
+    graph.add_edge(unrelated);
+    unsigned calls = 0;
+    planner.find_routes(graph, 1, 2, RouteCostMode::Fast, 3, {2, 0}, [&](const auto& edge) {
+        require(edge.from_node_id == 1, "unreachable policy");
+        ++calls;
+        return true;
+    }, {}, &info);
+    require(calls == 33, "one evaluation per visited edge");
     const auto partial = planner.find_routes(graph, 1, 2, RouteCostMode::Fast, 3, {2, 0}, {}, {2}, &info);
     require(!partial.empty() && info.status == search::SearchStatus::BudgetExceeded &&
             info.coverage == RouteCoverage::BudgetLimit && info.expanded == 2, "T26: keep found route and cutoff");

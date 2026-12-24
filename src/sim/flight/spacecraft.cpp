@@ -1,4 +1,5 @@
 #include "sim/simulation.hpp"
+#include "../physics/gravity_frame.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,74 +20,116 @@ static double approach(double value, double target, double maximum_delta) {
 }
 
 // Обновляет все корабли
-void Simulation::update_spacecrafts(double time_step, const ControlState& controls) {
+void Simulation::update_spacecrafts(double time_step, const ControlState& controls, GravityFrame& gravity) {
     ship_telemetry = {};
     update_isolated_coast_owners(time_step);
 
-    // Обновляем каждый корабль в его собственной системе
-    for (Spacecraft& ship : spacecraft_list) {
-        if (!step_isolated_coast(ship, time_step)) update_spacecraft(ship, time_step, controls);
+    auto& world = world_entities();
+    // Обновляем только носители башен. Положение для наведения берём до интеграции.
+    for (auto [entity, units, location] : world.view<ModuleIndex<TurretAim>, Location>()) {
+        if (std::holds_alternative<Docked>(location.value)) continue;
+        auto ship = weapon_platform(world, entity);
+        if (!ship) continue;
+        if (!std::holds_alternative<InTransit>(location.value) && ship->weapon_models.railgun_series) {
+            update_turrets(time_step, *ship);
+        }
+        update_turret_timers(*ship, time_step);
+    }
+    for (auto [entity, ballistic, address, motion, mass, previous]
+        : world.view<BallisticMotion, Location, Kinematics, RigidBody, PreviousTransform>()) {
+        if (const auto* local = std::get_if<InSystem>(&address.value)) {
+            gravity.integrate(WorldRegistry::body<false>(motion, mass), previous, local->system);
+        }
+    }
+    for (auto [entity, identity, location, motion, mass, previous, equipment, control]
+        : world.view<Identity, Location, Kinematics, RigidBody, PreviousTransform, Propulsion, FlightControl>()) {
+        const auto* local = std::get_if<InSystem>(&location.value);
+        auto body = WorldRegistry::body<false>(motion, mass);
+        previous.angle = motion.angle;
+        const bool transit = std::holds_alternative<InTransit>(location.value);
+        if (transit || std::holds_alternative<Docked>(location.value)) {
+            // Положение задаёт переход или порт. Для остановки тяги не нужен весь манёвр.
+            if (transit) {
+                previous.position = motion.position;
+                body.clear_accumulators();
+            }
+            if (equipment.engine_work) {
+                for (auto engine : equipment.engines) {
+                    auto& drive = world.get<EngineThrust>(engine);
+                    drive.active = false;
+                    drive.actual_thrust = 0.0;
+                    drive.reversing = false;
+                }
+                equipment.engine_work = false;
+            }
+            continue;
+        }
+        if (local && coast_owners.contains(identity.id)) {
+            step_isolated_coast(local->system, body, previous, time_step);
+        } else if (local && identity.id != active_spacecraft_id && !equipment.engine_work
+            && !control.docking_assist && !civilian_acceleration.contains(identity.id)) {
+            body.clear_accumulators();
+            gravity.free_flight(motion, mass, previous, local->system);
+        } else {
+            gravity.flush();
+            Maneuver ship{
+                identity.id, {location, world}, body, previous.position, world.get<Health>(entity),
+                world.get<Hull>(entity), world.get<AssemblyMass>(entity), world.get<AssemblyResources>(entity).totals.fuel,
+                {world, entity}, world.get<WarpExecution>(entity).state, control.docking_assist,
+                {world, equipment.engines}, equipment.engine_work
+            };
+            update_spacecraft(ship, time_step, controls);
+        }
+    }
+    gravity.flush();
+    for (auto [entity, units, location] : world.view<ModuleIndex<MissileLauncher>, Location>()) {
+        if (std::holds_alternative<Docked>(location.value)) continue;
+        for (auto unit : units.entities) {
+            auto& timer = world.get<MissileLauncher>(unit).remaining;
+            timer = std::max(0.0, timer - time_step);
+        }
+    }
+    for (auto [entity, control, location] : world.view<WeaponsControl, Location>()) {
+        if (control.weapon_cooldown > 0 && !std::holds_alternative<Docked>(location.value)) {
+            control.weapon_cooldown = std::max(0.0, control.weapon_cooldown - time_step);
+        }
     }
 }
 
 // Обновляет один корабль
 void Simulation::update_spacecraft(
-    Spacecraft& ship,
+    Maneuver& ship,
     double time_step,
     const ControlState& controls
 ) {
-    if (ship.docked()) {
-        // У пристыкованного корабля двигатели всегда выключены
-        for (Engine& engine : ship.engines) {
-            engine.active = false;
-            engine.actual_thrust = 0.0;
-            engine.reversing = false;
-        }
-
-        return;
-    }
-
-    if (ship.warp_drive.state == WarpState::Transit) {
-        for (Engine& engine : ship.engines) {
-            engine.active = false;
-            engine.actual_thrust = 0.0;
-            engine.reversing = false;
-        }
-
-        ship.previous_position = ship.body.position;
-        ship.body.clear_accumulators();
-        update_spacecraft_timers(ship, time_step);
-        return;
-    }
-
     // Интегратор использует массу на начало шага.
-    ship.update_mass_properties();
-    const double initial_fuel = ship.fuel_mass;
+    double burned = 0;
     ship.body.clear_accumulators();
 
     // Собираем управляющие силы и поворачиваем башни
     const auto assist = civilian_acceleration.find(ship.id);
-    if (assist == civilian_acceleration.end() || ship.docking_assist) {
-        configure_engine_controls(ship, time_step, controls);
-        apply_docking_assist(ship);
+    if (ship.docking_assist) {
+        configure_engine_controls(ship, time_step, {});
         apply_engine_forces(ship, time_step);
-    } else {
+        burned = apply_docking_assist(ship, time_step);
+    } else if (assist == civilian_acceleration.end() && (ship.id == active_spacecraft_id || ship.engine_work)) {
+        configure_engine_controls(ship, time_step, controls);
+        burned = apply_engine_forces(ship, time_step);
+    } else if (assist != civilian_acceleration.end()) {
         configure_engine_controls(ship, time_step, {});
         double thrust = 0.0;
         double flow = 0.0;
-        for (auto& engine : ship.engines) {
+        for (auto engine : ship.engines) {
             thrust += engine.maximum_thrust;
             flow += engine.mass_flow_at_full_thrust();
         }
         if (thrust > 0.0 && flow > 0.0 && time_step > 0.0) {
             const auto force = limited(assist->second.first * ship.body.mass, thrust);
             const auto requested = flow * (force.length() / thrust) * time_step;
-            const auto fuel = std::min(requested, std::max(0.0, ship.fuel_mass - assist->second.second));
-            if (requested > 0.0) ship.body.apply_force(force * (fuel / requested));
-            ship.fuel_mass -= fuel;
+            burned = std::min(requested, std::max(0.0, ship.fuel_mass - assist->second.second));
+            if (requested > 0.0) ship.body.apply_force(force * (burned / requested));
         }
     }
-    update_turrets(time_step, ship);
 
     // Считаем гравитацию в начале и конце шага
     const sim::Vec2 gravity_before = gravity_acceleration_for_system_at_time(
@@ -108,23 +151,23 @@ void Simulation::update_spacecraft(
     // Сохраняем положение и интегрируем движение
     ship.previous_position = ship.body.position;
     ship.body.integrate_velocity_verlet(time_step, gravity_before, gravity_after);
-    if (ship.fuel_mass != initial_fuel) ship.update_mass_properties();
+    if (burned > 0) ship.assembly.set_fuel(std::max(0.0, ship.fuel_mass - burned));
 
-    update_spacecraft_timers(ship, time_step);
 }
 
 // Настраивает управление двигателями
 void Simulation::configure_engine_controls(
-    Spacecraft& ship,
+    Maneuver& ship,
     double time_step,
     const ControlState& controls
 ) {
     const bool controlled = ship.id == active_spacecraft_id
-        && ship.alive()
-        && !ship.warp_drive.active();
+        && ship.health.hit_points > 0
+        && ship.warp_state == WarpState::Idle;
 
+    ship.engine_work = false;
     // Переводим команды игрока в состояния двигателей
-    for (Engine& engine : ship.engines) {
+    for (auto engine : ship.engines) {
         bool forward_command = false;
 
         if (engine.role == EngineRole::Main) {
@@ -139,6 +182,7 @@ void Simulation::configure_engine_controls(
             && controls.retro_engine
             && engine.reverse_capable;
         engine.active = controlled && (engine.reversing || forward_command);
+        ship.engine_work |= engine.active;
 
         if (engine.maximum_gimbal <= 0.0) {
             continue;
@@ -160,15 +204,16 @@ void Simulation::configure_engine_controls(
             target,
             gimbal_speed * time_step
         );
+        ship.engine_work |= engine.gimbal_angle != 0;
     }
 }
 
 // Прикладывает тягу и расходует топливо
-void Simulation::apply_engine_forces(Spacecraft& ship, double time_step) {
+double Simulation::apply_engine_forces(Maneuver& ship, double time_step) {
     double requested_flow = 0.0;
 
     // Сначала узнаем общий запрос топлива
-    for (const Engine& engine : ship.engines) {
+    for (auto engine : ship.engines) {
         if (engine.active) {
             requested_flow += engine.mass_flow_at_full_thrust()
                 * (engine.reversing ? engine.reverse_thrust_factor : 1.0);
@@ -181,7 +226,7 @@ void Simulation::apply_engine_forces(Spacecraft& ship, double time_step) {
         : 0.0;
 
     // Прикладываем тягу в реальных точках установки
-    for (Engine& engine : ship.engines) {
+    for (auto engine : ship.engines) {
         const double command_factor = engine.reversing
             ? engine.reverse_thrust_factor
             : 1.0;
@@ -195,24 +240,20 @@ void Simulation::apply_engine_forces(Spacecraft& ship, double time_step) {
 
         const double force_angle = ship.body.angle
             + (engine.reversing ? constants::pi : 0.0)
-            + engine.gimbal_angle;
+            + engine.mounting_angle + engine.gimbal_angle;
         const sim::Vec2 force = sim::rotated({engine.actual_thrust, 0.0}, force_angle);
-        const sim::Vec2 application_point = ship.body.position
-            + sim::rotated(engine.local_position, ship.body.angle);
+        const auto application_point = ship.world_point(engine.local_position);
 
         ship.body.apply_force_at_point(force, application_point);
     }
 
     // Списываем топливо после расчета фактической тяги
-    ship.fuel_mass = std::max(
-        0.0,
-        ship.fuel_mass - requested_flow * thrust_scale * time_step
-    );
+    return requested_flow * thrust_scale * time_step;
 }
 
 // Обновляет телеметрию корабля
 void Simulation::update_active_telemetry(
-    const Spacecraft& ship,
+    Maneuver& ship,
     const sim::Vec2& gravity_before
 ) {
     // Складываем тягу двигателей и гравитацию
@@ -237,7 +278,7 @@ void Simulation::update_active_telemetry(
     ).length();
 
     // Группируем тягу для панели диагностики
-    for (const Engine& engine : ship.engines) {
+    for (auto engine : ship.engines) {
         if (engine.reversing) {
             ship_telemetry.retro_thrust += engine.actual_thrust;
         } else if (engine.role == EngineRole::Main) {
@@ -251,11 +292,9 @@ void Simulation::update_active_telemetry(
 }
 
 // Обновляет таймеры оружия
-void Simulation::update_spacecraft_timers(Spacecraft& ship, double time_step) {
-    ship.weapon_cooldown = std::max(0.0, ship.weapon_cooldown - time_step);
-
+void Simulation::update_turret_timers(WeaponPlatform& ship, double time_step) {
     // Отдельно обновляем перезарядку каждой башни
-    for (GunTurret& turret : ship.turrets) {
+    for (auto turret : ship.turrets) {
         turret.muzzle_flash_timer = std::max(
             0.0,
             turret.muzzle_flash_timer - time_step

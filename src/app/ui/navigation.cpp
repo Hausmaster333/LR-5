@@ -190,7 +190,7 @@ void Application::draw_route_focus() {
             if (system != strategic_system()) return {};
             return world_to_screen(entry->body.position);
         }
-        const auto* galaxy = simulation_state.find_galaxy_for_beacon(beacon);
+        const auto* galaxy = simulation_state.map_galaxy_for_beacon(beacon);
         if (!galaxy) return {};
         if (strategic_map_level == StrategicMapLevel::Universe)
             return interstellar_to_screen(galaxy->universe_position_ly);
@@ -226,7 +226,7 @@ void Application::draw_route_focus() {
             if (!edge) continue;
             const auto ship = simulation_state.active_spacecraft_id_value();
             const bool denied = !simulation_state.edge_access_for_ship(ship, *edge);
-            if (!edge->available || denied) {
+            if (!edge->open() || denied) {
                 const auto mid = (*a + *b) * 0.5f;
                 draw_text(denied ? "× Нет допуска" : "× Закрыто", mid.x + 8, mid.y - 24, 15 * ui_scale(), amber);
             }

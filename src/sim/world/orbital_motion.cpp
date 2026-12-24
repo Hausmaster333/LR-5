@@ -1,4 +1,5 @@
 #include "sim/world/orbital_motion.hpp"
+#include "sim/world/celestial_objects.hpp"
 #include "sim/physics/constants.hpp"
 #include "sim/world/star_system.hpp"
 
@@ -76,9 +77,7 @@ struct OrbitSample {
     Vec2 velocity;
 };
 
-OrbitSample sample_orbit(const Orbit& orbit, double parent_mass, double time) {
-    if (orbit.semi_major_axis <= 0.0 || parent_mass <= 0.0) return {};
-
+OrbitCoefficients prepare_orbit(const Orbit& orbit, double parent_mass) {
     const double gravitational_parameter = constants::gravitational_constant * parent_mass;
     const double mean_motion = std::sqrt(
         gravitational_parameter / std::pow(orbit.semi_major_axis, 3.0)
@@ -89,6 +88,17 @@ OrbitSample sample_orbit(const Orbit& orbit, double parent_mass, double time) {
     const double initial_mean_anomaly = orbit.eccentricity < 0.5
         ? initial_eccentric_anomaly - orbit.eccentricity * std::sin(initial_eccentric_anomaly)
         : static_cast<double>(kepler_mean(orbit.eccentricity, initial_eccentric_anomaly));
+    return {mean_motion, initial_mean_anomaly, std::sqrt(1.0 - orbit.eccentricity * orbit.eccentricity),
+            std::cos(orbit.argument_of_periapsis), std::sin(orbit.argument_of_periapsis)};
+}
+
+OrbitSample sample_orbit(const Orbit& orbit, double parent_mass, double time,
+                         const OrbitCoefficients* prepared = nullptr) {
+    if (orbit.semi_major_axis <= 0.0 || parent_mass <= 0.0) return {};
+    const auto coefficients = prepared && prepared->mean_motion > 0
+        ? *prepared : prepare_orbit(orbit, parent_mass);
+    const auto mean_motion = coefficients.mean_motion;
+    const auto initial_mean_anomaly = coefficients.initial_mean_anomaly;
     const double elapsed = time - orbit.epoch;
     const double phase = initial_mean_anomaly + mean_motion * elapsed;
     if (!std::isfinite(elapsed) || !std::isfinite(phase))
@@ -103,7 +113,7 @@ OrbitSample sample_orbit(const Orbit& orbit, double parent_mass, double time) {
         const double defect = 1.0 - eccentricity;
         const double parameter = orbit.semi_major_axis * defect * (1.0 + eccentricity);
         const double radius = parameter / (defect + eccentricity * cosine_sum);
-        const double speed_scale = std::sqrt(gravitational_parameter) / std::sqrt(parameter);
+        const double speed_scale = std::sqrt(constants::gravitational_constant * parent_mass) / std::sqrt(parameter);
         const double sine = std::sin(theta);
         return {
             rotated({radius * std::cos(theta), radius * sine}, orbit.argument_of_periapsis),
@@ -112,12 +122,12 @@ OrbitSample sample_orbit(const Orbit& orbit, double parent_mass, double time) {
         };
     }
     const double mean_anomaly = std::remainder(phase, 2.0 * constants::pi);
-    const double eccentric_anomaly = solve_eccentric_anomaly(mean_anomaly, orbit.eccentricity);
+    const double eccentric_anomaly = eccentricity == 0 ? mean_anomaly : solve_eccentric_anomaly(mean_anomaly, eccentricity);
     const double cosine = std::cos(eccentric_anomaly);
     const double sine = std::sin(eccentric_anomaly);
     double radial_factor = 1.0 - eccentricity * cosine;
     double along_axis = cosine - eccentricity;
-    double axis_ratio = std::sqrt(1.0 - eccentricity * eccentricity);
+    double axis_ratio = coefficients.axis_ratio;
     if (eccentricity >= 0.5) {
         const double half_sine = std::sin(eccentric_anomaly * 0.5);
         const double cosine_defect = 2.0 * half_sine * half_sine;
@@ -127,11 +137,12 @@ OrbitSample sample_orbit(const Orbit& orbit, double parent_mass, double time) {
         axis_ratio = std::sqrt(eccentricity_defect * (1.0 + eccentricity));
     }
     const double scale = mean_motion * orbit.semi_major_axis / radial_factor;
-    return {
-        rotated({orbit.semi_major_axis * along_axis,
-                 orbit.semi_major_axis * axis_ratio * sine}, orbit.argument_of_periapsis),
-        rotated({-scale * sine, scale * axis_ratio * cosine}, orbit.argument_of_periapsis)
+    const auto rotate = [&](double x, double y) {
+        return Vec2{x * coefficients.cosine - y * coefficients.sine,
+                    x * coefficients.sine + y * coefficients.cosine};
     };
+    return {rotate(orbit.semi_major_axis * along_axis, orbit.semi_major_axis * axis_ratio * sine),
+            rotate(-scale * sine, scale * axis_ratio * cosine)};
 }
 
 }
@@ -157,7 +168,7 @@ bool OrbitalMotionSystem::valid_orbit(const Orbit& orbit, double parent_mass) {
         std::isfinite(mean_motion_squared) && mean_motion_squared > 0.0;
 }
 
-std::vector<BodyOrbitStep> OrbitalMotionSystem::build_order(const StarSystem& system) {
+static std::vector<BodyOrbitStep> orbital_order(const auto& system) {
     const auto& bodies = system.celestial_bodies;
     std::unordered_map<std::uint32_t, std::size_t> by_id;
     for (std::size_t i = 0; i < bodies.size(); ++i) {
@@ -177,16 +188,26 @@ std::vector<BodyOrbitStep> OrbitalMotionSystem::build_order(const StarSystem& sy
         } else {
             const auto parent = by_id.find(*bodies[i].parent_body_id);
             if (parent == by_id.end()) throw std::invalid_argument("world: unknown orbital parent");
-            if (!valid_orbit(bodies[i].orbit, bodies[parent->second].mass)) {
+            if (!OrbitalMotionSystem::valid_orbit(bodies[i].orbit, bodies[parent->second].mass)) {
                 throw std::invalid_argument("world: invalid body orbit or parent mass");
             }
             parents[i] = parent->second;
         }
     }
+    for (const auto& region : system.orbital_regions) {
+        const auto parent = by_id.find(region.parent_body_id);
+        if (parent == by_id.end()) throw std::invalid_argument("world: unknown region parent");
+        const auto& center = bodies[parent->second];
+        const bool ring = region.kind == OrbitalRegionKind::PlanetaryRing && center.type == CelestialBodyType::Planet;
+        const bool belt = region.kind == OrbitalRegionKind::AsteroidBelt && center.type == CelestialBodyType::Star;
+        if ((!ring && !belt) || !(region.inner_radius_m > center.radius &&
+            region.outer_radius_m > region.inner_radius_m && std::isfinite(region.outer_radius_m)))
+            throw std::invalid_argument("world: invalid orbital region");
+    }
     for (const auto& beacon : system.navigation_beacons) {
         const auto parent = by_id.find(beacon.parent_body_id);
         if (parent == by_id.end() || bodies[parent->second].mass <= 0 ||
-            !valid_orbit(beacon.orbit, bodies[parent->second].mass) || !std::isfinite(beacon.activation_radius) ||
+            !OrbitalMotionSystem::valid_orbit(beacon.orbit, bodies[parent->second].mass) || !std::isfinite(beacon.activation_radius) ||
             !std::isfinite(beacon.safe_exit_radius) || beacon.safe_exit_radius < 0 ||
             beacon.activation_radius < beacon.safe_exit_radius)
             throw std::invalid_argument("world: invalid beacon orbit or activation radius");
@@ -215,45 +236,61 @@ std::vector<BodyOrbitStep> OrbitalMotionSystem::build_order(const StarSystem& sy
     return work;
 }
 
+std::vector<BodyOrbitStep> OrbitalMotionSystem::build_order(const StarSystem& system) {
+    return orbital_order(system);
+}
+
+std::vector<BodyOrbitStep> OrbitalMotionSystem::build_order(const WorldSystem& system) {
+    auto order = orbital_order(system);
+    // В опубликованной системе элементы орбит постоянны. Для изменяемых описаний
+    // StarSystem расчёт остаётся прямым, без кэширования параметров.
+    for (auto& step : order) {
+        if (!step.parent) continue;
+        step.coefficients = prepare_orbit(system.celestial_bodies[step.body].orbit,
+                                          system.celestial_bodies[*step.parent].mass);
+    }
+    return order;
+}
+
 void OrbitalMotionSystem::update(StarSystem& system, double time, std::span<const BodyOrbitSample> overrides) {
     const auto order = build_order(system);
     update(system, time, overrides, order);
 }
 
-void OrbitalMotionSystem::update(StarSystem& system, double time, std::span<const BodyOrbitSample> overrides,
+static void update_orbits(auto& system, double time, std::span<const BodyOrbitSample> overrides,
     std::span<const BodyOrbitStep> order) {
     auto& bodies = system.celestial_bodies;
-    const auto advance = [&](CelestialBody& body, const CelestialBody* parent) {
+    const auto advance = [&](auto& body, const auto* parent, const OrbitCoefficients& coefficients) {
         body.previous_position = body.body.position;
+        if constexpr (requires { body.previous_angle; }) body.previous_angle = body.body.angle;
+        else body.body.mass = body.mass;
         if (!overrides.empty()) {
             const auto pose = std::ranges::find(overrides, body.id, &BodyOrbitSample::id);
             if (pose != overrides.end()) {
                 body.body.position = pose->position;
                 body.body.velocity = pose->velocity;
-                body.body.mass = body.mass;
                 return;
             }
         }
         if (!body.parent_body_id) {
             body.body.position = {};
             body.body.velocity = {};
-            body.body.mass = body.mass;
         } else if (parent) {
-            const auto sample = sample_orbit(body.orbit, parent->mass, time);
+            const auto sample = sample_orbit(body.orbit, parent->mass, time, &coefficients);
             body.body.position = parent->body.position + sample.position;
             body.body.velocity = parent->body.velocity + sample.velocity;
-            body.body.mass = body.mass;
         }
     };
     for (const auto& step : order) {
         const auto* parent = step.parent ? &bodies[*step.parent] : nullptr;
-        advance(bodies[step.body], parent);
+        advance(bodies[step.body], parent, step.coefficients);
     }
 
-    for (NavigationBeacon& beacon : system.navigation_beacons) {
+    for (auto& beacon : system.navigation_beacons) {
         beacon.previous_position = beacon.body.position;
+        if constexpr (requires { beacon.previous_angle; }) beacon.previous_angle = beacon.body.angle;
 
-        const CelestialBody* parent = find_celestial_body(system, beacon.parent_body_id);
+        const auto* parent = find_celestial_body(std::as_const(system), beacon.parent_body_id);
 
         if (!parent) {
             continue;
@@ -263,6 +300,16 @@ void OrbitalMotionSystem::update(StarSystem& system, double time, std::span<cons
         beacon.body.position = parent->body.position + sample.position;
         beacon.body.velocity = parent->body.velocity + sample.velocity;
     }
+}
+
+void OrbitalMotionSystem::update(StarSystem& system, double time, std::span<const BodyOrbitSample> overrides,
+    std::span<const BodyOrbitStep> order) {
+    update_orbits(system, time, overrides, order);
+}
+
+void OrbitalMotionSystem::update(WorldSystem& system, double time, std::span<const BodyOrbitSample> overrides,
+    std::span<const BodyOrbitStep> order) {
+    update_orbits(system, time, overrides, order);
 }
 
 const CelestialBody* find_celestial_body(

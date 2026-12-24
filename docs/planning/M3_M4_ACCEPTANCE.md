@@ -51,14 +51,13 @@ M5 остаётся отдельным этапом: корабли не пол�
 ## Запуск
 
 ```sh
-cmake -S . -B build-lab -DBUILD_SIMULATOR=ON -DBUILD_SIMULATOR_UI=OFF -DBUILD_TESTING=ON -DSEARCH_BUILD_BENCHMARKS=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build-lab --parallel
-ctest --test-dir build-lab --output-on-failure
-./build-lab/search_lab > search-lab.csv
-./build-lab/search_lab --ids > id-lab.csv
-./build-lab/search_lab --replay search-replay.html
-./build-lab/world_lab > world-lab.csv
-./build-lab/search_route_benchmark > heap-reference.csv
+cmake -P build.cmake headless
+cmake -P build.cmake bench
+./build/linux/bench/search_lab > search-lab.csv
+./build/linux/bench/search_lab --ids > id-lab.csv
+./build/linux/bench/search_lab --replay search-replay.html
+./build/linux/bench/world_lab > world-lab.csv
+./build/linux/bench/search_route_benchmark > heap-reference.csv
 ```
 
 С SFML: `space_sim --world-demo data/m4_catalog.csv` проверяет обычное

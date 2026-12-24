@@ -40,6 +40,8 @@ set(allowed_external_identifiers
     setString
     setTitle
     setKeyRepeatEnabled
+    saveToFile
+    setVisible
     setVerticalSyncEnabled
     setView
     # Стандартный метод numeric_limits.

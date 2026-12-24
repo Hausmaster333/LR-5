@@ -1,6 +1,7 @@
 #pragma once
 
 #include "travel/model.hpp"
+#include "sim/physics/vec2.hpp"
 #include "worldgen/warp_types.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +18,13 @@ enum class RouteCostMode {
     EarliestArrival
 };
 
+struct Expedition {
+    std::uint32_t source;
+    std::uint32_t destination;
+    Vec2 exit;
+    worldgen::FreeWarpProfile profile;
+};
+
 struct Route {
     bool success{false};
     std::string error;
@@ -30,6 +38,7 @@ struct Route {
     std::uint64_t graph_revision{};
     std::vector<std::optional<worldgen::FreeWarpLeg>> implicit_legs;
     std::optional<worldgen::HybridProfile> hybrid_profile;
+    std::optional<Expedition> expedition{};
 
     const worldgen::FreeWarpLeg* implicit_at(std::size_t i) const {
         return i < implicit_legs.size() && implicit_legs[i] ? &*implicit_legs[i] : nullptr;

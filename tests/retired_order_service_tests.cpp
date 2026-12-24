@@ -17,8 +17,10 @@ void finish_service_and_dispatch(bool delivered) {
     auto &world = f.world;
     const auto id = f.add(0);
     auto &courier = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
-    courier.engines = world.active_spacecraft().engines;
-    courier.cargo_capacity_lots = 2;
+    std::vector<sim::Engine> service_engines = world.active_spacecraft().engines;
+    for (auto& engine : service_engines) engine.specific_impulse = 1.0e6;
+    sim::WorldGeometryFixture::equip_engines(world, id, std::move(service_engines));
+    sim::WorldGeometryFixture::set_cargo_capacity_for_setup(world, courier.id, 2);
     world.set_ship_faction(id, 1);
     sim::AgentSimulation controller(world);
     controller.configure_strategy(1);
@@ -48,7 +50,7 @@ void finish_service_and_dispatch(bool delivered) {
     // Подготовка аварии: к моменту падения запаса борт уже выровнял
     // скорость у своей навигационной точки, а не пытается тормозить на резерве.
     courier.body.velocity = world.find_beacon(delivered ? destination : start)->body.velocity;
-    courier.fuel_mass = 10;
+    courier.set_fuel(10);
     const auto stock = controller.depots().at(start).stock;
     const auto unavailable = controller.submit_delivery(id, service_beacon, start, 1);
     for (unsigned i = 0; i < 12; ++i)
@@ -62,7 +64,7 @@ void finish_service_and_dispatch(bool delivered) {
     sim::WorldGeometryFixture::set_beacon_exit_radius(world, service_beacon, 350);
     const double sign = delivered ? -1.0 : 1.0;
     station.current_system_id = f.systems[1].system_id;
-    station.orbit_parent_body_id = beacon.parent_body_id;
+    sim::WorldGeometryFixture::set_station_orbit_parent(world, station.id, beacon.parent_body_id);
     station.body.position = station.previous_position = beacon.body.position + sim::Vec2{sign * 630, 0};
     station.body.velocity = beacon.body.velocity;
     station.body.angle = station.body.angular_velocity = 0;
@@ -78,22 +80,26 @@ void finish_service_and_dispatch(bool delivered) {
     port.occupied_ship.reset();
     station.ports = {port};
     constexpr std::uint64_t fuel_stock = 400;
-    constexpr double refuelled = 10 + fuel_stock;
     require(controller.add_service({station.id, service_beacon, fuel_stock, 0}), "F2 actual service registered");
     bool flew = false;
-    for (unsigned i = 0; i < 12000 && courier.fuel_mass < refuelled; ++i) {
+    std::optional<double> fuel_before_service;
+    for (unsigned i = 0; i < 12000 && !fuel_before_service; ++i) {
+        const auto previous_fuel = courier.fuel_mass;
         step();
-        flew = flew || courier.warp_drive.state == sim::WarpState::Transit;
+        if (courier.fuel_mass > previous_fuel) fuel_before_service = previous_fuel;
+        flew = flew || courier.warp_drive.execution.state == sim::WarpState::Transit;
     }
-    if (!courier.docked() || courier.fuel_mass != refuelled)
+    if (!courier.docked() || !fuel_before_service)
         std::cerr << "F2 fixture delivered=" << delivered << " fuel=" << courier.fuel_mass
                   << " pos delta=" << (courier.body.position - station.body.position).length()
                   << " tick=" << world.tick() << " flew=" << flew << " scene=" << courier.current_system_id
                   << " port=" << station.current_system_id << '\n';
-    require(flew && courier.docked() && courier.fuel_mass == refuelled &&
+    require(flew && courier.docked() && fuel_before_service && *fuel_before_service > 0 && *fuel_before_service < 10 &&
+                courier.fuel_mass == *fuel_before_service + fuel_stock &&
                 controller.delivery_order(old)->status == final_old && controller.depots().at(start).stock == stock &&
                 controller.depots().at(start).reserved_in == 0,
             "F2 physical berth and one refuel without reviving prior freight");
+    const auto refuelled = courier.fuel_mass;
     for (unsigned i = 0; i < 100; ++i)
         step();
     require(courier.fuel_mass == refuelled && controller.can_dispatch(id), "F2 service releases ship and cannot debit twice");
