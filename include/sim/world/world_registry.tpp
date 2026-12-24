@@ -146,7 +146,7 @@ void ObjectCollection<Description, View>::index(WorldRegistry& owner, ecs::Entit
 }
 
 template <class Description, template <bool> class View>
-void ObjectCollection<Description, View>::insert(WorldRegistry& owner, Description object) {
+void ObjectCollection<Description, View>::insert(WorldRegistry& owner, Description object) requires requires { object.id; } {
     const auto entity = owner.create(object.id);
     try {
         insert_registered(owner, entity, std::move(object));
@@ -157,7 +157,7 @@ void ObjectCollection<Description, View>::insert(WorldRegistry& owner, Descripti
 }
 
 template <class Description, template <bool> class View>
-void ObjectCollection<Description, View>::insert_registered(WorldRegistry& owner, ecs::Entity entity, Description object) {
+void ObjectCollection<Description, View>::insert_registered(WorldRegistry& owner, ecs::Entity entity, Description object) requires requires { object.id; } {
     publish(owner, entity, std::move(object));
     index(owner, entity);
 }

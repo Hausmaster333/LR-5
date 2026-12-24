@@ -187,12 +187,9 @@ void independent_orders_and_competition() {
     Flight flight;
     const auto* anchor = flight.world.find_beacon(flight.route.source);
     const auto* system = flight.world.find_star_system_for_beacon(flight.route.source);
-    const auto engines = flight.world.find_spacecraft(flight.route.ship)->engines;
-    const auto second = flight.world.add_civilian_coaster(system->id, anchor->orbit.semi_major_axis,
-        std::atan2(anchor->body.position.y, anchor->body.position.x) + 1e-4);
-    auto* carrier = sim::WorldGeometryFixture::find_ship_for_setup(flight.world, second);
-    sim::WorldGeometryFixture::set_cargo_capacity_for_setup(flight.world, carrier->id, 8);
-    sim::WorldGeometryFixture::equip_engines(flight.world, second, engines);
+    const auto second = flight.world.spawn_model(scenarios::circular_placement(flight.world,
+        *flight.world.model_of(flight.route.ship), system->id, anchor->orbit.semi_major_axis,
+        std::atan2(anchor->body.position.y, anchor->body.position.x) + 1e-4));
     flight.world.set_ship_faction(second,1);
     const auto first = flight.controller.submit_delivery(flight.route.ship,flight.route.source,
         flight.route.target,8);

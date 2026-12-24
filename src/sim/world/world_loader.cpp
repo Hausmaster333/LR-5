@@ -5,8 +5,6 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
-#include <string_view>
-#include <type_traits>
 #include <utility>
 
 namespace sim {
@@ -21,168 +19,9 @@ bool positive(double value) {
     return std::isfinite(value) && value > 0.0;
 }
 
-void require_ship_field(const Spacecraft& ship, bool valid, std::string_view field) {
-    if (!valid) throw std::invalid_argument("world: spacecraft " + std::to_string(ship.id)
-        + " invalid " + std::string(field));
 }
 
-void validate_weapons(const Spacecraft& ship) {
-    const auto validate_missile = [&](const MissileSpecification& missile, int ammo,
-                                      std::string_view name) {
-        const auto require = [&](bool ok, const char* field) {
-            if (!ok) require_ship_field(ship, false, std::string(name) + "." + field);
-        };
-        const auto quantity = [&](double value) {
-            return ammo > 0 ? positive(value) : travel::valid_quantity(value);
-        };
-        require(quantity(missile.wet_mass), "wet_mass");
-        require(travel::valid_quantity(missile.fuel_mass) &&
-            (missile.wet_mass == 0.0 ? missile.fuel_mass == 0.0 :
-                missile.fuel_mass < missile.wet_mass), "fuel_mass");
-        require(quantity(missile.maximum_thrust), "maximum_thrust");
-        require(quantity(missile.specific_impulse), "specific_impulse");
-        require(quantity(missile.collision_radius), "collision_radius");
-        require(quantity(missile.lifetime), "lifetime");
-        require(travel::valid_quantity(missile.seeker_range), "seeker_range");
-        require(travel::valid_quantity(missile.turn_rate), "turn_rate");
-        if (ammo == 0) return;
-        const double dry_mass = missile.dry_mass();
-        const double full_mass = dry_mass + missile.fuel_mass;
-        require(positive(full_mass), "mass");
-        require(positive(0.5 * full_mass * missile.collision_radius * missile.collision_radius),
-            "inertia");
-        const double exhaust_speed = missile.specific_impulse * constants::standard_gravity;
-        require(positive(exhaust_speed) && positive(missile.maximum_thrust / exhaust_speed),
-            "mass_flow");
-        require(positive(missile.maximum_thrust / dry_mass), "maximum_acceleration");
-    };
-    validate_missile(ship.standard_missile, ship.standard_ammo, "standard_missile");
-    validate_missile(ship.homing_missile, ship.homing_ammo, "homing_missile");
-
-    const auto& railgun = ship.railgun;
-    const bool armed = ship.railgun_ammo > 0;
-    const auto quantity = [&](double value) {
-        return armed ? positive(value) : travel::valid_quantity(value);
-    };
-    require_ship_field(ship, quantity(railgun.projectile_mass), "railgun.projectile_mass");
-    require_ship_field(ship, quantity(railgun.projectile_radius), "railgun.projectile_radius");
-    require_ship_field(ship, quantity(railgun.muzzle_velocity) &&
-        std::isfinite(railgun.muzzle_velocity * railgun.muzzle_velocity), "railgun.muzzle_velocity");
-    require_ship_field(ship, quantity(railgun.projectile_lifetime), "railgun.projectile_lifetime");
-    require_ship_field(ship, travel::valid_quantity(railgun.reload_time), "railgun.reload_time");
-    if (armed) {
-        require_ship_field(ship, positive(0.5 * railgun.projectile_mass *
-            railgun.projectile_radius * railgun.projectile_radius), "railgun.projectile_inertia");
-        require_ship_field(ship, positive(railgun.projectile_mass * railgun.muzzle_velocity),
-            "railgun.recoil");
-    }
-
-    for (std::size_t index = 0; index < ship.turrets.size(); ++index) {
-        const auto& turret = ship.turrets[index];
-        const auto require = [&](bool ok, const char* field) {
-            if (!ok) require_ship_field(ship, false,
-                "turrets[" + std::to_string(index) + "]." + field);
-        };
-        require(finite_vector(turret.local_position), "local_position");
-        require(std::isfinite(turret.local_angle), "local_angle");
-        require(std::isfinite(turret.desired_local_angle), "desired_local_angle");
-        require(std::isfinite(turret.desired_local_angle - turret.local_angle), "angle_difference");
-        require(travel::valid_quantity(turret.maximum_turn_rate), "maximum_turn_rate");
-        require(travel::valid_quantity(turret.aim_error) && turret.aim_error <= constants::pi,
-            "aim_error");
-        require(!turret.has_firing_solution, "has_firing_solution");
-        require(turret.reload_timer == 0.0, "reload_timer");
-        require(turret.muzzle_flash_timer == 0.0, "muzzle_flash_timer");
-    }
-}
-
-void validate_ship_configuration(const Spacecraft& ship) {
-    const auto require = [&](bool ok, const char* field) { require_ship_field(ship, ok, field); };
-    require(positive(ship.length), "length");
-    require(positive(ship.width), "width");
-    require(positive(ship.dry_mass), "dry_mass");
-    require(positive(ship.bounding_radius), "bounding_radius");
-    require(positive(ship.maximum_hit_points), "maximum_hit_points");
-    require(positive(ship.impact_energy_per_hit_point), "impact_energy_per_hit_point");
-    require(travel::valid_quantity(ship.hit_points) && ship.hit_points <= ship.maximum_hit_points,
-        "hit_points");
-    require(travel::valid_quantity(ship.maximum_fuel_mass), "maximum_fuel_mass");
-    require(travel::valid_quantity(ship.fuel_mass) && ship.fuel_mass <= ship.maximum_fuel_mass,
-        "fuel_mass");
-    require(travel::valid_quantity(ship.warp_energy_j), "warp_energy_j");
-    require(travel::valid_quantity(ship.radar_range), "radar_range");
-    require(travel::valid_quantity(ship.target_acquisition_range), "target_acquisition_range");
-    for (std::size_t index = 0; index < ship.colliders.size(); ++index) {
-        const auto& collider = ship.colliders[index];
-        if (!finite_vector(collider.local_center)) require_ship_field(ship, false,
-            "colliders[" + std::to_string(index) + "].local_center");
-        if (!positive(collider.radius)) require_ship_field(ship, false,
-            "colliders[" + std::to_string(index) + "].radius");
-    }
-}
-
-// Стартовый профиль не содержит событий и резервов незавершённого рейса.
-void validate_starting_flight(const Spacecraft& ship) {
-    const auto& warp = ship.warp_drive;
-    const auto reject = [&](const char* field) {
-        throw std::invalid_argument("world: spacecraft " + std::to_string(ship.id) + " invalid starting " + field);
-    };
-    if (warp.state != WarpState::Idle) {
-        reject("warp state");
-    }
-    const auto& route = warp.route;
-    if (warp.issue != WarpIssue::None || warp.state_timer != 0.0 || warp.phase_ticks != 0 ||
-        warp.transit_ticks != 0 || warp.admitted_tick != 0 || warp.transit_id != 0 ||
-        warp.current_route_index != 0 ||
-        route.success || !route.error.empty() || !route.node_ids.empty() || !route.beacon_ids.empty() ||
-        !route.legs.empty() || !route.implicit_legs.empty() || route.hybrid_profile || route.expedition ||
-        route.total_estimated_time != 0.0 || route.total_risk != 0.0 || route.total_cost != 0.0 ||
-        route.graph_revision != 0) {
-        reject("warp progress");
-    }
-    for (double duration : {warp.preparation_duration, warp.opening_duration, warp.transit_duration,
-                            warp.exit_duration, warp.cooldown_duration}) {
-        if (duration != 0.0 && !travel::duration_ticks(duration)) {
-            reject("warp duration");
-        }
-    }
-    if (ship.next_missile_hatch < 0 || (ship.next_missile_hatch != 0 && static_cast<std::size_t>(ship.next_missile_hatch) >= ship.launchers.size()) ||
-        (ship.turrets.empty() ? ship.next_turret != 0 : ship.next_turret >= ship.turrets.size()) ||
-        ship.standard_ammo < 0 || ship.homing_ammo < 0 || ship.railgun_ammo < 0 ||
-        ship.weapon_cooldown != 0.0) reject("game inventory state");
-    if (ship.docking_assist || ship.selected_target || ship.body.accumulated_force.x != 0.0 ||
-        ship.body.accumulated_force.y != 0.0 || ship.body.accumulated_torque != 0.0 ||
-        std::ranges::any_of(ship.engines, [](const Engine& engine) {
-            return engine.active || engine.reversing || engine.actual_thrust != 0.0;
-        })) {
-        reject("transient flight state");
-    }
-}
-
-}
-
-void Simulation::validate_passive_engines(const Spacecraft& ship) {
-    for (std::size_t index = 0; index < ship.engines.size(); ++index) {
-        const auto& engine = ship.engines[index];
-        const auto require = [&](bool ok, const char* field) {
-            if (!ok) throw std::invalid_argument("world: spacecraft " + std::to_string(ship.id)
-                + " engine " + std::to_string(index) + " invalid " + field);
-        };
-        require(finite_vector(engine.local_position), "local_position");
-        require(travel::valid_quantity(engine.maximum_thrust), "maximum_thrust");
-        require(travel::valid_quantity(engine.specific_impulse) &&
-            (engine.maximum_thrust == 0.0 || engine.specific_impulse > 0.0) &&
-            std::isfinite(engine.mass_flow_at_full_thrust()), "specific_impulse");
-        require(travel::valid_quantity(engine.maximum_gimbal) && std::isfinite(engine.gimbal_angle) &&
-            std::abs(engine.gimbal_angle) <= engine.maximum_gimbal, "gimbal");
-        require(travel::valid_quantity(engine.reverse_thrust_factor) &&
-            engine.reverse_thrust_factor <= 1.0, "reverse_thrust_factor");
-        require(!engine.active && !engine.reversing && engine.actual_thrust == 0.0, "passive state");
-    }
-}
-
-template <class Ship>
-void Simulation::validate_spacecraft_pose(const Ship& ship) {
+void Simulation::validate_spacecraft_pose(const SpacecraftRead& ship) {
     const auto require = [&](bool ok, const char* field) {
         if (!ok) throw std::invalid_argument("world: spacecraft " + std::to_string(ship.id)
             + " invalid " + field);
@@ -215,8 +54,6 @@ void Simulation::publish_session(Simulation& candidate) {
     static_cast<WorldState&>(*this) = std::move(static_cast<WorldState&>(candidate));
 }
 
-template void Simulation::validate_spacecraft_pose(const Spacecraft&);
-
 void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed) {
     seed_value = seed;
     random_generator.seed(seed);
@@ -224,20 +61,6 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
     world_lookup = build_world_lookup(universe_state);
     register_gates(route_graph());
     if (definition.catalog) prototype_catalog = definition.catalog->snapshot();
-    for (const auto& station : definition.stations) {
-        if (!travel::valid_quantity(station.stationkeeping_fuel_mass)) {
-            throw std::invalid_argument("world: invalid station fuel");
-        }
-        const auto model = define_station_model(*prototype_catalog, station);
-        publish_model(*prototype_catalog, ModelPlacement{model, station.id, station.current_system_id,
-            station.body.position, station.body.velocity, station.body.angle, station.body.angular_velocity,
-            station.stationkeeping_fuel_mass, StationPlacement{station.orbit_parent_body_id, station.target_orbit,
-                station.stationkeeping_enabled}});
-        auto instance = write_station(station.id);
-        for (std::size_t index = 0; index < station.ports.size(); ++index) {
-            instance->ports[index].occupied_ship = station.ports[index].occupied_ship;
-        }
-    }
     for (auto& rock : definition.asteroids) asteroid_list.insert(world_entities(), std::move(rock));
     std::uint32_t largest = 0;
     const auto account = [&](auto id) { largest = std::max(largest, id); };
@@ -256,39 +79,6 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
     }
     for (const auto& station : std::as_const(station_list)) account(station.id);
     for (const auto& rock : asteroid_list) account(rock.id);
-    for (auto& ship : definition.spacecraft) {
-        validate_starting_flight(ship);
-        validate_passive_engines(ship);
-        validate_ship_configuration(ship);
-        validate_weapons(ship);
-        const double starting_fuel = ship.fuel_mass;
-        ship.fuel_mass = ship.maximum_fuel_mass;
-        require_ship_field(ship, positive(ship.total_mass()), "body.mass at maximum_fuel_mass");
-        require_ship_field(ship, positive(ship.moment_of_inertia()), "body.inertia at maximum_fuel_mass");
-        ship.fuel_mass = starting_fuel;
-        ship.update_mass_properties();
-        validate_spacecraft_pose(ship);
-        account(ship.id);
-        if (ship.docking) {
-            const auto* station = find_docking_host(ship.docking->station_id);
-            if (!station || ship.current_system_id != station->current_system_id)
-                throw std::invalid_argument("world: spacecraft docking reference is not in system");
-        }
-        const auto model = define_spacecraft_model(*prototype_catalog, ship);
-        publish_model(*prototype_catalog, ModelPlacement{model, ship.id, ship.current_system_id,
-            ship.body.position, ship.body.velocity, ship.body.angle, ship.body.angular_velocity,
-            ship.fuel_mass, {}, {}, ship.hit_points});
-        auto writable = write_spacecraft(ship.id);
-        auto& instance = *writable;
-        if (ship.docking) instance.docking = *ship.docking;
-        for (std::size_t index = 0; index < ship.engines.size(); ++index) {
-            instance.engines[index].gimbal_angle = ship.engines[index].gimbal_angle;
-            instance.engine_work |= ship.engines[index].gimbal_angle != 0;
-        }
-        for (std::size_t index = 0; index < ship.turrets.size(); ++index) {
-            instance.turrets[index].apply_aim(ship.turrets[index]);
-        }
-    }
     for (const auto& placement : definition.models) {
         if (!placement.id || placement.id == std::numeric_limits<std::uint32_t>::max()) {
             throw std::invalid_argument("world: invalid model instance ID");
@@ -322,16 +112,6 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
     }
     validate_world();
     if (!definition.initial_docking.empty()) {
-        // У профиля один источник занятости порта, не две конкурирующие записи.
-        const bool legacy_docking = std::ranges::any_of(std::as_const(spacecraft_list), &SpacecraftRead::docked) ||
-            std::ranges::any_of(std::as_const(station_list), [](const OrbitalStationRead& station) {
-                return std::ranges::any_of(station.ports, [](const DockingPort& port) {
-                    return port.occupied_ship.has_value();
-                });
-            });
-        if (legacy_docking) {
-            throw std::invalid_argument("world: canonical and legacy docking placements cannot be mixed");
-        }
         for (const auto& placement : definition.initial_docking) {
             const auto context = [&] {
                 return "world: spacecraft " + std::to_string(placement.ship) + " station "
@@ -356,29 +136,8 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
         }
     }
     for (const auto& station : std::as_const(station_list)) {
-        const auto finite_positive = [](double value) { return std::isfinite(value) && value > 0.0; };
-        if (!finite_positive(station.dry_mass) || !finite_positive(station.base_mass()) ||
-            !std::isfinite(station.stationkeeping_fuel_mass) || station.stationkeeping_fuel_mass < 0.0 ||
-            !finite_positive(station.width) || !finite_positive(station.height) ||
-            !std::isfinite(station.shield_radius) || station.shield_radius < 0.0 ||
-            !finite_vector(station.body.position) || !finite_vector(station.body.velocity) ||
-            !finite_vector(station.center_of_mass_offset) || !std::isfinite(station.body.angle) ||
-            !std::isfinite(station.body.angular_velocity) ||
-            std::ranges::any_of(station.colliders, [&](const StationCollider& collider) {
-                return !finite_vector(collider.local_center) || !finite_positive(collider.radius);
-            })) {
-            throw std::invalid_argument("world: station " + std::to_string(station.id) + " invalid geometry");
-        }
-        std::set<std::size_t> ports;
+        // Параметры корпуса и портов проверены при публикации. Здесь уже известны обе стороны стыковки.
         for (const auto& port : station.ports) {
-            if (!ports.insert(port.id).second) throw std::invalid_argument("world: station "
-                + std::to_string(station.id) + " duplicate port ID " + std::to_string(port.id));
-            if (!finite_vector(port.local_position) || !finite_vector(port.outward_normal) ||
-                !finite_positive(port.outward_normal.length_squared()) ||
-                !finite_positive(port.maximum_ship_length) || !finite_positive(port.corridor_half_width) ||
-                !finite_positive(port.corridor_length)) {
-                throw std::invalid_argument("world: station " + std::to_string(station.id) + " invalid port geometry");
-            }
             if (!port.occupied_ship) continue;
             const auto* ship = find_spacecraft(*port.occupied_ship);
             if (!ship || ship->current_system_id != station.current_system_id ||

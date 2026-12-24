@@ -49,7 +49,8 @@ int main() {
     require(indexed.request_control(first, agents::Controller::Agent), "return handoff");
     step(aggregate, indexed);
     require(aggregate.coasting(first), "safe isolated coast resumes");
-    const auto collision_candidate = aggregate.add_civilian_coaster(scene, 2.5e9, 1.0);
+    const auto model = *aggregate.model_of(first);
+    const auto collision_candidate = aggregate.spawn_model(scenarios::circular_placement(aggregate, model, scene, 2.5e9, 1.0));
     step(aggregate, indexed);
     require(!aggregate.coasting(first) && !aggregate.coasting(collision_candidate),
             "second local body promotes both before any interaction");
@@ -71,7 +72,7 @@ int main() {
     require(!aggregate.coasting(radial), "actual radial motion uses detailed fallback");
     const auto size = aggregate.spacecrafts().size();
     try {
-        aggregate.add_civilian_coaster(scene, 0, 0);
+        aggregate.spawn_model(scenarios::circular_placement(aggregate, model, scene, 0, 0));
         require(false, "radius validation");
     } catch (const std::invalid_argument&) {
         require(aggregate.spacecrafts().size() == size && aggregate.find_spacecraft(collision_candidate),

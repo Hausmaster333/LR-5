@@ -72,10 +72,11 @@ void Simulation::update_spacecrafts(double time_step, const ControlState& contro
             gravity.free_flight(motion, mass, previous, local->system);
         } else {
             gravity.flush();
+            const auto* warp = world.try_get<WarpExecution>(entity);
             Maneuver ship{
                 identity.id, {location, world}, body, previous.position, world.get<Health>(entity),
                 world.get<Hull>(entity), world.get<AssemblyMass>(entity), world.get<AssemblyResources>(entity).totals.fuel,
-                {world, entity}, world.get<WarpExecution>(entity).state, control.docking_assist,
+                {world, entity}, warp ? warp->state : WarpState::Idle, control.docking_assist,
                 {world, equipment.engines}, equipment.engine_work
             };
             update_spacecraft(ship, time_step, controls);

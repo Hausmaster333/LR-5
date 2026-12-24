@@ -9,10 +9,10 @@
 #include <algorithm>
 
 struct GateFixture {
-    sim::Simulation world = scenarios::make_lr5_simulation(871);
+    sim::Simulation world;
     std::vector<sim::Simulation::GeneratedSystemRef> systems;
 
-    GateFixture() {
+    explicit GateFixture(sim::WorldDefinition scene = scenarios::make_lr5()) : world(std::move(scene), 871) {
         sim::WorldGeometryFixture::clear_asteroids(world);
         worldgen::World catalog;
         catalog.seed = 871;
@@ -23,7 +23,8 @@ struct GateFixture {
     }
 
     std::uint32_t add(std::size_t scope, double phase = 0.0) {
-        return world.add_civilian_coaster(systems.at(scope).system_id, 2.5e9, phase);
+        return world.spawn_model(scenarios::circular_placement(world,
+            scenarios::civilian_design(world, scenarios::CivilianModelRole::Coaster), systems.at(scope).system_id, 2.5e9, phase));
     }
 
     sim::Route route(std::uint32_t ship, std::size_t from, std::size_t to) {

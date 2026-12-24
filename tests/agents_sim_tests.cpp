@@ -1,3 +1,4 @@
+#include "model_fixture.hpp"
 #include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include <sim/agents/agent_simulation.hpp>
@@ -164,7 +165,7 @@ void service_or_safe_wait() {
 }
 
 void station_repair_and_queue() {
-    auto world = scenarios::make_lr5_simulation(871);
+    sim::Simulation world(model_fixture::service_scene(scenarios::make_lr5(), scenarios::lr5_scout_ship, 1e8, 0), 871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     auto& first = sim::WorldGeometryFixture::active_ship_for_setup(world);
     require(first.docking.has_value(), "station fixture starts docked");
@@ -198,9 +199,6 @@ void station_repair_and_queue() {
     };
     place(first, 270.0, 0.0);
     place(*second, 390.0, 120.0);
-    std::vector<sim::Engine> service_engines = second->engines;
-    for (auto& engine : service_engines) engine.specific_impulse = 1.0e8;
-    sim::WorldGeometryFixture::equip_engines(world, second->id, std::move(service_engines));
     first.hit_points = first.maximum_hit_points * 0.1;
     second->set_fuel(10.0);
     const auto first_id = first.id;

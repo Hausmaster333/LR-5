@@ -113,17 +113,62 @@
 
 ### Реализация и границы
 
-`Hull` и `CollisionShape` являются независимыми определениями. Размер и имя описывают корпус, физическую массу задаёт `MassDefinition`. Общий радиус широкого поиска покрывает все круги. Классификация `Classification` остаётся в каталоге. Профиль отрисовки задаёт `Appearance`. При его отсутствии управляемый объект получает стиль `Unclassified`. Поле `spacecraft_class` остаётся у описания сцены и представления UI. Код механики не ветвится по этому полю. В `Hull` нет ни класса, ни дублирующей сухой массы.
+`Hull` и `CollisionShape` являются независимыми определениями. Размер и имя описывают корпус, физическую массу задаёт `MassDefinition`. Общий радиус широкого поиска покрывает все круги. Классификация `Classification` остаётся в каталоге. Профиль отрисовки задаёт `Appearance`. При его отсутствии управляемый объект получает стиль `Unclassified`. Представление UI читает `spacecraft_class` из `Appearance`. Код механики не ветвится по этому полю. В `Hull` нет ни класса, ни дублирующей сухой массы.
 
 ```cpp
 auto draft = catalog.create("courier");
 draft.emplace<Hull>("Courier", 30.0, 12.0, 17.0);
+draft.emplace<FlightControlDefinition>();
 draft.emplace<MassDefinition>(10000.0, Vec2{}, 870000.0);
 draft.emplace<HealthDefinition>(100.0, 3000000.0);
 auto courier = catalog.publish(std::move(draft));
 ```
 
-Этот минимальный корпус движется по инерции и под действием гравитации. Для тяги, приёма клиентов и стрельбы требуются соответствующие установки и определения.
+Этот аппарат доступен для выбора пилотом. Пока у него нет тяги, он движется по инерции и под действием гравитации. Если убрать `FlightControlDefinition`, тот же корпус получит `BallisticMotion` и исчезнет из списка пилотов. Для орбитального управления задают `OrbitControlDefinition`. Совмещение двух видов управления отклоняется при публикации.
+
+### Собственная серия и размещение
+
+В [конструкциях Frontier](../../src/sim/models/frontier_models.cpp) собран комплект для генератора. Можно подготовить свой комплект до создания сессии. Например, добавим второй бак, заменим грузовой отсек и двигатель у серийного транспорта. Модели пилота и депо останутся прежними.
+
+```cpp
+// sim/models/construction.hpp и sim/world/frontier.hpp, пространство имён sim
+auto designs = frontier_models(8, true);
+auto catalog = designs.catalog->snapshot();
+auto variant = catalog->clone(designs.carrier, "Heavy carrier");
+auto layout = *catalog->try_get<MountPoints>(designs.carrier);
+layout.slots.push_back(socket("reserve", MountKind::Tank, {-3, 0}));
+variant.replace<MountPoints>(std::move(layout));
+variant.mount("reserve", publish_module(*catalog, "Reserve", MountKind::Tank,
+                                        FuelDefinition{6000}));
+
+variant.unmount("main");
+auto engine = publish_module(*catalog, "Main", MountKind::Engine,
+    EngineSpecification{"Main", EngineRole::Main, 3e6, 3000, 0, true, 0.30},
+    {Connection::Fuel});
+variant.mount("main", engine);
+
+variant.unmount("bay");
+auto bay = publish_module(*catalog, "Large hold", MountKind::Cargo,
+                          CargoDefinition{24, 50.0});
+variant.mount("bay", bay);
+designs.carrier = catalog->publish(std::move(variant));
+designs.catalog = catalog;
+
+UniversePlan plan;
+plan.seed = 123;
+plan.galaxies.push_back({1, "Local", {}, {GalaxyShape::Disk, 1000, 1}, 0, 8});
+SettlementPlan settings;
+settings.models = designs;
+settings.pilot = true;
+settings.fleet = 4;
+Frontier game(plan, settings);  // plan задаёт системы и начальные условия
+```
+
+`SettlementPlan::cargo_capacity` задаёт вместимость штатного комплекта. При переданном `models` генератор суммирует отсеки перевозчика, включая вложенные, и берёт времена установленного привода. Для связи нескольких поселений нужен привод. Пилот занимает одно место во флоте. Его корабль не определяет расчёт рейса грузовика.
+
+В собственном сценарии задайте `scene.catalog` и добавьте `ModelPlacement` в `scene.models`. Загрузчику нужен явный свободный ID. Во время игры `world.spawn_model({model, 0, system, position, velocity, 0, 0, {}})` выдаст номер автоматически и использует опубликованный до старта сессии чертёж. Точка размещения задаёт центр масс. Начальную стыковку задают отдельно в `scene.initial_docking`. Задачи ИИ назначаются экземпляру после создания.
+
+Для установки с известными собственными габаритами и массой задают `ModuleDefinition` и `MassDefinition` в черновике модуля. Короткая функция `publish_module` предназначена для установок без этих данных. Ограничение массы требует известной загруженной массы всей установки. `publish_armed` переиспользует совпадающие серии и при ошибке публикации корня откатывает созданные для него серии и баки.
 
 `DockingPorts` разрешает приём клиентов на управляемом носителе. Орбитальную коррекцию задаёт `OrbitControlDefinition`. Объект с портами, управлением движением и обслуживанием представлен в списке управляемых объектов и доступен через `find_docking_host` для стыковки. `find_station` и `stations()` показывают только орбитальные объекты. Наличие представления носителя само по себе не гарантирует свободный совместимый порт. Один и тот же номер нельзя учитывать дважды. Перенос пристыкованных клиентов в варп и вложенные стыковки пока запрещены. Вложенное крепление оборудования поддерживается независимо от стыковки.
 

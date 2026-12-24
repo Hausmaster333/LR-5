@@ -63,6 +63,7 @@ MassDefinition MassMoments::properties() const {
 
 void PrototypeCatalog::validate(ecs::Entity key) {
     auto& record = data.get<Record>(key);
+    const bool controlled = data.has<Field<FlightControlDefinition>>(key);
     const auto* station = data.try_get<Field<OrbitControlDefinition>>(key);
     const auto* missile = data.try_get<Field<MissileSeries>>(key);
     const auto* projectile = data.try_get<Field<ProjectileSeries>>(key);
@@ -71,7 +72,8 @@ void PrototypeCatalog::validate(ecs::Entity key) {
     const auto* geometry = data.try_get<Field<CollisionShape>>(key);
     const auto* ports_definition = data.try_get<Field<DockingPorts>>(key);
     const auto roles = (frame != nullptr) + (missile != nullptr) + (projectile != nullptr);
-    if (roles > 1 || (roles && mount_definition) || ((ports_definition || station) && !frame)) {
+    if (roles > 1 || (roles && mount_definition) || ((station || controlled) && !frame) || (station && controlled)
+        || (ports_definition && !station && !controlled)) {
         throw std::invalid_argument("conflicting model definitions");
     }
     auto* flight = frame ? &frame->value : nullptr;
@@ -96,7 +98,7 @@ void PrototypeCatalog::validate(ecs::Entity key) {
         }
     }
     if (flight && (!positive(flight->length) || !positive(flight->width) || !positive(flight->bounding_radius)
-        || (!station && !data.has<Field<HealthDefinition>>(key)))) throw std::invalid_argument("invalid spacecraft model");
+        || (controlled && !data.has<Field<HealthDefinition>>(key)))) throw std::invalid_argument("invalid spacecraft model");
     if (shape) {
         for (const auto& circle : shape->colliders) {
             const double extent = circle.local_center.length() + circle.radius;
@@ -121,7 +123,10 @@ void PrototypeCatalog::validate(ecs::Entity key) {
     }
     if (missile) {
         const auto& spec = missile->value.specification;
-        if (!positive(spec.dry_mass()) || !travel::valid_quantity(spec.fuel_mass)
+        const double exhaust = spec.specific_impulse * constants::standard_gravity;
+        if (!positive(spec.dry_mass()) || !positive(spec.wet_mass) || !positive(exhaust)
+            || !positive(spec.maximum_thrust / exhaust) || !positive(spec.maximum_thrust / spec.dry_mass())
+            || !positive(0.5 * spec.wet_mass * spec.collision_radius * spec.collision_radius) || !travel::valid_quantity(spec.fuel_mass)
             || !positive(spec.collision_radius) || !positive(spec.maximum_thrust)
             || !positive(spec.specific_impulse) || !positive(spec.lifetime)
             || !travel::valid_quantity(spec.seeker_range) || !travel::valid_quantity(spec.turn_rate)) {
@@ -165,7 +170,8 @@ void PrototypeCatalog::validate(ecs::Entity key) {
         const auto& spec = *engine->value;
         if (!std::isfinite(spec.maximum_thrust) || spec.maximum_thrust < 0
             || !std::isfinite(spec.specific_impulse) || spec.specific_impulse < 0
-            || (spec.maximum_thrust > 0 && spec.specific_impulse == 0)
+            || (spec.maximum_thrust > 0 && (!positive(spec.specific_impulse * constants::standard_gravity)
+                || !positive(spec.maximum_thrust / (spec.specific_impulse * constants::standard_gravity))))
             || !std::isfinite(spec.maximum_gimbal) || spec.maximum_gimbal < 0
             || !std::isfinite(spec.reverse_thrust_factor) || spec.reverse_thrust_factor < 0
             || spec.reverse_thrust_factor > 1) {
@@ -222,16 +228,19 @@ void PrototypeCatalog::validate(ecs::Entity key) {
         if (child.dry.mass) moments.add(child.dry, slot.position, slot.angle);
         if (child.loaded.mass) full.add(child.loaded, slot.position, slot.angle);
     }
+    if (!mount_definition && !controlled && !station && (drive_count || launcher_count || turret_count)) {
+        throw std::invalid_argument("passive body cannot operate flight equipment");
+    }
     if (auto* armament = data.try_get<Field<ArmamentDefinition>>(key)) {
         auto& setup = armament->value;
         auto& weapons = setup.weapons;
         const auto& ammo = setup.ammunition;
         const auto& controls = setup.controls;
-        if (!flight || !data.has<Field<HealthDefinition>>(key) || ammo.standard_ammo < 0 || ammo.homing_ammo < 0 || ammo.railgun_ammo < 0
+        if ((!controlled && !station) || !data.has<Field<HealthDefinition>>(key) || ammo.standard_ammo < 0 || ammo.homing_ammo < 0 || ammo.railgun_ammo < 0
             || controls.next_missile_hatch < 0 || (launcher_count ? static_cast<std::size_t>(controls.next_missile_hatch) >= launcher_count
                 : controls.next_missile_hatch != 0 || ammo.standard_ammo || ammo.homing_ammo)
             || (turret_count ? controls.next_turret >= turret_count : controls.next_turret != 0)
-            || !travel::valid_quantity(controls.weapon_cooldown)) {
+            || controls.weapon_cooldown != 0) {
             throw std::invalid_argument("invalid armament inventory");
         }
         const auto validate_missile = [&](const std::optional<PrototypeId>& id, int count,
@@ -251,7 +260,8 @@ void PrototypeCatalog::validate(ecs::Entity key) {
             const auto* series = try_get<ProjectileSeries>(*weapons.railgun_series);
             if (!series || !positive(weapons.railgun.muzzle_velocity)
                 || !travel::valid_quantity(weapons.railgun.reload_time)
-                || !std::isfinite(series->mass * weapons.railgun.muzzle_velocity)) {
+                || !positive(series->mass * weapons.railgun.muzzle_velocity)
+                || !positive(weapons.railgun.muzzle_velocity * weapons.railgun.muzzle_velocity)) {
                 throw std::invalid_argument("invalid railgun model");
             }
             weapons.railgun.projectile_mass = series->mass;
@@ -402,16 +412,14 @@ ecs::Entity PrototypeCatalog::place(WorldRegistry& world, const ModelPlacement& 
             auto* host = world.try_get<DockingPorts>(root);
             if (!host) host = &world.emplace<DockingPorts>(root);
             host->shield_radius = control->shield_radius;
-            if (world.try_get<WeaponsControl>(root)) world.emplace<TargetLock>(root);
-        } else {
-            world.emplace<TargetLock>(root);
-            world.emplace<FlightControl>(root);
-            const auto* appearance = try_get<Appearance>(placement.model);
-            world.emplace<Appearance>(root, appearance ? *appearance : Appearance{});
-            world.emplace<WarpExecution>(root);
-            world.emplace<CargoManifest>(root);
         }
-    } else if (!world.try_get<MissileShape>(root) && !world.try_get<ProjectileShape>(root)) {
+    }
+    const bool controlled = world.try_get<FlightControl>(root);
+    if (controlled) {
+        const auto* appearance = try_get<Appearance>(placement.model);
+        world.emplace<Appearance>(root, appearance ? *appearance : Appearance{});
+    } else if (!world.try_get<StationOrbit>(root) && !world.try_get<MissileShape>(root)
+        && !world.try_get<ProjectileShape>(root)) {
         world.emplace<BallisticMotion>(root);
     }
     auto& resources = world.emplace<AssemblyResources>(root);
@@ -421,6 +429,11 @@ ecs::Entity PrototypeCatalog::place(WorldRegistry& world, const ModelPlacement& 
         world.emplace<SensorCoverage>(root);
         refresh_sensors(world, root);
     }
+    if (world.try_get<WeaponsControl>(root) || world.try_get<SensorCoverage>(root)) {
+        world.emplace<TargetLock>(root);
+    }
+    if (controlled && world.try_get<ModuleIndex<WarpDriveSettings>>(root)) world.emplace<WarpExecution>(root);
+    if (!resources.holds.empty()) world.emplace<CargoManifest>(root);
     refresh_assembly(world, root);
     if (placement.fuel) {
         const auto capacity = world.get<AssemblyResources>(root).totals.capacity;

@@ -119,7 +119,7 @@ struct Frontier::InitialState {
 };
 
 Frontier::InitialState Frontier::prepare(const UniversePlan& plan, const SettlementPlan& settings) {
-    if (!settings.settlements || !settings.cargo_capacity || !settings.demand ||
+    if (!settings.settlements || (!settings.models && !settings.cargo_capacity) || !settings.demand ||
         !(settings.reach_ly > 0 && settings.reach_ly <= 2e12) ||
         !(settings.replenishment_seconds > 0 && std::isfinite(settings.replenishment_seconds)) ||
         settings.isolated_keys.contains(settings.home_key))
@@ -150,30 +150,27 @@ Frontier::InitialState Frontier::prepare(const UniversePlan& plan, const Settlem
         return ++last;
     };
     const auto links = expand(sites, home.system_id, settings);
-    auto catalog = std::make_shared<PrototypeCatalog>();
-    OrbitalStation depot;
-    depot.name = "Depot";
-    depot.colliders.push_back({{}, 600});
-    const auto station_model = define_station_model(*catalog, depot);
-    Spacecraft transport;
-    transport.name = "Carrier";
-    transport.spacecraft_class = SpacecraftClass::Unclassified;
-    transport.standard_ammo = transport.homing_ammo = 0;
-    transport.engines.push_back({"Main", EngineRole::Main, {}, 2e6, 3000});
-    transport.cargo_capacity_lots = settings.cargo_capacity;
-    transport.colliders.push_back({{}, transport.bounding_radius});
-    const auto carrier = define_spacecraft_model(*catalog, transport);
-    auto pilot_model = carrier;
-    if (settings.pilot) {
-        transport.name = "Курьер";
-        transport.engines = {
-            {"Main", EngineRole::Main, {-10, 0}, 2e6, 3000, 0, constants::pi / 12},
-            {"Left", EngineRole::Left, {-9, 4}, 160000, 3000},
-            {"Right", EngineRole::Right, {-9, -4}, 160000, 3000}
-        };
-        pilot_model = define_spacecraft_model(*catalog, transport);
-    }
-    world.catalog = catalog;
+    const auto models = settings.models ? *settings.models : frontier_models(settings.cargo_capacity, settings.pilot);
+    world.catalog = models.catalog;
+    if (!world.catalog || !world.catalog->try_get<OrbitControlDefinition>(models.depot)
+        || !world.catalog->try_get<FlightControlDefinition>(models.carrier)
+        || (settings.pilot && (!models.courier || !world.catalog->try_get<FlightControlDefinition>(*models.courier))))
+        throw std::invalid_argument("invalid settlement models");
+
+    // Длительность и грузоподъёмность зависят от перевозчика даже при наличии пилота.
+    std::uint64_t capacity = 0;
+    const WarpDriveSettings* drive = nullptr;
+    const auto inspect = [&](auto&& self, PrototypeId id) -> void {
+        if (const auto* bay = world.catalog->try_get<CargoDefinition>(id)) {
+            if (bay->lots > std::numeric_limits<std::uint64_t>::max() - capacity)
+                throw std::invalid_argument("carrier capacity overflow");
+            capacity += bay->lots;
+        }
+        if (const auto* warp = world.catalog->try_get<WarpDefinition>(id)) drive = &warp->settings;
+        for (const auto& part : world.catalog->installations(id)) self(self, part.model);
+    };
+    inspect(inspect, models.carrier);
+    if (!capacity || (!drive && links.size() > 1)) throw std::invalid_argument("carrier cannot supply settlements");
     auto& graph = world.universe.navigation_network;
     std::map<Id, Id> nodes, gates;
     double round_trip = 0;
@@ -197,14 +194,14 @@ Frontier::InitialState Frontier::prepare(const UniversePlan& plan, const Settlem
         if (link.parent) {
             // Сохраняем ID входной установки, станций и флота для прежних seed.
             gates[system.id] = settings.build_gates ? allocate() : 0;
-            round_trip += 2 * (std::max(1.0, link.distance) + transport.warp_drive.preparation_duration +
-                transport.warp_drive.opening_duration + transport.warp_drive.exit_duration +
-                transport.warp_drive.cooldown_duration);
+            round_trip += 2 * (std::max(1.0, link.distance) + drive->nominal_preparation +
+                drive->opening_duration + drive->exit_duration +
+                drive->cooldown_duration);
         }
         auto orbit = beacon.orbit;
         orbit.initial_true_anomaly = -50000.0 / orbit.semi_major_axis;
         const Id station = allocate();
-        world.models.push_back({station_model, station, system.id,
+        world.models.push_back({models.depot, station, system.id,
             OrbitalMotionSystem::orbit_position(orbit, star.mass, 0),
             OrbitalMotionSystem::orbit_velocity(orbit, star.mass, 0), 0, 0, {},
             StationPlacement{star.id, orbit, false}});
@@ -224,7 +221,7 @@ Frontier::InitialState Frontier::prepare(const UniversePlan& plan, const Settlem
         state.settlements.front().exporter = true;
     }
     const double needed = std::max(1.0, std::ceil(round_trip * settings.demand /
-        settings.cargo_capacity / settings.replenishment_seconds));
+        capacity / settings.replenishment_seconds));
     if (!settings.fleet && needed > std::numeric_limits<Id>::max()) throw std::overflow_error("fleet size");
     const auto count = settings.fleet ? *settings.fleet : static_cast<std::size_t>(needed);
     if (count > 9000ULL * links.size()) throw std::invalid_argument("insufficient parking space");
@@ -235,7 +232,7 @@ Frontier::InitialState Frontier::prepare(const UniversePlan& plan, const Settlem
         auto orbit = system.navigation_beacons.front().orbit;
         orbit.initial_true_anomaly = (10000.0 + 100.0 * outpost.ships.size()) / orbit.semi_major_axis;
         const auto ship = allocate();
-        world.models.push_back({settings.pilot && !i ? pilot_model : carrier, ship, system.id, OrbitalMotionSystem::orbit_position(orbit, star.mass, 0),
+        world.models.push_back({settings.pilot && !i ? *models.courier : models.carrier, ship, system.id, OrbitalMotionSystem::orbit_position(orbit, star.mass, 0),
             OrbitalMotionSystem::orbit_velocity(orbit, star.mass, 0), 0, 0, {}});
         if (settings.pilot && !i) {
             world.active_ship = ship;
@@ -318,7 +315,7 @@ Frontier::Frontier(InitialState state, const SettlementPlan& settings)
         if (home.ships.empty() || settlements.size() < 2) throw std::invalid_argument("delivery requires two ports and a ship");
         const auto ship = home.ships.front();
         const auto known = survey(ship);
-        const auto amount = std::min(settings.cargo_capacity, settings.demand);
+        const auto amount = std::min<std::uint64_t>(simulation.find_spacecraft(ship)->cargo_capacity_lots, settings.demand);
         const auto source = std::ranges::find_if(known, [&](auto id) { return deposits[id].remaining >= amount; });
         if (source == known.end() || !extract(ship, *source, amount))
             throw std::invalid_argument("insufficient starting resources");

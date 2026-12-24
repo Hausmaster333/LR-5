@@ -1,3 +1,4 @@
+#include "model_fixture.hpp"
 #include "graph_test_support.hpp"
 
 #include <sim/simulation.hpp>
@@ -24,13 +25,14 @@ sim::WorldDefinition armed_world() {
     system.celestial_bodies.push_back(star);
     galaxy.star_systems.push_back(system);
     profile.universe.galaxies.push_back(galaxy);
-    sim::Spacecraft ship;
-    ship.id = profile.active_ship = 30;
-    ship.current_system_id = 2;
-    ship.body.position = {1e7, 0};
-    ship.railgun_ammo = 4;
-    ship.turrets.resize(2);
-    profile.spacecraft.push_back(ship);
+    auto catalog = std::make_shared<sim::PrototypeCatalog>();
+    profile.catalog = catalog;
+    auto ship = model_fixture::vessel(*catalog);
+    const auto gun = model_fixture::turret(*catalog);
+    ship.mount("gun", gun);
+    ship.mount("second", gun);
+    profile.active_ship = 30;
+    profile.models.push_back({model_fixture::armed(*catalog, std::move(ship), 4), 30, 2, {1e7, 0}, {}, 0, 0, {}});
     sim::Asteroid rock;
     rock.id = 31;
     rock.current_system_id = 2;

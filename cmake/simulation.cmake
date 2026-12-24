@@ -11,7 +11,8 @@ add_library(sim_core STATIC
     src/sim/factions.cpp
     src/sim/flight/coasting.cpp
     src/sim/flight/docking.cpp
-    src/sim/flight/equipment.cpp
+    src/sim/models/construction.cpp
+    src/sim/models/frontier_models.cpp
     src/sim/flight/flight_objects.cpp
     src/sim/flight/spacecraft.cpp
     src/sim/flight/spacecraft_mass.cpp

@@ -206,7 +206,7 @@ bool Simulation::cancel_warp_route_for_ship(std::uint32_t ship_id) {
     auto& warp = ship->warp_drive;
     if (warp.execution.state != WarpState::Preparing && warp.execution.state != WarpState::Opening) return false;
     warp = warp.idle_with_settings();
-    warp.execution.issue = WarpIssue::Cancelled;
+    warp.write().issue = WarpIssue::Cancelled;
     return true;
 }
 
@@ -352,15 +352,15 @@ void Simulation::process_warp_boundary(const std::vector<PendingWarp>& pending) 
             }
             scheduler.schedule(clock.tick(), clock.tick() + 1, ScheduledKind::TransitExit,
                                ship->id, warp.transit_id());
-            warp.execution.issue = WarpIssue::WaitingExit;
+            warp.write().issue = WarpIssue::WaitingExit;
             continue;
         }
         activate_warp_work(ship->id);
-        warp.execution.issue = WarpIssue::None;
+        warp.write().issue = WarpIssue::None;
 
-        warp.execution.state = WarpState::Exiting;
-        warp.execution.phase_ticks = 0;
-        warp.execution.state_timer = 0;
+        warp.write().state = WarpState::Exiting;
+        warp.write().phase_ticks = 0;
+        warp.write().state_timer = 0;
     }
     // На каждой границе обновляем таймер. Полный доступ к полёту нужен только при смене фазы или отмене перехода.
     for (auto [ship, execution] : pending) {
@@ -392,76 +392,77 @@ void Simulation::process_warp_boundary(const std::vector<PendingWarp>& pending) 
 
 void Simulation::finish_warp_phase(FlightWrite& ship) {
     auto& warp = ship.warp_drive;
+    auto& execution = warp.write();
     if (!ship.alive() || ship.docked()) {
         warp = warp.idle_with_settings();
-        warp.execution.issue = WarpIssue::ShipUnavailable;
+        execution.issue = WarpIssue::ShipUnavailable;
         return;
     }
 
     const auto reset_timer = [&] {
-        warp.execution.phase_ticks = 0;
-        warp.execution.state_timer = 0;
+        execution.phase_ticks = 0;
+        execution.state_timer = 0;
     };
 
-    if (warp.execution.state == WarpState::Preparing) {
-        const auto admission = check_warp_admission(ship.read, warp.execution.route, warp.execution.current_route_index, true);
+    if (execution.state == WarpState::Preparing) {
+        const auto admission = check_warp_admission(ship.read, execution.route, execution.current_route_index, true);
         if (admission.issue != WarpIssue::None) {
             warp = warp.idle_with_settings();
-            warp.execution.issue = admission.issue;
+            execution.issue = admission.issue;
             return;
         }
 
-        warp.execution.state = WarpState::Opening;
+        execution.state = WarpState::Opening;
         reset_timer();
         return;
     }
 
-    if (warp.execution.state == WarpState::Opening) {
-        const auto i = warp.execution.current_route_index;
-        if (!warp.execution.route.expedition && (i >= warp.execution.route.legs.size() || i + 1 >= warp.execution.route.beacon_ids.size())) {
+    if (execution.state == WarpState::Opening) {
+        const auto i = execution.current_route_index;
+        if (!execution.route.expedition && (i >= execution.route.legs.size() || i + 1 >= execution.route.beacon_ids.size())) {
             warp = warp.idle_with_settings();
             return;
         }
-        const auto admission = check_warp_admission(ship.read, warp.execution.route, i);
+        const auto admission = check_warp_admission(ship.read, execution.route, i);
         const auto& quote = admission.quote;
         if (admission.issue != WarpIssue::None) {
-            if (!warp.execution.automatic_replan || admission.issue == WarpIssue::DepartureChanged ||
+            if (!execution.automatic_replan || admission.issue == WarpIssue::DepartureChanged ||
                 admission.issue == WarpIssue::ShipUnavailable) {
                 warp = warp.idle_with_settings();
-                warp.execution.issue = admission.issue;
+                execution.issue = admission.issue;
                 return;
             }
-            const auto* from = route_node_for_beacon(warp.execution.route.beacon_ids[i]);
-            const auto* to = route_node_for_beacon(warp.execution.route.beacon_ids.back());
-            const auto routes = warp.execution.route.hybrid_profile
-                ? plan_hybrid_warp(ship.read, warp.execution.route.beacon_ids[i], warp.execution.route.beacon_ids.back(),
-                    *warp.execution.route.hybrid_profile).routes
-                : from && to ? route_planner.find_routes(live_navigation_for_ship(ship.id), from->id, to->id, warp.execution.route.cost_mode,
+            const auto* from = route_node_for_beacon(execution.route.beacon_ids[i]);
+            const auto* to = route_node_for_beacon(execution.route.beacon_ids.back());
+            const auto routes = execution.route.hybrid_profile
+                ? plan_hybrid_warp(ship.read, execution.route.beacon_ids[i], execution.route.beacon_ids.back(),
+                    *execution.route.hybrid_profile).routes
+                : from && to ? route_planner.find_routes(live_navigation_for_ship(ship.id), from->id, to->id, execution.route.cost_mode,
                     3, {ship.fuel_mass, ship.warp_energy_j},
                     [&](const RouteEdge& candidate) { return route_beacons_available(candidate); })
                 : std::vector<Route>{};
             if (routes.empty() || routes.front().legs.empty()
-                || (routes.front().legs.front().edge == warp.execution.route.legs[i].edge
-                    && routes.front().beacon_ids[1] == warp.execution.route.beacon_ids[i + 1])) {
+                || (routes.front().legs.front().edge == execution.route.legs[i].edge
+                    && routes.front().beacon_ids[1] == execution.route.beacon_ids[i + 1])) {
                 warp = warp.idle_with_settings();
-                warp.execution.issue = admission.issue;
+                execution.issue = admission.issue;
                 return;
             }
             auto next = routes.front();
-            if (warp.execution.route.hybrid_profile) {
+            if (execution.route.hybrid_profile) {
                 if (next.implicit_legs.empty()) next.implicit_legs.resize(next.legs.size());
-                next.implicit_legs.insert(next.implicit_legs.begin(), warp.execution.route.implicit_legs.begin(),
-                    warp.execution.route.implicit_legs.begin() + i);
-                next.hybrid_profile = warp.execution.route.hybrid_profile;
+                next.implicit_legs.insert(next.implicit_legs.begin(), execution.route.implicit_legs.begin(),
+                    execution.route.implicit_legs.begin() + i);
+                next.hybrid_profile = execution.route.hybrid_profile;
             }
 
-            next.legs.insert(next.legs.begin(), warp.execution.route.legs.begin(), warp.execution.route.legs.begin() + i);
-            next.beacon_ids.insert(next.beacon_ids.begin(), warp.execution.route.beacon_ids.begin(),
-                warp.execution.route.beacon_ids.begin() + i);
-            next.node_ids.insert(next.node_ids.begin(), warp.execution.route.node_ids.begin(), warp.execution.route.node_ids.begin() + i);
-            warp.execution.route = std::move(next);
-            warp.execution.issue = WarpIssue::None;
-            warp.execution.state = WarpState::Preparing;
+            next.legs.insert(next.legs.begin(), execution.route.legs.begin(), execution.route.legs.begin() + i);
+            next.beacon_ids.insert(next.beacon_ids.begin(), execution.route.beacon_ids.begin(),
+                execution.route.beacon_ids.begin() + i);
+            next.node_ids.insert(next.node_ids.begin(), execution.route.node_ids.begin(), execution.route.node_ids.begin() + i);
+            execution.route = std::move(next);
+            execution.issue = WarpIssue::None;
+            execution.state = WarpState::Preparing;
             reset_timer();
             return;
         }
@@ -472,28 +473,28 @@ void Simulation::finish_warp_phase(FlightWrite& ship) {
         }
         scheduler.schedule(clock.tick(), clock.tick() + quote->metrics.duration,
                            ScheduledKind::TransitExit, ship.id, warp_transit_sequence + 1);
-        warp.execution.issue = WarpIssue::None;
-        warp.execution.transit_ticks = quote->metrics.duration;
-        warp.execution.admitted_tick = clock.tick();
+        execution.issue = WarpIssue::None;
+        execution.transit_ticks = quote->metrics.duration;
+        execution.admitted_tick = clock.tick();
         const auto transit_id = ++warp_transit_sequence;
-        warp.execution.transit_duration = static_cast<double>(quote->metrics.duration) / travel::ticks_per_second;
+        execution.transit_duration = static_cast<double>(quote->metrics.duration) / travel::ticks_per_second;
         ship.set_fuel(ship.fuel_mass - quote->metrics.use.fuel_kg);
         ship.set_warp_energy(ship.warp_energy_j - quote->metrics.use.energy_j);
         ship.enter_transit(transit_id);
-        warp.execution.state = WarpState::Transit;
+        execution.state = WarpState::Transit;
         reset_timer();
         return;
     }
 
-    if (warp.execution.state == WarpState::Exiting) {
-        warp.execution.state = WarpState::Cooldown;
+    if (execution.state == WarpState::Exiting) {
+        execution.state = WarpState::Cooldown;
         reset_timer();
         return;
     }
 
-    if (warp.execution.state == WarpState::Cooldown) {
-        if (warp.execution.current_route_index + 1 < warp.execution.route.beacon_ids.size()) {
-            warp.execution.state = WarpState::Preparing;
+    if (execution.state == WarpState::Cooldown) {
+        if (execution.current_route_index + 1 < execution.route.beacon_ids.size()) {
+            execution.state = WarpState::Preparing;
             reset_timer();
             return;
         }
@@ -511,13 +512,14 @@ bool Simulation::execute_warp_segment(FlightWrite& ship, ArrivalIndex& arrivals)
         if (!warp_exit_clear(ship.read, system, exit, angle, &arrivals)) return false;
         arrivals[system.id].push_back(find_spacecraft(ship.id));
         ship.current_system_id = system.id;
-        ship.selected_target.reset();
+        auto& world = world_entities();
+        if (auto* lock = world.try_get<TargetLock>(world.resolve(ship.id))) lock->selected_target.reset();
         if (ship.id == active_spacecraft_id) active_star_system_id = system.id;
         ship.previous_position = ship.body.position = exit;
         ship.previous_angle = ship.body.angle = angle;
         ship.body.velocity = velocity + direction * 25.0;
         ship.body.clear_accumulators();
-        ++warp.execution.current_route_index;
+        ++warp.write().current_route_index;
         return true;
     };
     if (warp.execution.route.expedition) {

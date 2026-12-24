@@ -121,8 +121,6 @@ class ModulesView {
         operator std::vector<Description>() const;
 };
 
-void replace_engines(WorldRegistry& owner, ecs::Entity ship, std::vector<Engine> engines);
-
 struct EngineSpecification {
     using SharedSpecification = void;
 

@@ -9,8 +9,46 @@
 
 namespace sim {
 
+namespace {
+
+// Общая геометрия свободного корпуса. Управление требуется только для стыковки.
+struct ContactHull {
+    ecs::Entity entity;
+    std::uint32_t id;
+    std::uint32_t system;
+    BodyView<false> body;
+    const Vec2& previous_position;
+    double previous_angle;
+    const AssemblyMass& assembly_mass;
+    double bounding_radius;
+    const std::vector<CircleCollider>& colliders;
+    const Health* health;
+
+    Vec2 world_point(Vec2 local) const {
+        return body.position + rotated(local - assembly_mass.center, body.angle);
+    }
+
+    Vec2 previous_world_point(Vec2 local) const {
+        return previous_position + rotated(local - assembly_mass.center, previous_angle);
+    }
+};
+
+void visit_free_hulls(WorldRegistry& world, auto visit) {
+    for (auto [entity, hull, address, motion, previous, mass, shape, rigid, identity] :
+        world.view<Hull, Location, Kinematics, PreviousTransform, AssemblyMass, CollisionShape, RigidBody, Identity>()) {
+        const auto* local = std::get_if<InSystem>(&address.value);
+        if (!local || world.try_get<StationOrbit>(entity)) continue;
+        const auto* health = world.try_get<Health>(entity);
+        if (health && health->hit_points <= 0) continue;
+        visit(ContactHull{entity, identity.id, local->system, WorldRegistry::body<false>(motion, rigid),
+            previous.position, previous.angle, mass, hull.bounding_radius, shape.colliders, health});
+    }
+}
+
+} // namespace
+
 // Широкая фаза отсекает только заведомо раздельные области. Точный порядок
-// разрешения контактов остаётся порядком исходных коллекций.
+// разрешения контактов задаёт обход свободных корпусов.
 struct Simulation::ContactRegions {
     struct Bounds {
         Vec2 low{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
@@ -40,17 +78,21 @@ struct Simulation::ContactRegions {
 
     explicit ContactRegions(Simulation& simulation) {
         auto& world = simulation.world_entities();
-        for (auto [entity, control, location, motion, previous, mass, hull, shape] :
-            world.view<FlightControl, Location, Kinematics, PreviousTransform, AssemblyMass, Hull, CollisionShape>()) {
-            const auto* local = std::get_if<InSystem>(&location.value);
-            if (!local) continue;
-            // Норма L1 ограничивает проекцию повёрнутого смещения на любую ось.
-            double extent = hull.bounding_radius;
-            for (const auto& circle : shape.colliders)
-                extent = std::max(extent, std::abs(circle.local_center.x) + std::abs(circle.local_center.y) + circle.radius);
-            extent += std::abs(mass.center.x) + std::abs(mass.center.y);
-            systems[local->system].include(previous.position, motion.position, extent);
-        }
+        auto collect = [&]<class Mode>() {
+            for (auto [entity, mode, hull, location, motion, previous, mass, shape] :
+                world.view<Mode, Hull, Location, Kinematics, PreviousTransform, AssemblyMass, CollisionShape>()) {
+                const auto* local = std::get_if<InSystem>(&location.value);
+                if (!local) continue;
+                // Норма L1 ограничивает проекцию повёрнутого смещения на любую ось.
+                double extent = hull.bounding_radius;
+                for (const auto& circle : shape.colliders)
+                    extent = std::max(extent, std::abs(circle.local_center.x) + std::abs(circle.local_center.y) + circle.radius);
+                extent += std::abs(mass.center.x) + std::abs(mass.center.y);
+                systems[local->system].include(previous.position, motion.position, extent);
+            }
+        };
+        collect.template operator()<FlightControl>();
+        collect.template operator()<BallisticMotion>();
         for (const auto& station : std::as_const(simulation.station_list)) {
             const auto found = systems.find(station.current_system_id);
             if (found == systems.end()) continue;
@@ -206,24 +248,28 @@ bool Simulation::hit_damageable(std::uint32_t owner, std::uint32_t system, Vec2 
 
 // Передает импульс кораблю и астероиду
 void Simulation::resolve_spacecraft_asteroid_collisions() {
-    // Проверяем астероиды против свободных кораблей
+    if (asteroid_list.empty()) return;
+    std::unordered_map<std::uint32_t, std::vector<ContactHull>> hulls;
+    visit_free_hulls(world_entities(), [&](const ContactHull& hull) {
+        if (!hull.colliders.empty()) hulls[hull.system].push_back(hull);
+    });
     for (AsteroidWrite& asteroid : asteroid_list) {
         if (!asteroid.alive) {
             continue;
         }
 
-        for (const auto& candidate : std::as_const(spacecraft_list)) {
-            if (!candidate.physically_present_in(asteroid.current_system_id) || candidate.docked()) {
-                continue;
-            }
+        auto group = hulls.find(asteroid.current_system_id);
+        if (group == hulls.end()) continue;
+        for (auto& ship : group->second) {
+            if (ship.health && ship.health->hit_points <= 0) continue;
 
             // Быстро отбрасываем заведомо далекие пары
-            const sim::Vec2 body_relative_start = candidate.previous_position
+            const sim::Vec2 body_relative_start = ship.previous_position
                 - asteroid.previous_position;
-            const sim::Vec2 body_relative_end = candidate.body.position
+            const sim::Vec2 body_relative_end = ship.body.position
                 - asteroid.body.position;
-            const double broad_phase_radius = candidate.bounding_radius
-                + candidate.assembly_mass.center_radius + asteroid.radius;
+            const double broad_phase_radius = ship.bounding_radius
+                + ship.assembly_mass.center_radius + asteroid.radius;
 
             if (closest_relative_segment_point(
                     body_relative_start,
@@ -238,9 +284,9 @@ void Simulation::resolve_spacecraft_asteroid_collisions() {
             double contact_fraction = std::numeric_limits<double>::max();
 
             // Ищем самый ранний контакт составного корпуса
-            for (const CircleCollider& collider : candidate.colliders) {
-                const sim::Vec2 current_center = candidate.world_point(collider.local_center);
-                const sim::Vec2 previous_center = candidate.previous_world_point(collider.local_center);
+            for (const CircleCollider& collider : ship.colliders) {
+                const sim::Vec2 current_center = ship.world_point(collider.local_center);
+                const sim::Vec2 previous_center = ship.previous_world_point(collider.local_center);
                 const sim::Vec2 relative_start = previous_center
                     - asteroid.previous_position;
                 const sim::Vec2 relative_end = current_center - asteroid.body.position;
@@ -263,7 +309,6 @@ void Simulation::resolve_spacecraft_asteroid_collisions() {
                 continue;
             }
 
-            auto ship = write_flight(candidate.id).value();
             const sim::Vec2 ship_position_at_contact = ship.previous_position
                 + (ship.body.position - ship.previous_position) * contact_fraction;
             const sim::Vec2 asteroid_position_at_contact = asteroid.previous_position
@@ -327,14 +372,14 @@ void Simulation::resolve_spacecraft_asteroid_collisions() {
                     + asteroid.body.velocity * remaining_time;
 
                 // Урон имеет задержку, а контакт обрабатывается каждый шаг
-                if (clock.time() - asteroid.last_ship_hit_time >= 0.4) {
+                if (ship.health && clock.time() - asteroid.last_ship_hit_time >= 0.4) {
                     const double effective_mass = 1.0 / effective_inverse_mass;
                     const double impact_energy = 0.5 * effective_mass
                         * closing_speed * closing_speed;
 
                     apply_damage(
-                        world_entities().resolve(ship.id),
-                        impact_energy / ship.impact_energy_per_hit_point,
+                        ship.entity,
+                        impact_energy / ship.health->impact_energy_per_hit_point,
                         contact_point
                     );
                     asteroid.last_ship_hit_time = clock.time();
@@ -367,9 +412,10 @@ void Simulation::resolve_spacecraft_asteroid_collisions() {
         }
     }
 }
+
 // Обрабатывает столкновения кораблей со станцией
 void Simulation::resolve_spacecraft_station_collisions(const ContactRegions* regions) {
-    if (station_list.empty() || spacecraft_list.empty()) return;
+    if (station_list.empty()) return;
     // Сохраняем исходный порядок обработки станций внутри каждой системы.
     std::unordered_map<std::uint32_t, std::vector<const OrbitalStationRead*>> stations_by_system;
     for (const auto& station : std::as_const(station_list)) {
@@ -379,18 +425,14 @@ void Simulation::resolve_spacecraft_station_collisions(const ContactRegions* reg
         }
         stations_by_system[station.current_system_id].push_back(&station);
     }
-    for (const auto& vessel : std::as_const(spacecraft_list)) {
-        if (!vessel.physically_present() || vessel.docked()) {
-            continue;
-        }
-
-        const auto group = stations_by_system.find(vessel.current_system_id);
-        if (group == stations_by_system.end()) continue;
+    visit_free_hulls(world_entities(), [&](ContactHull ship) {
+        const auto group = stations_by_system.find(ship.system);
+        if (group == stations_by_system.end()) return;
         for (const auto* local : group->second) {
             const auto& base = *local;
 
-            for (const CircleCollider& ship_collider : vessel.colliders) {
-                const Vec2 ship_center = vessel.world_point(ship_collider.local_center);
+            for (const CircleCollider& ship_collider : ship.colliders) {
+                const Vec2 ship_center = ship.world_point(ship_collider.local_center);
 
                 for (const StationCollider& station_collider : base.colliders) {
                     const Vec2 station_center = base.world_point(
@@ -406,8 +448,8 @@ void Simulation::resolve_spacecraft_station_collisions(const ContactRegions* reg
                     }
 
                     // Коридор относится ко всему коллайдеру корабля. Проверяем при первом пересечении.
-                    if (collider_in_docking_corridor(base, vessel, ship_collider, ship_center)) break;
-                    auto ship = write_flight(vessel.id).value();
+                    if (const auto* vessel = find_spacecraft(ship.id);
+                        vessel && collider_in_docking_corridor(base, *vessel, ship_collider, ship_center)) break;
                     auto station = write_docking_host(base.id).value();
                     const Vec2 normal = offset.length_squared() > 1e-12
                         ? offset.normalized()
@@ -432,11 +474,9 @@ void Simulation::resolve_spacecraft_station_collisions(const ContactRegions* reg
                         station.body.apply_impulse_at_point(impulse * -1.0, contact_point);
                         const double impact_energy = 0.5 / inverse_mass
                             * inward_speed * inward_speed;
-                        apply_damage(
-                            world_entities().resolve(ship.id),
-                            impact_energy / ship.impact_energy_per_hit_point,
-                            contact_point
-                        );
+                        if (ship.health) {
+                            apply_damage(ship.entity, impact_energy / ship.health->impact_energy_per_hit_point, contact_point);
+                        }
                     }
 
                     const auto correction = normal * (minimum_distance - offset.length() + 0.1);
@@ -447,7 +487,7 @@ void Simulation::resolve_spacecraft_station_collisions(const ContactRegions* reg
                 }
             }
         }
-    }
+    });
 }
 
 // Обрабатывает щит и корпус станции
@@ -597,6 +637,18 @@ bool Simulation::warp_exit_clear(const FlightRead& ship, const WorldSystem& syst
                              collider.radius, false)) return true;
             }
         }
+        const auto& world = world_entities();
+        for (auto [entity, ballistic, address, motion, mass, shape] :
+            world.view<BallisticMotion, Location, Kinematics, AssemblyMass, CollisionShape>()) {
+            const auto* local = std::get_if<InSystem>(&address.value);
+            if (!local || local->system != system.id) continue;
+            const auto* health = world.try_get<Health>(entity);
+            if (health && health->hit_points <= 0) continue;
+            for (const auto& circle : shape.colliders) {
+                const auto point = motion.position + rotated(circle.local_center - mass.center, motion.angle);
+                if (overlaps(center, radius, point, circle.radius, false)) return true;
+            }
+        }
         const auto hits_ship = [&](const SpacecraftRead& other) {
             if (other.id == ship.id || !other.physically_present_in(system.id)) return false;
             if (other.colliders.empty()) {
@@ -702,37 +754,14 @@ void Simulation::resolve_celestial_collisions(const ContactRegions& regions) {
         return nullptr;
     };
 
-    // Контакт полностью разрушает свободный корабль
     if (regions.check_bodies) {
-        for (const auto& ship : std::as_const(spacecraft_list)) {
-            if (!ship.physically_present() || ship.docked()) {
-                continue;
-            }
-
-            const auto group = regions.systems.find(ship.current_system_id);
-            if (group == regions.systems.end() || !group->second.celestial) continue;
-            const CelestialRead* body = hits_body(
-                ship.current_system_id,
-                ship.previous_world_point({}),
-                ship.structural_origin(),
-                ship.bounding_radius
-            );
-
-            if (body) {
-                apply_damage(
-                    world_entities().resolve(ship.id),
-                    ship.maximum_hit_points,
-                    ship.body.position
-                );
-                push_event(
-                    SimulationEventType::CelestialImpact,
-                    ship.current_system_id,
-                    ship.body.position,
-                    ship.body.velocity,
-                    ship.id
-                );
-            }
-        }
+        visit_free_hulls(world_entities(), [&](const ContactHull& ship) {
+            const auto group = regions.systems.find(ship.system);
+            if (!ship.health || group == regions.systems.end() || !group->second.celestial) return;
+            if (!hits_body(ship.system, ship.previous_world_point({}), ship.world_point({}), ship.bounding_radius)) return;
+            apply_damage(ship.entity, ship.health->maximum_hit_points, ship.body.position);
+            push_event(SimulationEventType::CelestialImpact, ship.system, ship.body.position, ship.body.velocity, ship.id);
+        });
     }
 
     // Ракеты и снаряды просто удаляются
@@ -796,7 +825,7 @@ void Simulation::apply_damage(ecs::Entity entity, double damage, const Vec2& imp
     }
 
     ship.docking_assist.reset();
-    ship.warp_drive = ship.warp_drive.idle_with_settings();
+    if (ship.warp_drive.active()) ship.warp_drive = ship.warp_drive.idle_with_settings();
     push_event(
         SimulationEventType::SpacecraftDestroyed,
         ship.current_system_id,

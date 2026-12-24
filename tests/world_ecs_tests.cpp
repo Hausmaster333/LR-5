@@ -1,3 +1,4 @@
+#include "model_fixture.hpp"
 #include "graph_test_support.hpp"
 #include "world_geometry_fixture.hpp"
 
@@ -41,23 +42,13 @@ sim::WorldDefinition station_scene(bool docked = true) {
     galaxy.star_systems.push_back(std::move(system));
     world.universe.galaxies.push_back(std::move(galaxy));
 
-    sim::Spacecraft client;
-    client.id = client_id;
-    client.current_system_id = 2;
-    client.body.position = {2e7, 0.0};
-    client.fuel_mass = starting_fuel;
-    client.maximum_fuel_mass = 100;
-    world.active_ship = client.id;
-    world.spacecraft.push_back(client);
-
-    sim::OrbitalStation station;
-    station.id = station_id;
-    station.current_system_id = 2;
-    station.orbit_parent_body_id = star.id;
-    station.body.position = {1e7, 0.0};
-    station.ports.push_back({});
-    world.stations.push_back(station);
-    if (docked) world.initial_docking.push_back({client.id, station.id, 0});
+    auto catalog = std::make_shared<sim::PrototypeCatalog>();
+    world.catalog = catalog;
+    world.active_ship = client_id;
+    const auto client = catalog->publish(model_fixture::vessel(*catalog, 100));
+    world.models.push_back({client, client_id, 2, {2e7, 0}, {}, 0, 0, starting_fuel});
+    world.models.push_back(model_fixture::orbit(model_fixture::station(*catalog), station_id, {1e7, 0}));
+    if (docked) world.initial_docking.push_back({client_id, station_id, 0});
     return world;
 }
 
@@ -145,7 +136,7 @@ void blocks_unavailable_service() {
 
 void station_repairs() {
     auto scene = station_scene();
-    scene.spacecraft.front().hit_points = 75;
+    scene.models.front().hit_points = 75;
     sim::Simulation world(std::move(scene));
     sim::AgentSimulation controller(world);
     expect(controller.add_service({station_id, beacon_id, 0, 25}), "repair service configured");
@@ -237,11 +228,12 @@ void import_preserves_reservations() {
 
 void equipment_copy_and_lookup() {
     auto scene = station_scene(false);
-    sim::Engine engine;
-    engine.maximum_thrust = 1000;
-    engine.specific_impulse = 300;
-    scene.spacecraft.front().engines.push_back(engine);
-    scene.spacecraft.front().turrets.push_back({});
+    auto catalog = scene.catalog->snapshot();
+    auto vessel = catalog->clone(scene.models.front().model, "Powered");
+    vessel.mount("main", model_fixture::motor(*catalog));
+    vessel.mount("gun", model_fixture::turret(*catalog));
+    scene.models.front().model = catalog->publish(std::move(vessel));
+    scene.catalog = catalog;
     sim::Simulation world(std::move(scene));
     sim::Simulation copy(world);
     sim::ControlState controls;
@@ -271,14 +263,15 @@ void equipment_copy_and_lookup() {
 
 void equipment_ownership() {
     sim::WorldRegistry world;
-    sim::ObjectCollection<sim::Spacecraft, sim::SpacecraftView> ships;
+    sim::ObjectCollection<sim::FlightControl, sim::SpacecraftView> ships;
     sim::PrototypeCatalog catalog;
-    sim::Spacecraft ship;
-    ship.id = client_id;
-    ship.engines.resize(2);
-    ship.turrets.resize(1);
-    const auto model = sim::define_spacecraft_model(catalog, ship);
-    ships.index_registered(world, catalog.spawn(world, model, ship.id, 2, {}));
+    auto vessel = model_fixture::vessel(catalog);
+    const auto motor = model_fixture::motor(catalog);
+    vessel.mount("main", motor);
+    vessel.mount("aux", motor);
+    vessel.mount("gun", model_fixture::turret(catalog));
+    const auto model = catalog.publish(std::move(vessel));
+    ships.index_registered(world, catalog.spawn(world, model, client_id, 2, {}));
     const auto parent = world.resolve(client_id);
     const auto equipment = world.get<sim::Propulsion>(parent);
     const auto first = equipment.engines.front();
@@ -294,7 +287,7 @@ void equipment_ownership() {
     expect(ships.front().engines[1].actual_thrust == 42.0, "module state is read directly from the registry");
     ships.erase_if(world, [](const auto&) { return true; });
     expect(!ships.find(parent) && world.resolve(client_id) == ecs::null_entity, "owner indexes released");
-    ships.index_registered(world, catalog.spawn(world, model, ship.id, 2, {}));
+    ships.index_registered(world, catalog.spawn(world, model, client_id, 2, {}));
     for (auto stale : {first, second, turret}) {
         expect(!world.try_get<sim::Attachment>(stale) && !world.try_get<sim::Location>(stale),
             "old handles cannot resolve replacement equipment");

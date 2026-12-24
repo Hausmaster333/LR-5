@@ -1,3 +1,4 @@
+#include "model_fixture.hpp"
 #include <scenarios/generated_session.hpp>
 #include "world_geometry_fixture.hpp"
 #include <app/application.hpp>
@@ -30,12 +31,11 @@ struct ApplicationTransitTest {
         moon.orbit.semi_major_axis = 2e7;
         system.celestial_bodies = {moon, star};
         world.universe.galaxies.push_back({100, "neutral", {}, {system}});
-        sim::Spacecraft ship;
-        ship.id = 203;
-        ship.current_system_id = 200;
-        ship.body.position = ship.previous_position = {1e7,0};
-        world.spacecraft = {ship};
-        world.active_ship = ship.id;
+        auto catalog = std::make_shared<sim::PrototypeCatalog>();
+        world.catalog = catalog;
+        const auto model = catalog->publish(model_fixture::vessel(*catalog, 0));
+        world.models.push_back({model, 203, 200, {1e7, 0}, {}, 0, 0, {}});
+        world.active_ship = 203;
         return world;
     }
 
@@ -116,6 +116,9 @@ struct ApplicationTransitTest {
         profile.build_world = second_profile;
         Application sample(installed, std::move(profile));
         auto& world = sample.simulation_state;
+        const auto& pilot = world.active_spacecraft();
+        check(!pilot.warp_available() && pilot.maximum_fuel_mass == 0 && !pilot.weapons_control,
+              "neutral HUD must support a pilot without weapons, tanks or warp");
         const auto initial = world.session_generation();
         world.step(sim::constants::fixed_time_step,{});
         const auto g = world.gravity_contribution_at(200, 202, {1e7,0});

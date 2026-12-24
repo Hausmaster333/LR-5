@@ -20,11 +20,13 @@ std::vector<std::uint32_t> populate_scale_world(Simulation& world, AgentSimulati
     const auto regions = world.install_generated_region(catalog, {}, std::span{&entry, 1U});
     std::vector<std::uint32_t> ships;
     ships.reserve(count);
+    const auto model = scenarios::civilian_design(world, scenarios::CivilianModelRole::Coaster);
     for (const auto& region : regions) {
         const auto* anchor = world.find_beacon(region.beacon_id);
         const auto phase = std::atan2(anchor->body.position.y, anchor->body.position.x);
         const auto add = [&](double offset) {
-            const auto id = world.add_civilian_coaster(region.system_id, anchor->orbit.semi_major_axis + offset, phase);
+            const auto id = world.spawn_model(scenarios::circular_placement(world, model,
+                region.system_id, anchor->orbit.semi_major_axis + offset, phase));
             CivilianTask task{};
             task.id = id;
             task.role = agents::Role::Scout;

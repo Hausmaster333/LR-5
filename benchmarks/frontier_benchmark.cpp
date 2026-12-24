@@ -1,4 +1,5 @@
 #include <sim/world/frontier.hpp>
+#include <sim/flight/equipment.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -121,6 +122,38 @@ class MixedWorkload {
         }
 };
 
+// Измеряем каталог и экземпляры отдельно от генерации систем, регистрации агентов и первого тика.
+void measure_models(std::size_t count) {
+    using Clock = std::chrono::steady_clock;
+    using Ms = std::chrono::duration<double, std::milli>;
+    if (!count || count > std::numeric_limits<std::uint32_t>::max() / 2)
+        throw std::invalid_argument("invalid model batch size");
+    const auto start = Clock::now();
+    const auto models = sim::frontier_models(8, true);
+    const auto built = Clock::now();
+    sim::WorldRegistry world;
+    const auto spawn = [&](std::size_t offset) {
+        for (std::size_t i = 1; i <= count; ++i)
+            models.catalog->spawn(world, models.carrier, static_cast<std::uint32_t>(offset + i), 1, {});
+    };
+    const auto ready = Clock::now();
+    spawn(0);
+    const auto first = Clock::now();
+    spawn(count);
+    const auto second = Clock::now();
+    std::size_t roots = 0, modules = 0;
+    for (auto [entity, ref] : world.view<sim::PrototypeRef>()) {
+        if (world.try_get<sim::Attachment>(entity)) ++modules;
+        else ++roots;
+    }
+    if (roots != 2 * count || modules != roots * models.catalog->installations(models.carrier).size())
+        throw std::logic_error("incomplete carrier assembly");
+    std::cout << "mode=models batch=" << count << " catalog_ms=" << Ms(built - start).count()
+              << " first_ms=" << Ms(first - ready).count() << " repeat_ms=" << Ms(second - first).count()
+              << " roots=" << roots << " modules=" << modules << " models=" << models.catalog->matching<>().size()
+              << " peak_mib=" << peak_mib() << '\n';
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -137,6 +170,10 @@ int main(int argc, char** argv) {
         const auto ticks = argc > 2 ? std::stoul(argv[2]) : 200;
         if (!ticks) throw std::invalid_argument("ticks must be positive");
         const std::string mode = argc > 4 ? argv[4] : "survey";
+        if (mode == "models") {
+            measure_models(*settings.fleet);
+            return 0;
+        }
         if (mode == "mixed") {
             if (settings.settlements < 2 || *settings.fleet > 9000ULL * settings.settlements)
                 throw std::invalid_argument("invalid mixed fleet or port count");
@@ -146,7 +183,7 @@ int main(int argc, char** argv) {
         if (mode == "parked" || mode == "local" || mode == "mixed") settings.start = sim::FleetStart::Parked;
         else if (mode == "survey") settings.start = sim::FleetStart::Survey;
         else if (mode == "delivery") settings.start = sim::FleetStart::Delivery;
-        else throw std::invalid_argument("expected survey, parked, local, mixed or delivery");
+        else throw std::invalid_argument("expected survey, parked, local, mixed, models or delivery");
         if (argc > 3) settings.scout_interval = std::stoul(argv[3]);
         if (argc > 7) settings.idle_scout_sleep = std::stoul(argv[7]) != 0;
         const auto warmup = argc > 5 ? std::stoul(argv[5]) : 0;
@@ -211,7 +248,7 @@ int main(int argc, char** argv) {
                   << std::defaultfloat << " seed=123 systems=1000 ports=" << settings.settlements << " ships=" << *settings.fleet
                   << " idle_sleep=" << settings.idle_scout_sleep << " interval=" << settings.scout_interval << " ticks=" << ticks << " init_ms=" << Ms(loaded - start).count()
                   << " mean_ms=" << mean << " peak_mib=" << peak_mib() << " p50_ms=" << percentile(50)
-                  << " p95_ms=" << percentile(95) << " p99_ms=" << percentile(99)
+                  << " p95_ms=" << percentile(95) << " p99_ms=" << percentile(99) << " max_ms=" << samples.back()
                   << " physics_p50=" << physics[(ticks - 1) / 2] << " ai_p50=" << decisions[(ticks - 1) / 2]
                   << " over_budget=" << over << " selected=" << scene.civilians().stats().selected - prior
                   << " deferred_systems=" << scene.world().deferred_system_count();

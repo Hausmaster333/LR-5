@@ -1,3 +1,4 @@
+#include "model_fixture.hpp"
 #include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include "gate_fixture.hpp"
@@ -13,14 +14,19 @@ void require(bool condition, const char *message) {
 } // namespace
 
 void finish_service_and_dispatch(bool delivered) {
-    GateFixture f;
-    auto &world = f.world;
-    const auto id = f.add(0);
-    auto &courier = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
-    std::vector<sim::Engine> service_engines = world.active_spacecraft().engines;
-    for (auto& engine : service_engines) engine.specific_impulse = 1.0e6;
-    sim::WorldGeometryFixture::equip_engines(world, id, std::move(service_engines));
-    sim::WorldGeometryFixture::set_cargo_capacity_for_setup(world, courier.id, 2);
+    auto scene = scenarios::make_lr5();
+    auto catalog = scene.catalog->snapshot();
+    const auto designs = catalog->matching<scenarios::CivilianModelRole>();
+    const auto hauler = std::ranges::find_if(designs, [&](const auto& model) {
+        return *catalog->try_get<scenarios::CivilianModelRole>(model) == scenarios::CivilianModelRole::Hauler;
+    });
+    require(hauler != designs.end(), "missing freighter");
+    const auto variant = model_fixture::service_variant(*catalog, *hauler, 1e6, 2);
+    scene.catalog = catalog;
+    GateFixture f(std::move(scene));
+    auto& world = f.world;
+    const auto id = world.spawn_model(scenarios::circular_placement(world, variant, f.systems[0].system_id, 2.5e9, 0));
+    auto& courier = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
     world.set_ship_faction(id, 1);
     sim::AgentSimulation controller(world);
     controller.configure_strategy(1);

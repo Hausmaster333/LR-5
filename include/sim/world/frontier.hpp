@@ -4,6 +4,7 @@
 
 #include "sim/agents/agent_simulation.hpp"
 #include "sim/simulation.hpp"
+#include "sim/models/frontier_models.hpp"
 #include "sim/world/universe_builder.hpp"
 
 #include <cstddef>
@@ -62,6 +63,7 @@ struct SettlementPlan {
     bool idle_scout_sleep{true};
     bool pilot{};
     std::size_t exporters{1};
+    std::optional<FrontierModels> models{};
 };
 
 struct Outpost {

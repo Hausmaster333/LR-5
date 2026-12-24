@@ -36,7 +36,12 @@ struct WarpExecution {
 
 template <bool ReadOnly>
 struct WarpView {
-    ObjectField<ReadOnly, WarpExecution>& execution;
+    ObjectField<ReadOnly, WarpExecution>* state;
+    const WarpExecution& execution;
+    WarpExecution& write() requires (!ReadOnly) {
+        if (!state) throw std::logic_error("world: missing warp drive");
+        return *state;
+    }
     const Location& location;
     const WarpDriveSettings& settings;
 
@@ -191,6 +196,8 @@ struct Appearance {
     SpacecraftClass style{SpacecraftClass::Unclassified};
 };
 
+struct FlightControlDefinition {};
+
 struct FlightControl {
     using StableStorage = void;
     using SnapshotStorage = void;
@@ -264,7 +271,7 @@ struct FlightState {
     const double& fuel_mass;
     const double& maximum_fuel_mass;
     const double& warp_energy_j;
-    ObjectField<ReadOnly, std::optional<std::uint32_t>>& selected_target;
+    const std::optional<std::uint32_t>& selected_target;
     ObjectField<ReadOnly, std::optional<DockingReference>>& docking_assist;
     DockingAddress<ReadOnly> docking;
     WarpView<ReadOnly> warp_drive;
@@ -345,10 +352,10 @@ using SpacecraftWrite = SpacecraftView<false>;
 
 template <>
 template <>
-SpacecraftWrite ObjectCollection<Spacecraft, SpacecraftView>::project<false>(WorldRegistry&, ecs::Entity);
+SpacecraftWrite ObjectCollection<FlightControl, SpacecraftView>::project<false>(WorldRegistry&, ecs::Entity);
 template <>
 template <>
-SpacecraftRead ObjectCollection<Spacecraft, SpacecraftView>::project<true>(const WorldRegistry&, ecs::Entity);
+SpacecraftRead ObjectCollection<FlightControl, SpacecraftView>::project<true>(const WorldRegistry&, ecs::Entity);
 
 struct OrbitControlDefinition {
     double shield_radius{};
@@ -453,18 +460,16 @@ void instantiate(WorldRegistry& world, ecs::Entity root, const ArmamentDefinitio
 void instantiate(WorldRegistry& world, ecs::Entity root, const WarpDefinition& model);
 void instantiate(WorldRegistry& world, ecs::Entity root, const Sensors& model);
 void instantiate(WorldRegistry& world, ecs::Entity root, const OrbitControlDefinition& control);
-PrototypeId define_spacecraft_model(PrototypeCatalog& catalog, const Spacecraft& ship);
-PrototypeId define_station_model(PrototypeCatalog& catalog, const OrbitalStation& station);
-
+void instantiate(WorldRegistry& world, ecs::Entity root, const FlightControlDefinition&);
 using OrbitalStationRead = OrbitalStationView<true>;
 using OrbitalStationWrite = OrbitalStationView<false>;
 
 template <>
 template <>
-OrbitalStationWrite ObjectCollection<OrbitalStation, OrbitalStationView>::project<false>(WorldRegistry&, ecs::Entity);
+OrbitalStationWrite ObjectCollection<StationOrbit, OrbitalStationView>::project<false>(WorldRegistry&, ecs::Entity);
 template <>
 template <>
-OrbitalStationRead ObjectCollection<OrbitalStation, OrbitalStationView>::project<true>(const WorldRegistry&, ecs::Entity);
+OrbitalStationRead ObjectCollection<StationOrbit, OrbitalStationView>::project<true>(const WorldRegistry&, ecs::Entity);
 
 } // namespace sim
 

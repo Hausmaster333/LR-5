@@ -1,3 +1,4 @@
+#include "model_fixture.hpp"
 #include "world_geometry_fixture.hpp"
 #include "graph_test_support.hpp"
 #include <sim/simulation.hpp>
@@ -35,14 +36,23 @@ sim::WorldDefinition example(std::uint32_t active, double mass) {
     system.celestial_bodies.push_back(star);
     galaxy.star_systems.push_back(std::move(system));
     d.universe.galaxies.push_back(std::move(galaxy));
-    sim::Spacecraft ship;
-    ship.id = active;
-    ship.current_system_id = 2;
-    ship.body.position = ship.previous_position = {1e7,0};
-    ship.body.mass = ship.total_mass();
-    d.spacecraft.push_back(std::move(ship));
+    auto catalog = std::make_shared<sim::PrototypeCatalog>();
+    d.catalog = catalog;
+    d.models.push_back({model_fixture::traveler(*catalog), active, 2, {1e7, 0}, {}, 0, 0, {}});
     d.active_ship = active;
     return d;
+}
+
+sim::ModelPlacement& add_station(sim::WorldDefinition& scene, std::uint32_t id, sim::Vec2 position,
+    double shield = sim::constants::station_shield_radius) {
+    auto catalog = scene.catalog->snapshot();
+    const auto model = model_fixture::station(*catalog, shield);
+    scene.catalog = catalog;
+    return scene.models.emplace_back(model_fixture::orbit(model, id, position));
+}
+
+std::uint32_t spawn_peer(sim::Simulation& world, double radius) {
+    return world.spawn_model({*world.model_of(world.active_spacecraft_id_value()), 0, 2, {radius, 0}, {}, 0, 0, {}});
 }
 
 void require_mass_properties(const sim::SpacecraftRead& ship) {
@@ -57,13 +67,12 @@ void check_weapons_and_mass() {
     constexpr double nan = std::numeric_limits<double>::quiet_NaN();
     constexpr double inf = std::numeric_limits<double>::infinity();
     auto profile = example(30, 1e17);
-    auto& ship = profile.spacecraft.front();
-    ship.body.mass = nan;
-    ship.body.inertia = 0.0;
-    ship.engines.emplace_back().maximum_thrust = 1000.0;
-    ship.engines.back().specific_impulse = 300.0;
-    ship.turrets.emplace_back();
-    ship.railgun_ammo = 2;
+    auto catalog = profile.catalog->snapshot();
+    auto vessel = model_fixture::vessel(*catalog);
+    vessel.mount("main", model_fixture::motor(*catalog));
+    vessel.mount("gun", model_fixture::turret(*catalog));
+    profile.models.front().model = model_fixture::armed(*catalog, std::move(vessel), 2);
+    profile.catalog = catalog;
     sim::Simulation world(profile);
     require_mass_properties(world.active_spacecraft());
 
@@ -83,32 +92,28 @@ void check_weapons_and_mass() {
         missile.body.inertia == 0.5 * missile.dry_mass *
             missile.collision_radius * missile.collision_radius,
         "central point fuel reduces missile mass without changing the dry hull inertia");
-    const auto check_invalid = [&](const auto& change, std::string_view field) {
-        auto candidate = profile;
-        auto second = ship;
-        second.id = 31;
-        change(second);
-        candidate.spacecraft.push_back(second);
+    const auto reject = [&](auto build, std::string_view field) {
+        const auto count = catalog->matching<>().size();
         bool refused = false;
-        try {
-            world.reset(std::move(candidate), 17);
-        } catch (const std::invalid_argument& error) {
-            const std::string_view message = error.what();
-            refused = message.find("spacecraft 31") != message.npos &&
-                message.find(field) != message.npos;
-        }
-        expect(refused && world.session_generation() == 1 && world.tick() == 1 &&
-            world.missiles().size() == 1 && !world.find_spacecraft(31) &&
-            world.active_spacecraft().standard_ammo == ship.standard_ammo - 1,
-            "invalid second hull identifies its field and preserves the live world");
+        try { build(); }
+        catch (const std::invalid_argument&) { refused = true; }
+        expect(refused && catalog->matching<>().size() == count, field.data());
     };
-    for (const auto spec : {&sim::Spacecraft::standard_missile, &sim::Spacecraft::homing_missile}) {
+    for (bool homing : {false, true}) {
         const auto modify = [&](auto field, double value, std::string_view name) {
-            check_invalid([&](auto& hull) { (hull.*spec).*field = value; }, name);
+            sim::MissileSpecification spec;
+            spec.*field = value;
+            reject([&] {
+                auto draft = catalog->clone(profile.models.front().model, "Invalid missile");
+                draft.remove<sim::ArmamentDefinition>();
+                const sim::MissileSpecification good;
+                sim::publish_armed(*catalog, std::move(draft), {1, 1, 0},
+                    homing ? good : spec, homing ? spec : good, {});
+            }, name);
         };
         modify(&sim::MissileSpecification::wet_mass, inf, "wet_mass");
         modify(&sim::MissileSpecification::fuel_mass, nan, "fuel_mass");
-        modify(&sim::MissileSpecification::fuel_mass, ship.standard_missile.wet_mass, "fuel_mass");
+        modify(&sim::MissileSpecification::fuel_mass, sim::MissileSpecification{}.wet_mass, "fuel_mass");
         modify(&sim::MissileSpecification::maximum_thrust, 0.0, "maximum_thrust");
         modify(&sim::MissileSpecification::specific_impulse, 0.0, "specific_impulse");
         modify(&sim::MissileSpecification::collision_radius, 0.0, "collision_radius");
@@ -117,25 +122,46 @@ void check_weapons_and_mass() {
         modify(&sim::MissileSpecification::turn_rate, inf, "turn_rate");
         modify(&sim::MissileSpecification::collision_radius, 1e200, "inertia");
     }
-    check_invalid([&](auto& hull) { hull.turrets[0].reload_timer = inf; }, "reload_timer");
-    check_invalid([](auto& hull) { hull.turrets[0].muzzle_flash_timer = 3.0; }, "muzzle_flash_timer");
-    check_invalid([&](auto& hull) { hull.turrets[0].local_angle = nan; }, "local_angle");
-    check_invalid([&](auto& hull) { hull.turrets[0].desired_local_angle = inf; }, "desired_local_angle");
-    check_invalid([](auto& hull) { hull.railgun.projectile_mass = 0.0; }, "projectile_mass");
-    check_invalid([](auto& hull) { hull.railgun.projectile_radius = 1e200; }, "projectile_inertia");
-    check_invalid([&](auto& hull) { hull.railgun.muzzle_velocity = nan; }, "muzzle_velocity");
-    check_invalid([](auto& hull) { hull.railgun.projectile_lifetime = 0.0; }, "projectile_lifetime");
-    check_invalid([](auto& hull) { hull.railgun.reload_time = -1.0; }, "reload_time");
-    check_invalid([](auto& hull) { hull.length = 1e200; }, "body.inertia");
-    check_invalid([](auto& hull) {
-        hull.dry_mass = hull.maximum_fuel_mass = std::numeric_limits<double>::max();
-    }, "body.mass");
-    expect(world.add_civilian_coaster(2, 2e7, 0.0) == 32, "failed reset preserves the next ID");
-
-    ship.standard_ammo = ship.homing_ammo = ship.railgun_ammo = 0;
-    ship.standard_missile = {0, 0, 0, 0, 0, 0, 0, 0};
-    ship.homing_missile = ship.standard_missile;
-    ship.railgun = {0, 0, 0, 0, 0};
+    const auto invalid_gun = [&](double sim::RailgunSpecification::*field, double value) {
+        sim::RailgunSpecification spec;
+        spec.*field = value;
+        reject([&] {
+            auto draft = catalog->clone(profile.models.front().model, "Invalid gun");
+            draft.remove<sim::ArmamentDefinition>();
+            sim::publish_armed(*catalog, std::move(draft), {0, 0, 2}, {}, {}, spec);
+        }, "invalid railgun or projectile");
+    };
+    invalid_gun(&sim::RailgunSpecification::projectile_mass, 0);
+    invalid_gun(&sim::RailgunSpecification::projectile_radius, 1e200);
+    invalid_gun(&sim::RailgunSpecification::muzzle_velocity, nan);
+    invalid_gun(&sim::RailgunSpecification::projectile_lifetime, 0);
+    invalid_gun(&sim::RailgunSpecification::reload_time, -1);
+    for (const auto mass : {sim::rectangular_mass(28000, 1e200, 18),
+                            sim::rectangular_mass(std::numeric_limits<double>::max(), 30, 18)}) {
+        reject([&] {
+            auto draft = catalog->clone(profile.models.front().model, "Invalid mass");
+            draft.replace<sim::MassDefinition>(mass);
+            catalog->publish(std::move(draft));
+        }, "invalid mass or inertia");
+    }
+    auto candidate = profile;
+    auto another = profile.models.front();
+    another.id = 31;
+    another.fuel = inf;
+    candidate.models.push_back(another);
+    bool refused = false;
+    try { world.reset(std::move(candidate), 17); }
+    catch (const std::invalid_argument&) { refused = true; }
+    expect(refused && world.session_generation() == 1 && world.tick() == 1 &&
+        world.missiles().size() == 1 && !world.find_spacecraft(31) &&
+        world.active_spacecraft().standard_ammo == 7, "failed reset preserves the live world");
+    expect(spawn_peer(world, 2e7) == 32, "failed reset preserves the next ID");
+    const auto fresh = world.find_spacecraft(32);
+    expect(fresh && !fresh->engines.front().active && fresh->engines.front().actual_thrust == 0 &&
+        fresh->turrets.front().reload_timer == 0 && fresh->turrets.front().muzzle_flash_timer == 0 &&
+        !fresh->turrets.front().has_firing_solution && !fresh->selected_target && fresh->standard_ammo == 8,
+        "new instance cannot inherit running controls");
+    profile = example(30, 1e17);
     world.reset(profile, 17);
     expect(world.session_generation() == 2, "disabled weapons are accepted on reset");
     require_mass_properties(world.active_spacecraft());
@@ -144,7 +170,7 @@ void check_weapons_and_mass() {
     rock.id = 31;
     rock.current_system_id = 2;
     sim::WorldGeometryFixture::insert_asteroid(world, rock);
-    expect(world.add_civilian_coaster(2, 2e7, 0.0) == 32, "fixture reserves global asteroid ID");
+    expect(spawn_peer(world, 2e7) == 32, "fixture reserves global asteroid ID");
     rock.id = 32;
     bool duplicate = false;
     try {
@@ -213,22 +239,19 @@ void check_orbit_boundaries() {
 
     auto manual = example(30, 1e29);
     manual.universe.galaxies.front().star_systems.front().celestial_bodies.front().radius = 100;
-    sim::OrbitalStation station;
-    station.id = 31;
-    station.current_system_id = 2;
-    station.orbit_parent_body_id = 3;
-    station.body.position = {1e7, 1e7};
-    station.target_orbit.semi_major_axis = 1e5;
-    station.target_orbit.eccentricity = 0.51;
-    station.target_orbit.epoch = std::numeric_limits<double>::max();
-    manual.stations.push_back(station);
+    auto& placement = add_station(manual, 31, {1e7, 1e7});
+    sim::Orbit target;
+    target.semi_major_axis = 1e5;
+    target.eccentricity = 0.51;
+    target.epoch = std::numeric_limits<double>::max();
+    placement.station->target_orbit = target;
     sim::Simulation manual_world(std::move(manual));
     expect(!manual_world.toggle_stationkeeping(31) && !manual_world.stationkeeping_enabled(31) &&
-        (manual_world.find_station(31)->body.position - station.body.position).length() == 0,
+        (manual_world.find_station(31)->body.position - sim::Vec2{1e7, 1e7}).length() == 0,
         "manual station rejects uncomputable phase without changing pose or control");
     bool refused = false;
     try {
-        Motion::orbit_velocity(station.target_orbit, 1e29, -station.target_orbit.epoch);
+        Motion::orbit_velocity(target, 1e29, -target.epoch);
     } catch (const std::domain_error&) {
         refused = true;
     }
@@ -419,30 +442,20 @@ int main() {
                                   std::numeric_limits<double>::infinity(),
                                   -std::numeric_limits<double>::infinity()}) {
             auto bad_pose = example(11, 1e25);
-            auto another = bad_pose.spacecraft.front();
+            auto another = bad_pose.models.front();
             another.id = 12;
-            another.body.position.x = coordinate;
-            bad_pose.spacecraft.push_back(another);
+            another.position.x = coordinate;
+            bad_pose.models.push_back(another);
             invalid(std::move(bad_pose));
         }
-        for (int fault : {0, 1, 2}) {
-            auto load = example(11, 1e25);
-            sim::Engine engine;
-            engine.specific_impulse = 100;
-            engine.maximum_thrust = fault == 0 ? std::numeric_limits<double>::quiet_NaN() : 1;
-            engine.active = fault == 1;
-            engine.actual_thrust = fault == 2 ? 1 : 0;
-            load.spacecraft.front().engines.push_back(engine);
-            invalid(std::move(load));
-            sim::Simulation::CivilianLoadout coast;
-            coast.engines.push_back(engine);
-            const auto prior = world.spacecrafts().size();
+        for (double impulse : {0.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::max()}) {
+            sim::PrototypeCatalog catalog;
             bool refused = false;
-            try { world.add_civilian_coaster(2, 2e7, 0, std::move(coast)); }
+            try { model_fixture::motor(catalog, 1000, impulse); }
             catch (const std::invalid_argument&) { refused = true; }
-            expect(refused && world.spacecrafts().size() == prior, "bad civilian engine is not published");
+            expect(refused && catalog.matching<>().empty(), "invalid engine is not published");
         }
-        expect(world.add_civilian_coaster(2, 2e7, 0) == 10, "bad loads do not allocate an ID");
+        expect(spawn_peer(world, 2e7) == 10, "bad loads do not allocate an ID");
         for (const double eccentricity : {0.0, .1, .9, .99, .999, .999999}) {
             for (const double phase : {-2.78, 0.0, 2.78}) {
                 sim::Orbit orbit;
@@ -501,60 +514,38 @@ int main() {
             }
         }
         auto manual = example(11, 1e25);
-        sim::OrbitalStation quiet;
-        quiet.id = 13;
-        quiet.current_system_id = 2;
-        quiet.orbit_parent_body_id = 3;
-        quiet.body.position = {1e8, 0};
-        quiet.stationkeeping_fuel_mass = 0;
-        manual.stations.push_back(quiet);
+        add_station(manual, 13, {1e8, 0}).fuel = 0;
         auto invalid_target = manual;
-        invalid_target.stations.front().stationkeeping_enabled = true;
+        invalid_target.models.back().station->stationkeeping = true;
         invalid(invalid_target);
         sim::Simulation no_target(manual);
         expect(!no_target.toggle_stationkeeping(13) && !no_target.stationkeeping_enabled(13) &&
             no_target.find_station(13)->body.position.x == 1e8, "manual pose without target rejects only enable");
-        manual.stations.front().target_orbit.semi_major_axis = 2e8;
+        manual.models.back().station->target_orbit.semi_major_axis = 2e8;
         sim::Simulation manual_valid(manual);
         expect(manual_valid.toggle_stationkeeping(13) && manual_valid.find_station(13)->body.position.x == 1e8,
             "valid target enables holding without teleporting the manual start");
-        auto invalid_duration = example(11,1e25);
-        invalid_duration.spacecraft.front().warp_drive.opening_duration = std::numeric_limits<double>::max();
-        invalid(std::move(invalid_duration));
-        for (auto phase : {sim::WarpState::Preparing, sim::WarpState::Opening, sim::WarpState::Transit,
-                           sim::WarpState::Exiting, sim::WarpState::Cooldown}) {
-            auto interrupted = example(11, 1e25);
-            interrupted.spacecraft.front().warp_drive.state = phase;
-            interrupted.spacecraft.front().warp_drive.transit_id = 7;
-            bool refused = false;
-            try {
-                sim::Simulation fresh(interrupted);
-            } catch (const std::invalid_argument& error) {
-                refused = std::string_view(error.what()).find("invalid starting warp state") != std::string_view::npos;
-            }
-            expect(refused, "fresh constructor refuses a saved flight phase without its scheduled event");
-            invalid(std::move(interrupted));
-        }
+        sim::PrototypeCatalog drive_catalog;
+        bool bad_time = false;
+        try { model_fixture::traveler(drive_catalog, std::numeric_limits<double>::max()); }
+        catch (const std::invalid_argument&) { bad_time = true; }
+        expect(bad_time, "unrepresentable warp duration");
         auto canonical = example(11, 1e25);
-        sim::OrbitalStation berth;
-        berth.id = 13;
-        berth.current_system_id = 2;
-        berth.orbit_parent_body_id = 3;
-        berth.body.position = {1e8,0};
-        berth.ports.push_back({});
-        canonical.stations.push_back(berth);
+        add_station(canonical, 13, {1e8, 0});
         canonical.initial_docking.push_back({11,13,0});
         sim::Simulation berthed(canonical);
         expect(berthed.active_spacecraft().docking == sim::DockingReference{13,0} &&
             berthed.stations().front().ports.front().occupied_ship == 11, "port zero derives both live links");
         canonical.initial_docking.push_back({11,13,0});
         invalid(std::move(canonical));
-        auto ghost_reservation = example(11, 1e25);
-        ghost_reservation.spacecraft.front().warp_drive.phase_ticks = 17;
-        invalid(std::move(ghost_reservation));
         auto tuned_drive = example(11, 1e25);
-        tuned_drive.spacecraft.front().warp_drive.preparation_duration = 0.25;
+        auto tuned_catalog = std::make_shared<sim::PrototypeCatalog>();
+        tuned_drive.models.front().model = model_fixture::traveler(*tuned_catalog, 0.25);
+        tuned_drive.catalog = tuned_catalog;
         sim::Simulation configured(tuned_drive);
+        const auto& initial = configured.active_spacecraft().warp_drive;
+        expect(!initial.active() && !initial.transit_id() && !initial.execution.phase_ticks &&
+            !initial.execution.transit_ticks && initial.execution.route.legs.empty(), "clean initial warp");
         expect(configured.active_spacecraft().warp_drive.execution.preparation_duration == 0.25,
             "a legitimate idle drive still retains its timing configuration");
         auto anchored = example(11, 1e25);
@@ -581,11 +572,11 @@ int main() {
             orbital_rock.asteroids().front().body.position.y > 0.0, "static rock advances on a fractional step");
         auto near_limit = example(std::numeric_limits<std::uint32_t>::max() - 2, 1e25);
         sim::Simulation limited(near_limit);
-        const auto last_id = limited.add_civilian_coaster(2, 1e7, 0.1);
+        const auto last_id = spawn_peer(limited, 1e7);
         expect(last_id == std::numeric_limits<std::uint32_t>::max() - 1, "last valid game entity ID");
         bool exhausted = false;
         try {
-            limited.add_civilian_coaster(2, 1e7, 0.2);
+            spawn_peer(limited, 1e7);
         } catch (const std::overflow_error&) {
             exhausted = true;
         }
@@ -602,15 +593,15 @@ int main() {
         }
         expect(import_exhausted && limited_import.universe().galaxies.size() == 1 &&
             limited_import.route_graph().nodes().empty() &&
-            limited_import.add_civilian_coaster(2, 1e7, 0.1) == std::numeric_limits<std::uint32_t>::max() - 2,
+            spawn_peer(limited_import, 1e7) == std::numeric_limits<std::uint32_t>::max() - 2,
             "rejected import does not publish an index or consume staged IDs");
 
 
         auto telemetry_case = example(11, 1e25);
-        auto other_pilot = telemetry_case.spacecraft.front();
+        auto other_pilot = telemetry_case.models.front();
         other_pilot.id = 12;
-        other_pilot.body.position = other_pilot.previous_position = {1e6,0};
-        telemetry_case.spacecraft.push_back(other_pilot);
+        other_pilot.position = {1e6,0};
+        telemetry_case.models.push_back(other_pilot);
         sim::Simulation telemetry_world(telemetry_case);
         expect(!telemetry_world.telemetry().available(), "new session has no previous-step sample");
         telemetry_world.step(sim::constants::fixed_time_step,{});
@@ -638,18 +629,14 @@ int main() {
             world.route_graph().edges().empty(), "an invalid cross-galaxy import does not publish geometry or edges");
 
         auto placement = example(11, 1e25);
-        sim::OrbitalStation orbiting;
-        orbiting.id = 13;
-        orbiting.current_system_id = 2;
-        orbiting.orbit_parent_body_id = 3;
-        placement.stations.push_back(orbiting);
+        add_station(placement, 13, {});
         placement.initial_orbit_stations.push_back(13);
         invalid(placement);
-        placement.stations.front().target_orbit.semi_major_axis = 1e8;
+        placement.models.back().station->target_orbit.semi_major_axis = 1e8;
         auto unphysical_placement = placement;
-        unphysical_placement.stations.front().target_orbit.eccentricity = std::numeric_limits<double>::quiet_NaN();
+        unphysical_placement.models.back().station->target_orbit.eccentricity = std::numeric_limits<double>::quiet_NaN();
         invalid(unphysical_placement);
-        unphysical_placement.stations.front().target_orbit.eccentricity = 0.9999;
+        unphysical_placement.models.back().station->target_orbit.eccentricity = 0.9999;
         invalid(unphysical_placement);
         auto repeated_placement = placement;
         repeated_placement.initial_orbit_stations.push_back(13);
@@ -658,7 +645,7 @@ int main() {
         expect(proper_station.stations().front().structural_origin().length() == 1e8,
             "valid orbital placement is measured at the structure origin");
         placement.initial_orbit_stations.clear();
-        placement.stations.front().body.position = {1e8,0};
+        placement.models.back().position = {1e8,0};
         placement.initial_field_stations.push_back(13);
         auto& field_configuration = placement.universe.galaxies.front().star_systems.front().asteroid_field;
         field_configuration.target_population = field_configuration.maximum_population = 2;
@@ -668,16 +655,13 @@ int main() {
         sim::Simulation limited_field(placement);
         expect(limited_field.asteroids().size() == 2, "one distant live asteroid still consumes the system cap");
         auto occluded = placement;
-        auto covering = occluded.stations.front();
-        covering.id = 14;
-        covering.shield_radius = 1e6;
-        occluded.stations.push_back(covering);
+        add_station(occluded, 14, placement.models.back().position, 1e6);
         sim::Simulation covered_field(occluded);
         expect(covered_field.asteroids().size() == 1, "failed sampled positions never publish inside a neighbouring shield");
         covered_field.enable_station_asteroid_fields(true);
         covered_field.step(sim::constants::fixed_time_step,{});
         expect(covered_field.asteroids().size() == 1 &&
-            covered_field.add_civilian_coaster(2, 1e7, 0.2) == 32,
+            spawn_peer(covered_field, 1e7) == 32,
             "bounded failed maintenance does not consume an asteroid ID");
         auto invalid_field = placement;
         ++invalid_field.universe.galaxies.front().star_systems.front().asteroid_field.target_population;
@@ -705,42 +689,28 @@ int main() {
         auto wrong_mass = example(11, -1.0);
         invalid(std::move(wrong_mass));
         auto duplicate = example(11,1e25);
-        duplicate.spacecraft.push_back(duplicate.spacecraft.front());
+        duplicate.models.push_back(duplicate.models.front());
         invalid(std::move(duplicate));
         auto docked = example(9,1e24);
-        auto make_station = [](std::uint32_t id, double pos) {
-            sim::OrbitalStation station;
-            station.id = id;
-            station.name = "same";
-            station.current_system_id = 2;
-            station.orbit_parent_body_id = 3;
-            station.body.position = {pos,0};
-            station.ports.push_back({});
-            return station;
-        };
-        docked.stations = {make_station(12, 1e8), make_station(14, 2e8)};
-        docked.spacecraft.push_back(docked.spacecraft.front());
-        docked.spacecraft.back().id = 10;
-        docked.spacecraft.front().docking = sim::DockingReference{12,0};
-        docked.spacecraft.back().docking = sim::DockingReference{14,0};
-        docked.stations.front().ports.front().occupied_ship = 9;
-        docked.stations.back().ports.front().occupied_ship = 10;
+        docked.models.push_back(docked.models.front());
+        docked.models.back().id = 10;
+        add_station(docked, 12, {1e8, 0}, 400);
+        add_station(docked, 14, {2e8, 0}, 9000);
+        docked.initial_docking = {{9, 12, 0}, {10, 14, 0}};
         sim::Simulation fleet(docked);
         require_mass_properties(fleet.active_spacecraft());
         require_mass_properties(*fleet.find_spacecraft(10));
         sim::WorldGeometryFixture::active_ship_for_setup(fleet).set_warp_energy(0);
         sim::WorldGeometryFixture::active_ship_for_setup(fleet).hit_points *= 0.5;
-        expect(fleet.find_spacecraft(10)->warp_energy_j == docked.spacecraft.back().warp_energy_j &&
-            fleet.find_spacecraft(10)->hit_points == docked.spacecraft.back().hit_points &&
+        expect(fleet.find_spacecraft(10)->warp_energy_j == 1e9 &&
+            fleet.find_spacecraft(10)->hit_points == 100 &&
             fleet.find_station(12)->ports.front().occupied_ship == 9 &&
             fleet.find_station(14)->ports.front().occupied_ship == 10, "A28 independent hulls and port zero by station ID");
         auto field = docked;
-        field.stations.back().body.position = field.stations.front().body.position;
-        field.stations.front().shield_radius = 400;
-        field.stations.back().shield_radius = 9000;
+        field.models[3].position = field.models[2].position;
         field.initial_field_stations = {14};
         auto reordered_field = field;
-        std::ranges::reverse(reordered_field.stations);
+        std::swap(reordered_field.models[2], reordered_field.models[3]);
         sim::Simulation field_one(field, 871);
         sim::Simulation field_two(reordered_field, 871);
         expect(!field_one.asteroids().empty() && field_one.asteroids().size() == field_two.asteroids().size(),
@@ -777,13 +747,17 @@ int main() {
                 fleet.find_station(12)->ports.front().occupied_ship == 9, "A28 invalid berth cannot publish");
         };
         auto occupied = docked;
-        occupied.spacecraft.back().docking = sim::DockingReference{12,0};
+        occupied.initial_docking.back() = {10, 12, 0};
         check_invalid_placement(std::move(occupied));
         auto incompatible = docked;
-        incompatible.spacecraft.front().length = 300;
+        auto variants = incompatible.catalog->snapshot();
+        auto large = variants->clone(incompatible.models.front().model, "Oversized");
+        large.replace<sim::Hull>(sim::Hull{"Oversized", 300, 18, 150});
+        incompatible.models.front().model = variants->publish(std::move(large));
+        incompatible.catalog = variants;
         check_invalid_placement(std::move(incompatible));
         auto missing_port = docked;
-        missing_port.spacecraft.front().docking = sim::DockingReference{12,3};
+        missing_port.initial_docking.front().port = 3;
         check_invalid_placement(std::move(missing_port));
         world.reset(example(11, 1e25), 871);
         expect(world.tick() == 0 && world.session_generation() == generation + 1 &&

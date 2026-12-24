@@ -112,12 +112,7 @@ struct WorldData {
     std::optional<CircularPairDefinition> circular_pair;
     double pair_angular_velocity{};
     std::shared_ptr<PrototypeCatalog> prototype_catalog = std::make_shared<PrototypeCatalog>();
-    struct CivilianModel {
-        std::vector<Engine> engines;
-        std::uint64_t cargo_capacity{};
-        PrototypeId model;
-    };
-    std::vector<CivilianModel> civilian_models;
+
 };
 
 struct WorldState : WorldData {
@@ -144,8 +139,8 @@ struct WorldState : WorldData {
 
     public:
     mutable WorldUniverse universe_state;
-    ObjectCollection<Spacecraft, SpacecraftView> spacecraft_list;
-    ObjectCollection<OrbitalStation, OrbitalStationView> station_list;
+    ObjectCollection<FlightControl, SpacecraftView> spacecraft_list;
+    ObjectCollection<StationOrbit, OrbitalStationView> station_list;
     ObjectCollection<DockingPorts, DockingHostView> mobile_hosts;
     ObjectCollection<Missile, MissileView> missile_list;
     ObjectCollection<Projectile, ProjectileView> projectile_list;

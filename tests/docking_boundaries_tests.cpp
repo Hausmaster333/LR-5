@@ -1,3 +1,4 @@
+#include "model_fixture.hpp"
 #include "world_geometry_fixture.hpp"
 #include "sim/simulation.hpp"
 #include <iostream>
@@ -9,25 +10,32 @@ static void check(bool fact,const char* label) {
     if (!fact) throw std::runtime_error(label);
 }
 
-sim::WorldDefinition profile(bool occupied=false) {
+sim::WorldDefinition profile(bool occupied = false, bool powered = true, bool impact = false) {
     sim::WorldDefinition d;
     sim::Galaxy g; g.id=1;
     sim::StarSystem region; region.id=2;
     sim::CelestialBody star; star.id=3; star.mass=1e20; star.radius=1000;
     star.type=sim::CelestialBodyType::Star;
     region.celestial_bodies={star}; g.star_systems={region}; d.universe.galaxies={g};
-    sim::Spacecraft ship; ship.id=10; ship.current_system_id=2;
-    ship.engines.push_back({"Main", sim::EngineRole::Main, {-5, 0}, 10000, 300});
-    d.spacecraft={ship}; d.active_ship=10;
-    sim::OrbitalStation station; station.id=12; station.current_system_id=2; station.orbit_parent_body_id=3;
-    station.body.position=station.previous_position={1e7,0}; station.ports.push_back({});
-    sim::OrbitalStation other=station; other.id=14; other.body.position.x+=1e5;
-    if (occupied) {
-        auto vessel=ship; vessel.id=11;
-        vessel.docking=sim::DockingReference{12,0}; station.ports[0].occupied_ship=11;
-        d.spacecraft.push_back(vessel);
+    auto catalog = std::make_shared<sim::PrototypeCatalog>();
+    d.catalog = catalog;
+    auto vessel = model_fixture::vessel(*catalog);
+    if (powered) vessel.mount("main", model_fixture::motor(*catalog, 10000));
+    std::vector<sim::CircleCollider> geometry;
+    if (impact) {
+        geometry.push_back({{0, 3}, 5});
+        vessel.emplace<sim::CollisionShape>(geometry);
     }
-    d.stations={station,other};
+    const auto model = catalog->publish(std::move(vessel));
+    const auto depot = model_fixture::station(*catalog, sim::constants::station_shield_radius, !impact, geometry);
+    d.active_ship = 10;
+    d.models.push_back({model, 10, 2, {}, {}, 0, 0, {}});
+    d.models.push_back(model_fixture::orbit(depot, 12, {1e7, 0}));
+    d.models.push_back(model_fixture::orbit(depot, 14, {1e7 + 1e5, 0}));
+    if (occupied) {
+        d.models.push_back({model, 11, 2, {}, {}, 0, 0, {}});
+        d.initial_docking.push_back({11, 12, 0});
+    }
     return d;
 }
 
@@ -41,15 +49,9 @@ void setup(sim::Simulation& world,double distance,double speed,double angle,doub
 }
 
 void check_off_center_contact() {
-    auto scene = profile();
-    auto& ship = scene.spacecraft.front();
-    auto& station = scene.stations.front();
-    station.ports.clear();
-    station.stationkeeping_enabled = false;
-    station.colliders = {{{0, 3}, 5}};
-    ship.colliders = {{{0, 3}, 5}};
-    ship.body.position = ship.previous_position = station.body.position + sim::Vec2{9, 0};
-    ship.body.velocity = {-1, 0};
+    auto scene = profile(false, true, true);
+    scene.models.front().position = scene.models[1].position + sim::Vec2{9, 0};
+    scene.models.front().velocity = {-1, 0};
     sim::Simulation world(std::move(scene));
     world.step(sim::constants::fixed_time_step, {});
     const auto& vessel = world.active_spacecraft().body;
@@ -104,14 +106,13 @@ int main() {
     setup(occupied,15,0,0,0);
     check(!occupied.try_toggle_docking_for_ship(10,12,false).success && occupied.docking_solution().station_id==14,
         "an occupied port cannot be selected, distinct station still discoverable");
-    auto unpowered_profile = profile();
-    unpowered_profile.spacecraft.front().engines.clear();
+    auto unpowered_profile = profile(false, false);
     sim::Simulation unpowered(std::move(unpowered_profile));
     setup(unpowered,50,0,0,0);
     check(!unpowered.try_toggle_docking_for_ship(10,12,false).success &&
         !unpowered.active_spacecraft().docking_assist, "soft capture rejects unavailable propulsion");
     auto reserve_profile = profile();
-    reserve_profile.spacecraft.front().fuel_mass = 1e-8;
+    reserve_profile.models.front().fuel = 1e-8;
     sim::Simulation reserve(std::move(reserve_profile));
     setup(reserve,50,0,0,0);
     check(reserve.try_toggle_docking_for_ship(10,12,false).success, "soft capture begins with available fuel");

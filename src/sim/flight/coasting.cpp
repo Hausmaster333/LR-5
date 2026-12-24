@@ -10,68 +10,6 @@
 
 namespace sim {
 
-std::uint32_t Simulation::add_civilian_coaster(std::uint32_t system_id, double radius, double phase) {
-    return add_civilian_coaster(system_id, radius, phase, {});
-}
-
-std::uint32_t Simulation::add_civilian_coaster(std::uint32_t system_id, double radius, double phase,
-    CivilianLoadout loadout) {
-    const auto* system = find_star_system(system_id);
-    if (!system || system->celestial_bodies.size() != 1 || !std::isfinite(radius)
-        || !std::isfinite(phase) || radius <= system->celestial_bodies.front().radius + 100
-        || radius > 1e13) {
-        throw std::invalid_argument("invalid circular civilian spawn");
-    }
-    const auto& star = system->celestial_bodies.front();
-    if (star.type != CelestialBodyType::Star || star.parent_body_id || star.mass <= 0 ||
-        !std::isfinite(star.mass) || !std::isfinite(star.radius) || star.radius <= 0 ||
-        !(radius > star.radius + 100)) {
-        throw std::invalid_argument("civilian spawn requires a fixed central star");
-    }
-    const auto specification = [](const Engine& engine) {
-        return std::tie(engine.name, engine.role, engine.local_position.x, engine.local_position.y,
-            engine.maximum_thrust, engine.specific_impulse, engine.maximum_gimbal,
-            engine.reverse_capable, engine.reverse_thrust_factor);
-    };
-    Spacecraft configuration;
-    configuration.engines = std::move(loadout.engines);
-    validate_passive_engines(configuration);
-    auto model = std::ranges::find_if(civilian_models, [&](const auto& candidate) {
-        return candidate.cargo_capacity == loadout.cargo_capacity_lots
-            && std::ranges::equal(candidate.engines, configuration.engines, {}, specification, specification);
-    });
-    auto serial = next_entity_id;
-    const auto identity = claim_entity_id(serial);
-    const Vec2 radial{std::cos(phase), std::sin(phase)};
-    const Vec2 velocity = perpendicular(radial) * std::sqrt(constants::gravitational_constant * star.mass / radius);
-    ModelPlacement placement{{}, identity, system_id, radial * radius, velocity, 0, 0, {}};
-    if (model == civilian_models.end()) {
-        configuration.name = "Civilian coast";
-        configuration.cargo_capacity_lots = loadout.cargo_capacity_lots;
-        configuration.standard_ammo = configuration.homing_ammo = 0;
-        configuration.colliders.push_back({{}, configuration.bounding_radius});
-        auto candidate = prototype_catalog->snapshot();
-        placement.model = define_spacecraft_model(*candidate, configuration);
-        CivilianModel compiled{configuration.engines, loadout.cargo_capacity_lots, placement.model};
-        civilian_models.reserve(civilian_models.size() + 1);
-        publish_model(*candidate, placement);
-        civilian_models.push_back(std::move(compiled));
-        prototype_catalog = std::move(candidate);
-    } else {
-        placement.model = model->model;
-        publish_model(*prototype_catalog, placement);
-    }
-    next_entity_id = serial;
-    auto& world = world_entities();
-    auto& equipment = world.get<Propulsion>(world.resolve(identity));
-    for (std::size_t index = 0; index < configuration.engines.size(); ++index) {
-        auto& thrust = world.get<EngineThrust>(equipment.engines[index]);
-        thrust.gimbal_angle = configuration.engines[index].gimbal_angle;
-        equipment.engine_work |= thrust.gimbal_angle != 0;
-    }
-    return identity;
-}
-
 void Simulation::pin_coast_detail(std::uint32_t ship, bool pin) {
     if (pin) coast_pins.insert(ship);
     else coast_pins.erase(ship);

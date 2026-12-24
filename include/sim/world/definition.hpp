@@ -1,7 +1,5 @@
 #pragma once
 
-#include "sim/flight/spacecraft.hpp"
-#include "sim/flight/station.hpp"
 #include "sim/models/assembly.hpp"
 #include "sim/world/asteroid.hpp"
 #include "sim/world/universe.hpp"
@@ -29,8 +27,6 @@ struct InitialDockingPlacement {
 
 struct WorldDefinition {
     Universe universe;
-    std::vector<Spacecraft> spacecraft;
-    std::vector<OrbitalStation> stations;
     std::vector<Asteroid> asteroids;
     std::vector<InitialBeaconPlacement> beacon_placements;
     // Ноль зарезервирован для автономной сессии без пилота.

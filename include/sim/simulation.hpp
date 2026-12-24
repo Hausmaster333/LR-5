@@ -68,13 +68,7 @@ class Simulation : private WorldState {
         void pin_coast_detail(std::uint32_t ship, bool pin);
         bool coasting(std::uint32_t ship) const noexcept { return coast_owners.contains(ship); }
         std::uint64_t coast_steps() const noexcept { return coast_work; }
-        // Возвращает стабильный ID; добавление может инвалидировать ссылки на вектор тел.
-        struct CivilianLoadout {
-            std::vector<Engine> engines;
-            std::uint64_t cargo_capacity_lots{};
-        };
-        std::uint32_t add_civilian_coaster(std::uint32_t system, double radius, double phase);
-        std::uint32_t add_civilian_coaster(std::uint32_t system, double radius, double phase, CivilianLoadout loadout);
+        const PrototypeCatalog& models() const noexcept { return *prototype_catalog; }
         std::uint32_t spawn_model(ModelPlacement placement);
         bool remove_model(std::uint32_t id);
         std::optional<PrototypeId> model_of(std::uint32_t id) const;
@@ -352,9 +346,7 @@ class Simulation : private WorldState {
         std::optional<SpacecraftWrite> write_spacecraft(std::uint32_t id);
         std::optional<DockingHostWrite> write_docking_host(std::uint32_t id);
         std::optional<OrbitalStationWrite> write_station(std::uint32_t id);
-        static void validate_passive_engines(const Spacecraft& ship);
-        template <class Ship>
-        static void validate_spacecraft_pose(const Ship& ship);
+        static void validate_spacecraft_pose(const SpacecraftRead& ship);
         bool valid_stationkeeping_target(std::uint32_t station_id) const;
         void apply_stationkeeping(OrbitMotion& station, double time_step);
         void apply_station_attitude_control(OrbitMotion& station, double time_step);

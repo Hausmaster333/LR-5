@@ -28,13 +28,15 @@ StrategyScenario create_strategy_scenario(Simulation& world, AgentSimulation& ag
     const auto relay = region(2).beacon_id;
     const auto destination = region(3).beacon_id;
     const auto phase = std::atan2(beacon->body.position.y, beacon->body.position.x);
-    const auto ship = world.add_civilian_coaster(region(1).system_id, beacon->orbit.semi_major_axis, phase,
-        {scenarios::lr5_interceptor_engines(), 8});
+    const auto carrier = scenarios::civilian_design(world, scenarios::CivilianModelRole::Hauler);
+    const auto ship = world.spawn_model(scenarios::circular_placement(world, carrier,
+        region(1).system_id, beacon->orbit.semi_major_axis, phase));
     world.set_ship_faction(ship, 1);
     const auto* survey_beacon = world.find_beacon(region(4).beacon_id);
     const auto survey_phase = std::atan2(survey_beacon->body.position.y, survey_beacon->body.position.x);
-    const auto scout = world.add_civilian_coaster(region(4).system_id,
-        survey_beacon->orbit.semi_major_axis, survey_phase, {scenarios::lr5_interceptor_engines(), 0});
+    const auto surveyor = scenarios::civilian_design(world, scenarios::CivilianModelRole::Scout);
+    const auto scout = world.spawn_model(scenarios::circular_placement(world, surveyor,
+        region(4).system_id, survey_beacon->orbit.semi_major_axis, survey_phase));
     world.set_ship_faction(scout, 2);
     world.set_ship_faction(world.active_spacecraft_id_value(), 3);
     CivilianTask survey{};

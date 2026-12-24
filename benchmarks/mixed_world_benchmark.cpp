@@ -70,10 +70,9 @@ Run execute(unsigned seed, unsigned zones, bool scaled) {
         "mixed benchmark station customer");
     const auto* anchor = world.find_beacon(demo.source);
     const auto* origin = world.find_star_system_for_beacon(demo.source);
-    sim::Simulation::CivilianLoadout peer_loadout;
-    peer_loadout.engines = world.active_spacecraft().engines;
-    const auto peer = world.add_civilian_coaster(origin->id, anchor->orbit.semi_major_axis + 2.5e6,
-        std::atan2(anchor->body.position.y, anchor->body.position.x), std::move(peer_loadout));
+    const auto design = scenarios::civilian_design(world, scenarios::CivilianModelRole::Scout);
+    const auto peer = world.spawn_model(scenarios::circular_placement(world, design,
+        origin->id, anchor->orbit.semi_major_axis + 2.5e6, std::atan2(anchor->body.position.y, anchor->body.position.x)));
     world.set_ship_faction(peer, 1);
     sim::HierarchicalNavigation planner;
     const auto peer_plan = world.preview_hierarchical_for_ship(peer, demo.source, demo.target, planner);

@@ -116,7 +116,8 @@ void Application::draw_pilot_ui() {
         draw_text(status_message, margin, 114 * scale, 16 * scale, caution);
 
     else if (game.frontier() && viewport.x > 800 * scale)
-        draw_text("W S  Тяга    A D  Вектор    Q E  Поворот    P  Пауза", margin, 114 * scale, 15 * scale, muted);
+        draw_text(ship.engines.empty() ? "Нет двигателей тяги    P  Пауза"
+            : "W S  Тяга    A D  Вектор    Q E  Поворот    P  Пауза", margin, 114 * scale, 15 * scale, muted);
 
     const float strip = (right - margin) / 4.0f;
     const auto metric = [&](float number, const std::string& label, const std::string& value) {
@@ -127,8 +128,10 @@ void Application::draw_pilot_ui() {
     metric(0, docking.has_port && docking.distance <= 1500 ? "Скорость к порту" : "Скорость",
         fixed(docking.has_port && docking.distance <= 1500 ? docking.relative_speed : ship.body.velocity.length(), 1)
             + " м/с");
-    metric(1, "Топливо", fixed(100.0 * percent(ship.fuel_mass, ship.maximum_fuel_mass), 0) + "%");
-    metric(2, "Варп-заряд", engineering(ship.warp_energy_j, "Дж"));
+    metric(1, "Топливо", ship.maximum_fuel_mass > 0
+        ? fixed(100.0 * percent(ship.fuel_mass, ship.maximum_fuel_mass), 0) + "%" : "Нет баков");
+    if (ship.warp_available()) metric(2, "Варп-заряд", engineering(ship.warp_energy_j, "Дж"));
+    else metric(2, "Варп-привод", ship.energy ? "Повреждён" : "Не установлен");
     draw_text(game.frontier() ? "V  Система  ·  B  Атлас" : "V  Карта  ·  F6 Наблюдение", margin + 3 * strip, bottom + 19 * scale, 15 * scale, muted);
 
     if (!ship.alive()) {

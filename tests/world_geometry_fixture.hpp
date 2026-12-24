@@ -60,30 +60,7 @@ struct WorldGeometryFixture {
         auto* ship = world.find_spacecraft_mutable(id);
         if (!ship || ship->docked()) throw std::invalid_argument("fixture: invalid test traveler");
         ship->enter_transit(std::numeric_limits<std::uint64_t>::max());
-        ship->warp_drive.execution.state = WarpState::Transit;
-    }
-
-    static void equip_engines(Simulation& world, std::uint32_t ship, std::vector<Engine> engines) {
-        if (!world.find_spacecraft(ship)) throw std::invalid_argument("fixture: unknown spacecraft");
-        replace_engines(world.world_entities(), world.world_entities().resolve(ship), std::move(engines));
-    }
-
-    static void set_cargo_capacity_for_setup(Simulation& world, std::uint32_t id, std::uint64_t capacity) {
-        auto& entities = world.world_entities();
-        const auto root = entities.resolve(id);
-        auto& holds = entities.get<AssemblyResources>(root).holds;
-        if (holds.empty()) {
-            auto* mounts = entities.try_get<MountedModules>(root);
-            if (!mounts) mounts = &entities.emplace<MountedModules>(root);
-            const auto part = entities.create_module();
-            mounts->children.push_back(part);
-            entities.emplace<Location>(part, Location{Contained{root}});
-            entities.emplace<CargoHold>(part);
-            holds.push_back({part, {}});
-        }
-        if (holds.size() != 1) throw std::invalid_argument("fixture: expected one hold");
-        entities.get<CargoHold>(holds.front().entity).cargo_capacity_lots = capacity;
-        refresh_assembly(entities, root);
+        ship->warp_drive.write().state = WarpState::Transit;
     }
 
     static void set_radar_for_setup(Simulation& world, std::uint32_t id, double range) {

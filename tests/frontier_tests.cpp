@@ -24,6 +24,29 @@ sim::UniversePlan map_plan() {
     return plan;
 }
 
+void check_custom_models() {
+    sim::SettlementPlan settings;
+    settings.settlements = 2;
+    settings.pilot = true;
+    settings.fleet = 4;
+    settings.models = sim::frontier_models(13, true);
+    settings.cargo_capacity = 0;
+    auto& models = *settings.models;
+    sim::Frontier scene(map_plan(), settings);
+    const auto id = scene.outposts().front().ships.at(1);
+    expect(scene.world().model_of(id) == models.carrier
+        && scene.world().find_spacecraft(id)->cargo_capacity_lots == 13
+        && scene.world().model_of(scene.world().active_spacecraft_id_value()) == models.courier, "custom fleet");
+    auto catalog = models.catalog->snapshot();
+    auto local = catalog->clone(models.carrier, "Local");
+    local.unmount("warp");
+    models.carrier = catalog->publish(std::move(local));
+    models.catalog = catalog;
+    expect_throws<std::invalid_argument>([&] { sim::Frontier bad(map_plan(), settings); }, "carrier lacks warp");
+    models.carrier = sim::frontier_models(8, false).carrier;
+    expect_throws<std::invalid_argument>([&] { sim::Frontier bad(map_plan(), settings); }, "foreign carrier");
+}
+
 void check_supply_conflict() {
     auto plan = map_plan();
     plan.galaxies.resize(1);
@@ -510,6 +533,7 @@ int main() {
     return graph_tests::run([] {
         check_mining_relief();
         check_small_fleets();
+        check_custom_models();
         check_supply_conflict();
         check_autonomy();
         check_large_flight_batch();

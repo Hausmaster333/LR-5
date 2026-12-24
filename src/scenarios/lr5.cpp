@@ -1,3 +1,4 @@
+#include "sim/models/construction.hpp"
 #include "scenarios/lr5_parameters.hpp"
 #include "scenarios/lr5.hpp"
 #include "sim/agents/agent_simulation.hpp"
@@ -49,13 +50,9 @@ std::uint32_t station_identity(StationModel model) {
 struct Lr5Builder {
     Universe universe_state;
     OrbitalMotionSystem orbital_motion;
-    std::vector<OrbitalStation> station_list;
-    std::vector<Spacecraft> spacecraft_list;
-    std::map<std::uint32_t, std::uint32_t> source_design;
-    Spacecraft medium_design;
-    Spacecraft heavy_design;
+    std::shared_ptr<PrototypeCatalog> catalog = std::make_shared<PrototypeCatalog>();
+    WorldDefinition scene;
     std::uint32_t next_entity_id = 1;
-    std::uint32_t active_spacecraft_id{};
     std::uint32_t solar_system_id{};
     std::uint32_t active_star_system_id{};
     std::uint32_t saturn_body_id{};
@@ -68,13 +65,8 @@ struct Lr5Builder {
     void initialize_andromeda_system(Galaxy&);
     void initialize_navigation_graph(Universe&);
     void initialize_stations();
-    OrbitalStation create_station(StationModel, std::uint32_t, std::uint32_t, const Orbit&);
+    ModelPlacement create_station(StationModel, std::uint32_t, std::uint32_t, const Orbit&);
     void initialize_spacecrafts();
-    void initialize_interceptor();
-    void initialize_medium_cruiser();
-    void initialize_heavy_battleship();
-    void initialize_trappist_cruiser();
-    void initialize_andromeda_battleship();
 
     std::uint32_t next_id() {
         // Диапазон каталога станций и кораблей не зависит от числа узлов и ворот.
@@ -122,22 +114,7 @@ struct Lr5Builder {
         return beacon.id;
     }
 
-    OrbitalStation* station_for(std::uint32_t id) {
-        const auto station = std::ranges::find(station_list, id, &OrbitalStation::id);
-        return station == station_list.end() ? nullptr : &*station;
-    }
-    OrbitalStation& solar_station() {
-        auto* station = station_for(lr5_solar_station);
-        if (!station) throw std::logic_error("LR-5 solar station role not linked");
-        return *station;
-    }
 };
-
-DockingPort& require_port(OrbitalStation& station, std::size_t id) {
-    auto port = std::ranges::find(station.ports, id, &DockingPort::id);
-    if (port == station.ports.end()) throw std::logic_error("LR-5 port role not linked");
-    return *port;
-}
 
 void Lr5Builder::initialize_universe() {
     Galaxy milky_way;
@@ -590,27 +567,24 @@ void Lr5Builder::initialize_navigation_graph(Universe& universe) {
 }
 
 
-OrbitalStation Lr5Builder::create_station(
+ModelPlacement Lr5Builder::create_station(
     StationModel station_class,
     std::uint32_t system_id,
     std::uint32_t parent_body_id,
     const Orbit& orbit
 ) {
-    OrbitalStation station;
-    station.id = station_identity(station_class);
-    station.current_system_id = system_id;
-    station.orbit_parent_body_id = parent_body_id;
-    station.target_orbit = orbit;
-    station.stationkeeping_enabled = true;
-
+    std::string name;
+    double width, height, dry_mass, fuel, shield_radius;
+    std::vector<StationCollider> colliders;
+    std::vector<DockingPort> ports;
     if (station_class == StationModel::SaturnComplex) {
-        station.name = "Saturn Orbital Complex";
-        station.width = 1'400.0;
-        station.height = 800.0;
-        station.dry_mass = 12.0e9;
-        station.stationkeeping_fuel_mass = 1.0e9;
-        station.shield_radius = 1'800.0;
-        station.colliders = {
+        name = "Saturn Orbital Complex";
+        width = 1'400.0;
+        height = 800.0;
+        dry_mass = 12.0e9;
+        fuel = 1.0e9;
+        shield_radius = 1'800.0;
+        colliders = {
         {{0.0, 0.0}, 260.0},
         {{-330.0, 0.0}, 235.0},
         {{330.0, 0.0}, 235.0},
@@ -625,7 +599,7 @@ OrbitalStation Lr5Builder::create_station(
         {{-15.0, -310.0}, 55.0},
         {{-15.0, 310.0}, 55.0}
         };
-        station.ports = {
+        ports = {
         {0, "S-1", DockClass::Small, {-680.0, -195.0}, {-1.0, 0.0}, 80.0, 16.0, 120.0, {}},
         {1, "S-2", DockClass::Small, {-680.0, 195.0}, {-1.0, 0.0}, 80.0, 16.0, 120.0, {}},
         {2, "S-3", DockClass::Small, {-140.0, -250.0}, {0.0, -1.0}, 80.0, 16.0, 120.0, {}},
@@ -638,18 +612,18 @@ OrbitalStation Lr5Builder::create_station(
         {9, "H-1", DockClass::Heavy, {680.0, 0.0}, {1.0, 0.0}, 1'000.0, 180.0, 900.0, {}}
         };
     } else if (station_class == StationModel::TrappistResearch) {
-        station.name = "TRAPPIST-1 E Research Complex";
-        station.width = 1'000.0;
-        station.height = 600.0;
-        station.dry_mass = 6.0e9;
-        station.stationkeeping_fuel_mass = 0.6e9;
-        station.shield_radius = 1'400.0;
-        station.colliders = {
+        name = "TRAPPIST-1 E Research Complex";
+        width = 1'000.0;
+        height = 600.0;
+        dry_mass = 6.0e9;
+        fuel = 0.6e9;
+        shield_radius = 1'400.0;
+        colliders = {
             {{-260.0, 0.0}, 170.0}, {{0.0, 0.0}, 210.0},
             {{250.0, 0.0}, 165.0}, {{0.0, 220.0}, 95.0},
             {{0.0, -220.0}, 95.0}
         };
-        station.ports = {
+        ports = {
             {0, "S-1", DockClass::Small, {-480.0, 160.0}, {-1.0, 0.0}, 80.0, 16.0, 120.0, {}},
             {1, "S-2", DockClass::Small, {-480.0, -160.0}, {-1.0, 0.0}, 80.0, 16.0, 120.0, {}},
             {2, "S-3", DockClass::Small, {0.0, 290.0}, {0.0, 1.0}, 80.0, 16.0, 120.0, {}},
@@ -658,18 +632,18 @@ OrbitalStation Lr5Builder::create_station(
             {5, "M-2", DockClass::Medium, {-490.0, 0.0}, {-1.0, 0.0}, 250.0, 60.0, 300.0, {}}
         };
     } else {
-        station.name = "Andromeda Gateway Bastion";
-        station.width = 2'000.0;
-        station.height = 1'100.0;
-        station.dry_mass = 30.0e9;
-        station.stationkeeping_fuel_mass = 3.0e9;
-        station.shield_radius = 2'800.0;
-        station.colliders = {
+        name = "Andromeda Gateway Bastion";
+        width = 2'000.0;
+        height = 1'100.0;
+        dry_mass = 30.0e9;
+        fuel = 3.0e9;
+        shield_radius = 2'800.0;
+        colliders = {
             {{-600.0, 0.0}, 320.0}, {{-250.0, 0.0}, 390.0},
             {{170.0, 0.0}, 410.0}, {{590.0, 0.0}, 300.0},
             {{-150.0, 420.0}, 150.0}, {{-150.0, -420.0}, 150.0}
         };
-        station.ports = {
+        ports = {
             {0, "S-1", DockClass::Small, {-950.0, 300.0}, {-1.0, 0.0}, 80.0, 16.0, 120.0, {}},
             {1, "S-2", DockClass::Small, {-950.0, -300.0}, {-1.0, 0.0}, 80.0, 16.0, 120.0, {}},
             {2, "S-3", DockClass::Small, {-150.0, 540.0}, {0.0, 1.0}, 80.0, 16.0, 120.0, {}},
@@ -680,16 +654,24 @@ OrbitalStation Lr5Builder::create_station(
         };
     }
 
-    return station;
+    auto model = catalog->create(name);
+    model.emplace<Hull>(name, height, width, std::hypot(width, height) * 0.5);
+    model.emplace<MassDefinition>(rectangular_mass(dry_mass, height, width));
+    model.emplace<CollisionShape>(std::move(colliders));
+    model.emplace<OrbitControlDefinition>(shield_radius);
+    model.emplace<DockingPorts>(std::move(ports));
+    model.emplace<MountPoints>(std::vector{socket("reserve", MountKind::Tank)});
+    model.mount("reserve", publish_module(*catalog, "Station reserve", MountKind::Tank, FuelDefinition{fuel}));
+    return {catalog->publish(std::move(model)), station_identity(station_class), system_id, {}, {}, 0, 0,
+        {}, StationPlacement{parent_body_id, orbit, true}};
 }
 
 // Создает станции всех локальных систем
 void Lr5Builder::initialize_stations() {
-    station_list.clear();
     Orbit saturn_orbit;
     saturn_orbit.semi_major_axis = scenarios::lr5_parameters::pan_orbital_radius;
     saturn_orbit.initial_true_anomaly = 206'000.0 / scenarios::lr5_parameters::pan_orbital_radius;
-    station_list.push_back(create_station(
+    scene.models.push_back(create_station(
         StationModel::SaturnComplex,
         solar_system_id,
         saturn_body_id,
@@ -700,7 +682,7 @@ void Lr5Builder::initialize_stations() {
     trappist_orbit.semi_major_axis = 40.0e6;
     trappist_orbit.eccentricity = 0.002;
     trappist_orbit.initial_true_anomaly = 0.8;
-    station_list.push_back(create_station(
+    scene.models.push_back(create_station(
         StationModel::TrappistResearch,
         trappist_system_id,
         trappist_station_body,
@@ -711,7 +693,7 @@ void Lr5Builder::initialize_stations() {
     andromeda_orbit.semi_major_axis = 120.0e6;
     andromeda_orbit.eccentricity = 0.005;
     andromeda_orbit.initial_true_anomaly = 2.1;
-    station_list.push_back(create_station(
+    scene.models.push_back(create_station(
         StationModel::AndromedaBastion,
         andromeda_system_id,
         andromeda_station_body,
@@ -719,227 +701,186 @@ void Lr5Builder::initialize_stations() {
     ));
 }
 
-// Создает начальные корабли
+PrototypeId motor(PrototypeCatalog& catalog, std::string name, EngineRole role, double thrust,
+    double impulse, double gimbal = 0, double reverse = 0.30) {
+    return publish_module(catalog, name, MountKind::Engine,
+        EngineSpecification{name, role, thrust, impulse, gimbal, true, reverse}, {Connection::Fuel});
+}
+
+MountPoint engine_slot(std::string name, Vec2 position) {
+    return socket(std::move(name), MountKind::Engine, position, {Connection::Fuel});
+}
+
 void Lr5Builder::initialize_spacecrafts() {
-    // Создаем корабли в порядке их начальных доков
-    initialize_interceptor();
-    initialize_medium_cruiser();
-    initialize_heavy_battleship();
-    initialize_trappist_cruiser();
-    initialize_andromeda_battleship();
+    auto& models = *catalog;
+    const auto warp = publish_module(models, "Warp drive", MountKind::WarpDrive,
+        WarpDefinition{{1, 1, 3, 6, 0.7}, {1e9}}, {Connection::Power});
+    const auto turret = publish_module(models, "Railgun mount", MountKind::Turret,
+        TurretSpecification{constants::pi / 2}, {Connection::Power});
+    const auto tank = [&](double capacity) {
+        return publish_module(models, "Fuel tank", MountKind::Tank, FuelDefinition{capacity});
+    };
+    const auto hold = [&](std::uint64_t capacity) {
+        return publish_module(models, "Hold", MountKind::Cargo, CargoDefinition{capacity, 0});
+    };
+    const auto launcher = [&](double reload) {
+        return publish_module(models, "Launcher", MountKind::Launcher, LauncherDefinition{{}, reload});
+    };
+    const auto central = motor(models, "Central", EngineRole::Main, 700000, 450, constants::pi / 12);
+    const auto left = motor(models, "Left", EngineRole::Left, 160000, 450);
+    const auto right = motor(models, "Right", EngineRole::Right, 160000, 450);
+    const auto small_hold = hold(1);
+    auto base = models.create("Light hull");
+    base.emplace<FlightControlDefinition>();
+    base.emplace<MassDefinition>(rectangular_mass(28000, 30, 18));
+    base.emplace<HealthDefinition>(100.0, 3e6);
+    base.emplace<Sensors>(10000.0, 6000.0);
+    base.emplace<MountPoints>(std::vector{
+        socket("warp", MountKind::WarpDrive, {}, {Connection::Power}),
+        socket("tank", MountKind::Tank), socket("cargo", MountKind::Cargo),
+        socket("launcher", MountKind::Launcher),
+        engine_slot("main", {-11.4, 0}), engine_slot("left", {-11.2, 4.5}), engine_slot("right", {-11.2, -4.5})
+    });
+    base.mount("warp", warp);
+    base.mount("tank", tank(24000));
+    const auto light = models.publish_set(std::move(base));
+    auto propulsion = models.create("Light propulsion");
+    propulsion.mount("main", central);
+    propulsion.mount("left", left);
+    propulsion.mount("right", right);
+    const auto motors = models.publish_set(std::move(propulsion));
 
+    auto fighter = models.create("Interceptor");
+    fighter.apply(light);
+    fighter.apply(motors);
+    fighter.emplace<Hull>("INTERCEPTOR", 30.0, 18.0, 16.0);
+    fighter.emplace<Appearance>(SpacecraftClass::Interceptor);
+    fighter.emplace<CollisionShape>(std::vector<CircleCollider>{{{-5, 0}, 9}, {{7, 0}, 7}});
+    fighter.mount("cargo", small_hold);
+    fighter.mount("launcher", launcher(0.55));
+    const auto interceptor = publish_armed(models, std::move(fighter), {8, 16, 0}, MissileSpecification{},
+        MissileSpecification{400, 210, 30000, 300, 2, 10000, constants::pi, 30, false}, {});
 
+    for (auto role : {CivilianModelRole::Coaster, CivilianModelRole::Scout, CivilianModelRole::Hauler}) {
+        auto vessel = models.create("Civilian coast");
+        vessel.apply(light);
+        vessel.emplace<CivilianModelRole>(role);
+        vessel.emplace<Hull>("Civilian coast", 30.0, 18.0, 15.0);
+        vessel.emplace<Appearance>(SpacecraftClass::Interceptor);
+        vessel.emplace<CollisionShape>(std::vector<CircleCollider>{{{}, 15}});
+        if (role != CivilianModelRole::Coaster) vessel.apply(motors);
+        if (role == CivilianModelRole::Hauler) vessel.mount("cargo", hold(8));
+        models.publish(std::move(vessel));
+    }
+
+    auto cruiser = models.create("Medium cruiser");
+    cruiser.emplace<FlightControlDefinition>();
+    cruiser.emplace<Hull>("MEDIUM CRUISER", 250.0, 100.0, 130.0);
+    cruiser.emplace<Appearance>(SpacecraftClass::MediumCruiser);
+    cruiser.emplace<MassDefinition>(rectangular_mass(12e6, 250, 100));
+    cruiser.emplace<HealthDefinition>(1000.0, 100e6);
+    cruiser.emplace<Sensors>(25000.0, 15000.0);
+    cruiser.emplace<CollisionShape>(std::vector<CircleCollider>{{{-75, 0}, 48}, {{10, 0}, 46}, {{85, 0}, 30}});
+    cruiser.emplace<MountPoints>(std::vector{
+        socket("warp", MountKind::WarpDrive, {}, {Connection::Power}),
+        socket("tank", MountKind::Tank), socket("cargo", MountKind::Cargo),
+        socket("upper", MountKind::Launcher, {0, 12}), socket("lower", MountKind::Launcher, {0, -12}),
+        engine_slot("main_top", {-97, 9.5}), engine_slot("main_bottom", {-97, -8.5}),
+        engine_slot("left_top", {-97, 40.5}), engine_slot("left_bottom", {-97, 27.5}),
+        engine_slot("right_top", {-97, -27}), engine_slot("right_bottom", {-97, -40}),
+        socket("gun_top", MountKind::Turret, {-10, 21}, {Connection::Power}),
+        socket("gun_bottom", MountKind::Turret, {-10, -21}, {Connection::Power})
+    });
+    cruiser.mount("warp", warp);
+    cruiser.mount("tank", tank(8e6));
+    cruiser.mount("cargo", small_hold);
+    const auto medium_launcher = launcher(0.35);
+    cruiser.mount("upper", medium_launcher);
+    cruiser.mount("lower", medium_launcher);
+    const auto main_pair = motor(models, "Main", EngineRole::Main, 6e6, 480);
+    const auto left_pair = motor(models, "Left", EngineRole::Left, 2e6, 480);
+    const auto right_pair = motor(models, "Right", EngineRole::Right, 2e6, 480);
+    cruiser.mount("main_top", main_pair);
+    cruiser.mount("main_bottom", main_pair);
+    cruiser.mount("left_top", left_pair);
+    cruiser.mount("left_bottom", left_pair);
+    cruiser.mount("right_top", right_pair);
+    cruiser.mount("right_bottom", right_pair);
+    cruiser.mount("gun_top", turret);
+    cruiser.mount("gun_bottom", turret);
+    const auto medium = publish_armed(models, std::move(cruiser), {40, 24, 300}, MissileSpecification{},
+        MissileSpecification{400, 210, 30000, 300, 2, 25000, constants::pi, 30, false}, RailgunSpecification{});
+
+    auto battleship = models.create("Heavy battleship");
+    battleship.emplace<FlightControlDefinition>();
+    battleship.emplace<Hull>("HEAVY BATTLESHIP", 800.0, 320.0, 430.0);
+    battleship.emplace<Appearance>(SpacecraftClass::HeavyBattleship);
+    battleship.emplace<MassDefinition>(rectangular_mass(2.2e9, 800, 320));
+    battleship.emplace<HealthDefinition>(5000.0, 5e9);
+    battleship.emplace<Sensors>(60000.0, 40000.0);
+    battleship.emplace<CollisionShape>(std::vector<CircleCollider>{
+        {{-260, 0}, 145}, {{-60, 0}, 155}, {{155, 0}, 125}, {{315, 0}, 72}
+    });
+    battleship.emplace<MountPoints>(std::vector{
+        socket("warp", MountKind::WarpDrive, {}, {Connection::Power}), socket("tank", MountKind::Tank),
+        socket("upper", MountKind::Launcher, {0, 55}), socket("lower", MountKind::Launcher, {0, -55}),
+        engine_slot("center", {-355, 0}), engine_slot("main_top", {-350, 40}), engine_slot("main_bottom", {-350, -40}),
+        engine_slot("left", {-355, 95}), engine_slot("right", {-355, -95}),
+        socket("aft_top", MountKind::Turret, {-80, 108}, {Connection::Power}),
+        socket("aft_bottom", MountKind::Turret, {-80, -108}, {Connection::Power}),
+        socket("bow_top", MountKind::Turret, {120, 82}, {Connection::Power}),
+        socket("bow_bottom", MountKind::Turret, {120, -82}, {Connection::Power})
+    });
+    battleship.mount("warp", warp);
+    battleship.mount("tank", tank(1.1e9));
+    const auto heavy_launcher = launcher(0.8);
+    battleship.mount("upper", heavy_launcher);
+    battleship.mount("lower", heavy_launcher);
+    battleship.mount("center", motor(models, "Main center", EngineRole::Main, 300e6, 650, constants::pi / 36, 0.20));
+    const auto main = motor(models, "Main", EngineRole::Main, 300e6, 650, 0, 0.20);
+    battleship.mount("main_top", main);
+    battleship.mount("main_bottom", main);
+    battleship.mount("left", motor(models, "Auxiliary left", EngineRole::Left, 100e6, 650, 0, 0.20));
+    battleship.mount("right", motor(models, "Auxiliary right", EngineRole::Right, 100e6, 650, 0, 0.20));
+    for (auto slot : {"aft_top", "aft_bottom", "bow_top", "bow_bottom"}) battleship.mount(slot, turret);
+    const auto heavy = publish_armed(models, std::move(battleship), {80, 48, 1200},
+        MissileSpecification{20000, 12000, 4e6, 450, 4, 0, constants::pi / 4, 90, true},
+        MissileSpecification{35000, 23000, 7e6, 480, 6, 60000, constants::pi / 4, 120, true},
+        RailgunSpecification{5000, 6000, 2.5, 20, 1});
+
+    const auto berth = [&](PrototypeId design, std::uint32_t id, std::uint32_t system,
+        std::uint32_t station, std::size_t port, std::optional<std::string> name = {}) {
+        scene.models.push_back({design, id, system, {}, {}, 0, 0, {}, {}, {}, {}, std::move(name)});
+        scene.initial_docking.push_back({id, station, port});
+    };
+    berth(interceptor, lr5_cargo_ship, solar_system_id, lr5_solar_station, 2);
+    berth(medium, lr5_scout_ship, solar_system_id, lr5_solar_station, 7);
+    berth(heavy, lr5_heavy_ship, solar_system_id, lr5_solar_station, 9);
+    berth(medium, lr5_trappist_ship, trappist_system_id, lr5_trappist_station, 4, "TRAPPIST RESEARCH CRUISER");
+    berth(heavy, lr5_andromeda_ship, andromeda_system_id, lr5_andromeda_station, 6, "ANDROMEDA GUARD BATTLESHIP");
 }
-
-// Создает перехватчик
-void Lr5Builder::initialize_interceptor() {
-    Spacecraft ship;
-
-    // Задаем корпус, двигатели и начальный док
-    ship.id = lr5_cargo_ship;
-    ship.current_system_id = solar_system_id;
-    ship.name = "INTERCEPTOR";
-    ship.cargo_capacity_lots = 1;
-    ship.bounding_radius = 16.0;
-    ship.colliders = {{{-5.0, 0.0}, 9.0}, {{7.0, 0.0}, 7.0}};
-    ship.homing_missile = {
-        400.0, 210.0, 30'000.0, 300.0, 2.0, 10'000.0,
-        constants::pi, 30.0, false
-    };
-    ship.engines = lr5_interceptor_engines();
-    ship.body.mass = ship.total_mass();
-    ship.body.inertia = ship.moment_of_inertia();
-
-    // Привязываем перехватчик к малому порту S-3 по ID
-    DockingPort& port = require_port(solar_station(), 2);
-    ship.docking = DockingReference{solar_station().id, port.id};
-
-    spacecraft_list.push_back(ship);
-    active_spacecraft_id = ship.id;
-    port.occupied_ship = ship.id;
-}
-
-// Создает средний крейсер
-void Lr5Builder::initialize_medium_cruiser() {
-    Spacecraft ship;
-
-    // Настраиваем массу, вооружение и коллайдеры крейсера
-    ship.id = lr5_scout_ship;
-    ship.current_system_id = solar_system_id;
-    ship.spacecraft_class = SpacecraftClass::MediumCruiser;
-    ship.launchers = {
-        {{0, 12}, {{}, 0.35}},
-        {{0, -12}, {{}, 0.35}}
-    };
-    ship.name = "MEDIUM CRUISER";
-    ship.cargo_capacity_lots = 1;
-    ship.length = 250.0;
-    ship.width = 100.0;
-    ship.dry_mass = 12.0e6;
-    ship.fuel_mass = 8.0e6;
-    ship.maximum_fuel_mass = 8.0e6;
-    ship.standard_ammo = 40;
-    ship.homing_ammo = 24;
-    ship.railgun_ammo = 300;
-    ship.hit_points = 1'000.0;
-    ship.maximum_hit_points = 1'000.0;
-    ship.impact_energy_per_hit_point = 100.0e6;
-    ship.bounding_radius = 130.0;
-    ship.radar_range = 25'000.0;
-    ship.target_acquisition_range = 15'000.0;
-    ship.homing_missile = {
-        400.0, 210.0, 30'000.0, 300.0, 2.0, 25'000.0,
-        constants::pi, 30.0, false
-    };
-    ship.colliders = {
-        {{-75.0, 0.0}, 48.0},
-        {{10.0, 0.0}, 46.0},
-        {{85.0, 0.0}, 30.0}
-    };
-    ship.engines = {
-        {"Main upper", EngineRole::Main, {-97.0, 9.5}, 6.0e6, 480.0},
-        {"Main lower", EngineRole::Main, {-97.0, -8.5}, 6.0e6, 480.0},
-        {"Left upper", EngineRole::Left, {-97.0, 40.5}, 2.0e6, 480.0},
-        {"Left lower", EngineRole::Left, {-97.0, 27.5}, 2.0e6, 480.0},
-        {"Right upper", EngineRole::Right, {-97.0, -27.0}, 2.0e6, 480.0},
-        {"Right lower", EngineRole::Right, {-97.0, -40.0}, 2.0e6, 480.0}
-    };
-    ship.turrets = {{{-10.0, 21.0}}, {{-10.0, -21.0}}};
-    ship.body.mass = ship.total_mass();
-    ship.body.inertia = ship.moment_of_inertia();
-
-    medium_design = ship;
-    // Привязываем крейсер к среднему порту M-2 по ID
-    DockingPort& port = require_port(solar_station(), 7);
-    ship.docking = DockingReference{solar_station().id, port.id};
-
-    spacecraft_list.push_back(ship);
-    port.occupied_ship = ship.id;
-}
-
-// Создает тяжелый линкор
-void Lr5Builder::initialize_heavy_battleship() {
-    Spacecraft ship;
-
-    // Настраиваем тяжелый линкор и его вооружение
-    ship.id = lr5_heavy_ship;
-    ship.current_system_id = solar_system_id;
-    ship.spacecraft_class = SpacecraftClass::HeavyBattleship;
-    ship.launchers = {
-        {{0, 55}, {{}, 0.8}},
-        {{0, -55}, {{}, 0.8}}
-    };
-    ship.name = "HEAVY BATTLESHIP";
-    ship.length = 800.0;
-    ship.width = 320.0;
-    ship.dry_mass = 2.2e9;
-    ship.fuel_mass = 1.1e9;
-    ship.maximum_fuel_mass = 1.1e9;
-    ship.standard_ammo = 80;
-    ship.homing_ammo = 48;
-    ship.railgun_ammo = 1'200;
-    ship.hit_points = 5'000.0;
-    ship.maximum_hit_points = 5'000.0;
-    ship.impact_energy_per_hit_point = 5.0e9;
-    ship.bounding_radius = 430.0;
-    ship.radar_range = 60'000.0;
-    ship.target_acquisition_range = 40'000.0;
-    ship.standard_missile = {
-        20'000.0, 12'000.0, 4.0e6, 450.0, 4.0, 0.0,
-        45.0 * constants::pi / 180.0, 90.0, true
-    };
-    ship.homing_missile = {
-        35'000.0, 23'000.0, 7.0e6, 480.0, 6.0, 60'000.0,
-        45.0 * constants::pi / 180.0, 120.0, true
-    };
-    ship.railgun = {5'000.0, 6'000.0, 2.5, 20.0, 1.0};
-    ship.colliders = {
-        {{-260.0, 0.0}, 145.0},
-        {{-60.0, 0.0}, 155.0},
-        {{155.0, 0.0}, 125.0},
-        {{315.0, 0.0}, 72.0}
-    };
-    ship.engines = {
-        {"Main center", EngineRole::Main, {-355.0, 0.0}, 300.0e6, 650.0,
-         0.0, 5.0 * constants::pi / 180.0, false, 0.0, true, false, 0.20},
-        {"Main upper", EngineRole::Main, {-350.0, 40.0}, 300.0e6, 650.0,
-         0.0, 0.0, false, 0.0, true, false, 0.20},
-        {"Main lower", EngineRole::Main, {-350.0, -40.0}, 300.0e6, 650.0,
-         0.0, 0.0, false, 0.0, true, false, 0.20},
-        {"Auxiliary left", EngineRole::Left, {-355.0, 95.0}, 100.0e6, 650.0,
-         0.0, 0.0, false, 0.0, true, false, 0.20},
-        {"Auxiliary right", EngineRole::Right, {-355.0, -95.0}, 100.0e6, 650.0,
-         0.0, 0.0, false, 0.0, true, false, 0.20}
-    };
-    ship.turrets = {
-        {{-80.0, 108.0}},
-        {{-80.0, -108.0}},
-        {{120.0, 82.0}},
-        {{120.0, -82.0}}
-    };
-    ship.body.mass = ship.total_mass();
-    ship.body.inertia = ship.moment_of_inertia();
-
-    heavy_design = ship;
-    // Привязываем линкор к тяжелому порту H-1 по ID
-    DockingPort& port = require_port(solar_station(), 9);
-    ship.docking = DockingReference{solar_station().id, port.id};
-
-    spacecraft_list.push_back(ship);
-    port.occupied_ship = ship.id;
-}
-
-// Добавляет исследовательский крейсер TRAPPIST-1
-void Lr5Builder::initialize_trappist_cruiser() {
-    auto* station = station_for(lr5_trappist_station);
-    if (!station) throw std::logic_error("LR-5 station role not linked");
-    Spacecraft ship = medium_design;
-    ship.id = lr5_trappist_ship;
-    source_design.emplace(ship.id, medium_design.id);
-    ship.name = "TRAPPIST RESEARCH CRUISER";
-    ship.current_system_id = station->current_system_id;
-    ship.selected_target.reset();
-    ship.warp_drive = {};
-
-    // Привязываем крейсер к среднему порту M-1 по ID
-    DockingPort& port = require_port(*station, 4);
-    ship.docking = DockingReference{station->id, port.id};
-    ship.docking_assist.reset();
-    port.occupied_ship = ship.id;
-    spacecraft_list.push_back(ship);
-}
-
-// Добавляет линкор охраны Andromeda Gateway
-void Lr5Builder::initialize_andromeda_battleship() {
-    auto* station = station_for(lr5_andromeda_station);
-    if (!station) throw std::logic_error("LR-5 station role not linked");
-    Spacecraft ship = heavy_design;
-    ship.id = lr5_andromeda_ship;
-    source_design.emplace(ship.id, heavy_design.id);
-    ship.name = "ANDROMEDA GUARD BATTLESHIP";
-    ship.current_system_id = station->current_system_id;
-    ship.selected_target.reset();
-    ship.warp_drive = {};
-
-    // Привязываем линкор к тяжелому порту H-1 по ID
-    DockingPort& port = require_port(*station, 6);
-    ship.docking = DockingReference{station->id, port.id};
-    ship.docking_assist.reset();
-    port.occupied_ship = ship.id;
-    spacecraft_list.push_back(ship);
-}
-
 
 } // namespace
 
-std::vector<sim::Engine> lr5_interceptor_engines() {
-    using sim::EngineRole;
-    namespace constants = sim::constants;
-    return {
-        {"Central", EngineRole::Main, {-11.4, 0.0}, 700'000.0, 450.0, 0.0, 15.0 * constants::pi / 180.0},
-        {"Left", EngineRole::Left, {-11.2, 4.5}, 160'000.0, 450.0},
-        {"Right", EngineRole::Right, {-11.2, -4.5}, 160'000.0, 450.0}
-    };
+sim::PrototypeId civilian_design(const sim::Simulation& world, CivilianModelRole role) {
+    for (const auto& model : world.models().matching<CivilianModelRole>()) {
+        if (*world.models().try_get<CivilianModelRole>(model) == role) return model;
+    }
+    throw std::invalid_argument("missing civilian design");
+}
+
+sim::ModelPlacement circular_placement(const sim::Simulation& world, sim::PrototypeId model,
+    std::uint32_t system_id, double radius, double phase) {
+    const auto* system = world.find_star_system(system_id);
+    if (!system || system->celestial_bodies.size() != 1 || !std::isfinite(radius)
+        || !std::isfinite(phase) || radius > 1e13) throw std::invalid_argument("invalid circular orbit");
+    const auto& star = system->celestial_bodies.front();
+    if (star.type != sim::CelestialBodyType::Star || star.parent_body_id || star.mass <= 0 ||
+        !std::isfinite(star.mass) || !std::isfinite(star.radius) || star.radius <= 0 ||
+        !(radius > star.radius + 100)) throw std::invalid_argument("orbit requires a fixed central star");
+    const sim::Vec2 radial{std::cos(phase), std::sin(phase)};
+    const auto velocity = perpendicular(radial) * std::sqrt(sim::constants::gravitational_constant * star.mass / radius);
+    return {model, 0, system_id, radial * radius, velocity, 0, 0, {}};
 }
 
 sim::WorldDefinition make_lr5() {
@@ -947,31 +888,10 @@ sim::WorldDefinition make_lr5() {
     builder.initialize_universe();
     builder.initialize_stations();
     builder.initialize_spacecrafts();
-    sim::WorldDefinition world;
+    auto world = std::move(builder.scene);
     world.universe = std::move(builder.universe_state);
-    world.active_ship = builder.active_spacecraft_id;
-    auto catalog = std::make_shared<PrototypeCatalog>();
-    for (const auto& station : builder.station_list) {
-        world.models.push_back({define_station_model(*catalog, station), station.id, station.current_system_id,
-            station.body.position, station.body.velocity, station.body.angle, station.body.angular_velocity,
-            station.stationkeeping_fuel_mass, StationPlacement{station.orbit_parent_body_id, station.target_orbit,
-                station.stationkeeping_enabled}});
-    }
-    std::map<std::uint32_t, PrototypeId> spacecraft_models;
-    for (const auto& ship : builder.spacecraft_list) {
-        // Только явно клонированные конструкции разделяют публикацию.
-        const auto design_id = builder.source_design.find(ship.id);
-        const auto key = design_id == builder.source_design.end() ? ship.id : design_id->second;
-        auto [design, inserted] = spacecraft_models.try_emplace(key);
-        if (inserted) design->second = define_spacecraft_model(*catalog, ship);
-        world.models.push_back({design->second, ship.id, ship.current_system_id, ship.body.position,
-            ship.body.velocity, ship.body.angle, ship.body.angular_velocity, ship.fuel_mass, {}, {},
-            ship.hit_points, ship.name});
-        if (ship.docking) {
-            world.initial_docking.push_back({ship.id, ship.docking->station_id, ship.docking->port_id});
-        }
-    }
-    world.catalog = std::move(catalog);
+    world.active_ship = lr5_cargo_ship;
+    world.catalog = std::move(builder.catalog);
     world.circular_pair = sim::CircularPairDefinition{builder.solar_system_id, builder.saturn_body_id,
         builder.pan_body_id, scenarios::lr5_parameters::pan_orbital_radius, 0.0, "Сатурн", "Пан"};
     world.initial_orbit_stations = {lr5_solar_station, lr5_trappist_station, lr5_andromeda_station};

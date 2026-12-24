@@ -45,12 +45,10 @@ void rejected_reset_keeps_accepted_transit() {
     const auto epoch = world.time();
     sim::Simulation control(world);
     auto malformed = scenarios::make_lr5();
-    sim::Spacecraft unpublished;
-    unpublished.id = 9000;
-    unpublished.current_system_id = scenarios::lr5_solar_system;
-    unpublished.warp_drive.state = sim::WarpState::Transit;
-    unpublished.warp_drive.transit_id = 7;
-    malformed.spacecraft.push_back(std::move(unpublished));
+    auto invalid = malformed.models.back();
+    invalid.id = 9000;
+    invalid.system = 0;
+    malformed.models.push_back(invalid);
     bool refused = false;
     try {
         world.reset(std::move(malformed), 99);
@@ -72,7 +70,8 @@ void rejected_reset_keeps_accepted_transit() {
         (actual->body.position - expected->body.position).length() == 0.0 && world.tick() == control.tick(),
         "X03 pending arrival, admitted charge and pose survive failed reset");
     const auto zone = fixture.systems[1].system_id;
-    expect(world.add_civilian_coaster(zone, 2.5e9, 0.4) == control.add_civilian_coaster(zone, 2.5e9, 0.4),
+    const auto placement = scenarios::circular_placement(world, *world.model_of(ship_id), zone, 2.5e9, 0.4);
+    expect(world.spawn_model(placement) == control.spawn_model(placement),
         "X03 next identity is not spent by the failed load");
     world.reset(scenarios::make_lr5(), 99);
     expect(world.session_generation() == generation + 1 && world.tick() == 0,

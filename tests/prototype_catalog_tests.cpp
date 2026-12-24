@@ -1,3 +1,4 @@
+#include "model_fixture.hpp"
 #include "sim/models/assembly.hpp"
 #include "sim/flight/flight_objects.hpp"
 #include "sim/simulation.hpp"
@@ -231,11 +232,17 @@ WorldDefinition model_scene() {
 
 void composition_contracts() {
     PrototypeCatalog catalog;
-    Spacecraft broken;
-    broken.length = -1;
+    auto broken = catalog.create("broken");
+    broken.emplace<Hull>(Hull{"broken", -1, 1, 1});
     const auto existing = make_tank(catalog, 80);
-    expect_throws<std::invalid_argument>([&] { define_spacecraft_model(catalog, broken); }, "invalid root");
+    expect_throws<std::invalid_argument>([&] {
+        publish_armed(catalog, std::move(broken), {1, 0, 0}, MissileSpecification{}, {}, {});
+    }, "invalid root");
     expect(catalog.matching<>().size() == 1 && catalog.try_get<FuelDefinition>(existing), "child publication leaked");
+    expect_throws<std::invalid_argument>([&] {
+        publish_armed(catalog, std::move(broken), {1, 0, 0}, MissileSpecification{}, {}, {});
+    }, "failed root must remain editable");
+    expect(catalog.matching<>().size() == 1, "retry leaked missile models");
     auto fake = catalog.create("fake tank");
     fake.emplace<ModuleDefinition>(ModuleDefinition{MountKind::Tank, {}, {}});
     fake.emplace<EngineSpecification>(EngineSpecification{"wrong", EngineRole::Main, 1000, 400, 0, false, 0});
@@ -267,6 +274,63 @@ void composition_contracts() {
     expect(!world.try_get<Sensors>(child) && !world.try_get<ModuleIndex<Sensors>>(root), "sensor leak");
 }
 
+void passive_hull() {
+    auto scene = model_scene();
+    scene.active_ship = 0;
+    auto catalog = std::make_shared<PrototypeCatalog>();
+    scene.catalog = catalog;
+    auto draft = catalog->create("Debris");
+    draft.emplace<Hull>("Debris", 30.0, 18.0, 16.0);
+    draft.emplace<MassDefinition>(rectangular_mass(1000, 30, 18));
+    draft.emplace<CollisionShape>(std::vector<CircleCollider>{{{}, 5}});
+    const auto debris = catalog->publish(std::move(draft));
+    WorldRegistry registry;
+    const auto root = catalog->spawn(registry, debris, 11, 2, {});
+    expect(registry.try_get<BallisticMotion>(root) && !registry.try_get<FlightControl>(root)
+        && !registry.try_get<Health>(root) && !registry.try_get<CargoManifest>(root)
+        && !registry.try_get<WarpExecution>(root) && !registry.try_get<TargetLock>(root), "implicit abilities");
+
+    auto active = catalog->clone(debris, "Pilot");
+    active.emplace<FlightControlDefinition>();
+    expect_throws<std::invalid_argument>([&] { catalog->publish(std::move(active)); }, "missing health");
+    active.emplace<HealthDefinition>(100.0, 1000.0);
+    active.emplace<OrbitControlDefinition>(0.0);
+    expect_throws<std::invalid_argument>([&] { catalog->publish(std::move(active)); }, "two integrators");
+    active.remove<OrbitControlDefinition>();
+    const auto pilot = catalog->publish(std::move(active));
+    auto fragile = catalog->clone(debris, "Probe");
+    fragile.emplace<HealthDefinition>(100.0, 1000.0);
+    const auto probe = catalog->publish(std::move(fragile));
+    const auto base = model_fixture::station(*catalog, 0.0, false, {{{}, 5}});
+    scene.models = {{debris, 11, 2, {10000, 0}, {120, 0}, 0, 0, {}},
+        {debris, 12, 2, {20009, 0}, {}, 0, 0, {}}, model_fixture::orbit(base, 13, {20000, 0}),
+        {probe, 14, 2, {17, 0}, {-240, 0}, 0, 0, {}},
+        {debris, 15, 2, {30000, 0}, {120, 0}, 0, 0, {}}};
+    Asteroid rock;
+    rock.id = 16;
+    rock.current_system_id = 2;
+    rock.motion = AsteroidMotion::Inertial;
+    rock.body.position = {30015.5, 0};
+    rock.body.mass = rock.body.inertia = 1000;
+    scene.asteroids.push_back(rock);
+    scene.keep_starting_asteroids = true;
+    Simulation world(scene);
+    expect(world.spacecrafts().empty() && !world.active_spacecraft_id_value(), "debris became pilot");
+    const auto id = world.spawn_model({debris, 0, 2, {40000, 0}, {120, 0}, 0, 0, {}});
+    world.step(constants::fixed_time_step, {});
+    near(world.model_body(11)->position.x, 10001);
+    near(world.model_body(id)->position.x, 40001);
+    expect(world.model_body(12)->position.x > 20009, "missed station");
+    expect(world.model_body(15)->velocity.x < 119, "missed asteroid");
+    bool hit = false;
+    for (const auto& event : world.consume_events())
+        hit |= event.entity_id == 14 && event.type == SimulationEventType::CelestialImpact;
+    expect(hit, "missed celestial body");
+    const auto controlled = world.spawn_model({pilot, 0, 2, {50000, 0}, {}, 0, 0, {}});
+    expect(world.find_spacecraft(controlled) && !world.start_warp_route_for_ship(controlled, {}).success,
+        "warp without drive");
+}
+
 void mobile_service() {
     auto scene = model_scene();
     NavigationBeacon beacon;
@@ -279,6 +343,7 @@ void mobile_service() {
     auto catalog = std::make_shared<PrototypeCatalog>();
     scene.catalog = catalog;
     auto host = catalog->create("mobile depot");
+    host.emplace<FlightControlDefinition>();
     host.emplace<Hull>(Hull{"depot", 80, 40, 1});
     host.emplace<CollisionShape>(CollisionShape{{{{25, 0}, 15}}});
     host.emplace<Classification>(Classification{"civilian", {"cargo"}});
@@ -293,10 +358,7 @@ void mobile_service() {
     auto variant = catalog->clone(depot, "reclassified");
     variant.replace<Classification>(Classification{"military", {"armed"}});
     const auto other_depot = catalog->publish(std::move(variant));
-    Spacecraft craft;
-    craft.maximum_fuel_mass = 100;
-    craft.fuel_mass = 60;
-    const auto client = define_spacecraft_model(*catalog, craft);
+    const auto client = catalog->publish(model_fixture::vessel(*catalog, 100));
     scene.models.push_back({client, 11, 2, {2e7, 0}, {}, 0, 0, 60});
     scene.models.push_back({depot, 12, 2, {1e7, 0}, {0, 10}, 0, 0, {}});
     scene.initial_docking.push_back({11, 12, 7});
@@ -343,10 +405,9 @@ void autonomous_session() {
     scene.active_ship = 0;
     auto catalog = std::make_shared<PrototypeCatalog>();
     scene.catalog = catalog;
-    Spacecraft craft;
-    craft.warp_capable = false;
-    const auto model = define_spacecraft_model(*catalog, craft);
+    const auto model = model_fixture::armed(*catalog, model_fixture::vessel(*catalog));
     auto platform = catalog->clone(model, "autonomous");
+    platform.remove<FlightControlDefinition>();
     platform.emplace<OrbitControlDefinition>(0.0);
     scene.models.push_back({catalog->publish(std::move(platform)), 12, 2, {20000, 0}, {0, 120}, 0, 0, {}});
 
@@ -390,12 +451,9 @@ void armed_platform() {
     auto scene = model_scene();
     auto catalog = std::make_shared<PrototypeCatalog>();
     scene.catalog = catalog;
-    Spacecraft source;
-    source.engines.clear();
-    source.warp_capable = false;
-    source.launchers = {{{0, 3}, {{}, 1}}};
-    const auto model = define_spacecraft_model(*catalog, source);
+    const auto model = model_fixture::armed(*catalog, model_fixture::vessel(*catalog));
     auto platform = catalog->clone(model, "platform");
+    platform.remove<FlightControlDefinition>();
     platform.emplace<OrbitControlDefinition>(0.0);
     platform.emplace<Classification>(Classification{"civilian", {"research"}});
     scene.models.push_back({model, 11, 2, {10000, 0}, {}, 0, 0, {}});
@@ -414,12 +472,13 @@ void armed_platform() {
 
 void launcher_independence() {
     auto scene = model_scene();
-    Spacecraft ship;
-    ship.id = 11;
-    ship.current_system_id = 2;
-    ship.body.position = {10000, 0};
-    ship.launchers = {{{0, 4}, {{0, 2}, 1}}, {{0, -4}, {{}, 2}}};
-    scene.spacecraft.push_back(ship);
+    auto catalog = std::make_shared<PrototypeCatalog>();
+    scene.catalog = catalog;
+    auto model = model_fixture::vessel(*catalog);
+    model.mount("tube", model_fixture::launcher(*catalog, 1, {0, 3}));
+    model.mount("lower", model_fixture::launcher(*catalog, 2));
+    const auto ship = publish_armed(*catalog, std::move(model), {8, 0, 0}, MissileSpecification{}, {}, {});
+    scene.models.push_back({ship, 11, 2, {10000, 0}, {}, 0, 0, {}});
     Simulation simulation(std::move(scene));
     const auto first = simulation.try_fire(WeaponType::StandardMissile);
     expect(first.success, "first launcher");
@@ -440,6 +499,7 @@ void publication_and_tick() {
     const auto engine = catalog->publish(std::move(motor));
     const auto tank = make_tank(*catalog, 1000);
     auto hull = catalog->create("flight model");
+    hull.emplace<FlightControlDefinition>();
     hull.emplace<Hull>(Hull{"test", 30, 20, 16});
     hull.emplace<HealthDefinition>(100.0, 1.0);
     hull.emplace<MassDefinition>(10000.0, Vec2{}, 1000.0);
@@ -450,7 +510,7 @@ void publication_and_tick() {
     hull.mount("tank", tank);
     hull.mount("motor", engine);
     const auto model = catalog->publish(std::move(hull));
-    const auto station_model = define_station_model(*catalog, OrbitalStation{});
+    const auto station_model = model_fixture::station(*catalog);
     auto scene = model_scene();
     scene.catalog = catalog;
     scene.models = {{model, 11, 2, {2000, 0}, {40, 0}, 0, 0, 400}};
@@ -562,22 +622,19 @@ void fill_and_empty_components() {
 
 double conserved_shot(WeaponType type, double boost) {
     auto scene = model_scene();
-    Spacecraft ship;
-    ship.id = 11;
-    ship.current_system_id = 2;
-    ship.spacecraft_class = SpacecraftClass::MediumCruiser;
-    ship.railgun_ammo = 2;
-    ship.turrets = {{{2, 1}}};
-    ship.body.position = {2000, 100};
-    ship.body.velocity = {40 + boost, -3};
-    ship.body.angular_velocity = 0.04;
-    scene.spacecraft.push_back(ship);
+    auto catalog = std::make_shared<PrototypeCatalog>();
+    scene.catalog = catalog;
+    auto ship = model_fixture::vessel(*catalog);
+    ship.emplace<Appearance>(SpacecraftClass::MediumCruiser);
+    ship.mount("gun", model_fixture::turret(*catalog));
+    scene.models.push_back({model_fixture::armed(*catalog, std::move(ship), 2),
+        11, 2, {2000, 100}, {40 + boost, -3}, 0, 0.04, {}});
     Asteroid rock;
     rock.id = 12;
     rock.current_system_id = 2;
     rock.motion = AsteroidMotion::Inertial;
     rock.body.position = {3000, 100};
-    rock.body.velocity = ship.body.velocity;
+    rock.body.velocity = scene.models.front().velocity;
     rock.radius = 2;
     scene.asteroids.push_back(rock);
     Simulation simulation(std::move(scene));
@@ -607,6 +664,7 @@ double conserved_shot(WeaponType type, double boost) {
 int main() {
     return graph_tests::run([] {
         composition_contracts();
+        passive_hull();
         mobile_service();
         launcher_independence();
         autonomous_session();

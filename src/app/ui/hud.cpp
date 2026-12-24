@@ -299,8 +299,9 @@ void Application::draw_hud() {
          ship.hit_points > ship.maximum_hit_points * 0.3 ? sf::Color(130, 235, 145)
                                                       : sf::Color(255, 90, 90));
     line("Масса: " + fixed(ship.total_mass() / 1000.0, 2) + " т", 2);
-    line("Топливо: " + fixed(ship.fuel_mass / 1000.0, 2) + " / "
-         + fixed(ship.maximum_fuel_mass / 1000.0, 2) + " т", 3);
+    line(ship.maximum_fuel_mass > 0
+        ? "Топливо: " + fixed(ship.fuel_mass / 1000.0, 2) + " / " + fixed(ship.maximum_fuel_mass / 1000.0, 2) + " т"
+        : "Баки не установлены", 3);
     const double displayed_speed = ship.body.velocity.length();
     const sim::Vec2 circular_velocity = simulation_state.circular_orbit_velocity_at(
         ship.body.position
@@ -310,14 +311,24 @@ void Application::draw_hud() {
         ship.body.velocity - circular_velocity
     ).length();
     line("Абсолютная скорость: " + fixed(displayed_speed, 1) + " м/с", 4);
-    line("Боезапас: STD " + std::to_string(ship.standard_ammo)
-         + "  HOM " + std::to_string(ship.homing_ammo)
-         + (ship.spacecraft_class != sim::SpacecraftClass::Interceptor
-            ? "  RG " + std::to_string(ship.railgun_ammo) : ""), 5);
-    line(std::string("Оружие [1/2/3]: ") + weapon_name(ship.selected_weapon), 6,
-         ship.selected_weapon == sim::WeaponType::Railgun ? sf::Color(170, 220, 255)
-         : ship.selected_weapon == sim::WeaponType::HomingMissile ? sf::Color(65, 235, 255)
-                                                                  : sf::Color(255, 205, 75));
+    std::string ammo;
+    if (ship.supports_weapon(sim::WeaponType::StandardMissile))
+        ammo += "  STD " + std::to_string(ship.standard_ammo);
+    if (ship.supports_weapon(sim::WeaponType::HomingMissile))
+        ammo += "  HOM " + std::to_string(ship.homing_ammo);
+    if (ship.supports_weapon(sim::WeaponType::Railgun))
+        ammo += "  RG " + std::to_string(ship.railgun_ammo);
+    if (ammo.empty()) {
+        line("Вооружение не установлено", 5);
+    } else {
+        line("Боезапас" + ammo, 5);
+        const auto* selected = ship.supports_weapon(ship.selected_weapon)
+            ? weapon_name(ship.selected_weapon) : "выберите тип";
+        line(std::string("Оружие [1/2/3]  ") + selected, 6,
+             ship.selected_weapon == sim::WeaponType::Railgun ? sf::Color(170, 220, 255)
+             : ship.selected_weapon == sim::WeaponType::HomingMissile ? sf::Color(65, 235, 255)
+                                                                    : sf::Color(255, 205, 75));
+    }
     std::string target = "Цель: нет";
     if (simulation_state.selected_target()) target = "Цель #" + std::to_string(*simulation_state.selected_target())
         + "  " + fixed(simulation_state.selected_target_distance() / 1000.0, 2) + " км  "
@@ -354,7 +365,8 @@ void Application::draw_hud() {
     const std::string warp_text = ship.warp_drive.active()
         ? "Варп-прыжок: " + std::string(warp_state_name(ship.warp_drive.execution.state))
             + " " + fixed(warp_progress, 0) + "%"
-        : "Варп-прыжок: IDLE";
+        : !ship.energy ? "Варп-привод не установлен"
+        : ship.warp_available() ? "Варп-привод в ожидании" : "Варп-привод повреждён";
     const auto warp_issue = [&]() -> const char* {
         switch (ship.warp_drive.execution.issue) {
             case sim::WarpIssue::Cancelled: return "отменён до входа";

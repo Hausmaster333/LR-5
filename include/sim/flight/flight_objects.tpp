@@ -10,17 +10,18 @@ std::uint64_t WarpView<ReadOnly>::transit_id() const noexcept {
 
 template <bool ReadOnly>
 void WarpView<ReadOnly>::operator=(WarpDrive value) requires (!ReadOnly) {
-    execution.state = value.state;
-    execution.issue = value.issue;
-    execution.automatic_replan = value.automatic_replan;
-    execution.state_timer = value.state_timer;
-    execution.phase_ticks = value.phase_ticks;
-    execution.transit_ticks = value.transit_ticks;
-    execution.admitted_tick = value.admitted_tick;
-    execution.preparation_duration = value.preparation_duration;
-    execution.transit_duration = value.transit_duration;
-    execution.route = std::move(value.route);
-    execution.current_route_index = value.current_route_index;
+    auto& target = write();
+    target.state = value.state;
+    target.issue = value.issue;
+    target.automatic_replan = value.automatic_replan;
+    target.state_timer = value.state_timer;
+    target.phase_ticks = value.phase_ticks;
+    target.transit_ticks = value.transit_ticks;
+    target.admitted_tick = value.admitted_tick;
+    target.preparation_duration = value.preparation_duration;
+    target.transit_duration = value.transit_duration;
+    target.route = std::move(value.route);
+    target.current_route_index = value.current_route_index;
 }
 
 template <bool ReadOnly>

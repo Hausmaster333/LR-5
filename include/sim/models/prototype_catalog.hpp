@@ -182,6 +182,7 @@ class PrototypeCatalog {
         std::vector<PrototypeId> matching() const;
 
         const MassDefinition& dry_mass(PrototypeId id) const { return model(id).dry; }
+        const std::vector<Installation>& installations(PrototypeId id) const { return model(id).installations; }
         double loaded_mass(PrototypeId id) const { return model(id).loaded.mass; }
 
         ecs::Entity spawn(WorldRegistry& world, PrototypeId id, std::uint32_t identity,

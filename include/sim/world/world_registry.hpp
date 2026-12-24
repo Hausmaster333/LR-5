@@ -158,8 +158,8 @@ class ObjectCollection {
         const View<true>* find(ecs::Entity entity) const noexcept;
         View<false>* find(ecs::Entity entity);
         std::optional<View<false>> write_view(ecs::Entity entity);
-        void insert(WorldRegistry& owner, Description object);
-        void insert_registered(WorldRegistry& owner, ecs::Entity entity, Description object);
+        void insert(WorldRegistry& owner, Description object) requires requires { object.id; };
+        void insert_registered(WorldRegistry& owner, ecs::Entity entity, Description object) requires requires { object.id; };
         void index_registered(WorldRegistry& owner, ecs::Entity entity) { index(owner, entity); }
         void unindex(ecs::Entity entity) noexcept;
         void restore(WorldRegistry& owner, const ObjectCollection& source);

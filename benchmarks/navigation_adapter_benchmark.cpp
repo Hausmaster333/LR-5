@@ -189,7 +189,8 @@ void measure(std::uint32_t count, unsigned repeat) {
     if (revised.duration != switching.duration) throw std::runtime_error("revision bypass differs");
 
     // Устаревшие сведения о закрытой линии допустимы до следующего наблюдения.
-    const auto actor = world.add_civilian_coaster(systems.front().system_id, 2.5e9, 0);
+    const auto actor = world.spawn_model(scenarios::circular_placement(world,
+        scenarios::civilian_design(world, scenarios::CivilianModelRole::Coaster), systems.front().system_id, 2.5e9, 0));
     sim::AgentSimulation controller(world);
     if (!controller.assign(actor, {1, agents::Role::Scout, 0, {second}}, first))
         throw std::runtime_error("scout assignment");

@@ -12,7 +12,15 @@ namespace scenarios {
 
 sim::WorldDefinition make_lr5();
 std::unique_ptr<sim::AgentSimulation> make_lr5_civilian_controller(sim::Simulation& world);
-std::vector<sim::Engine> lr5_interceptor_engines();
+enum class CivilianModelRole {
+    Coaster,
+    Scout,
+    Hauler
+};
+
+sim::PrototypeId civilian_design(const sim::Simulation& world, CivilianModelRole role);
+sim::ModelPlacement circular_placement(const sim::Simulation& world, sim::PrototypeId model,
+    std::uint32_t system, double radius, double phase);
 void reset_lr5_strategy_demo(sim::Simulation& world, std::uint32_t seed);
 void reset_lr5_at_beacon(sim::Simulation& world, std::uint32_t seed, std::uint32_t beacon, bool clear_asteroids = true);
 void reset_lr5_civilian_session(sim::Simulation& world, std::uint32_t seed);

@@ -404,10 +404,18 @@ std::optional<agents::ActionOutcome> AgentSimulation::execute(const agents::Agen
             if (action.kind != ActionKind::Load &&
                 std::ranges::find(mission.progress.visited, action.target) != mission.progress.visited.end()) return ActionOutcome::Rejected;
             if (action.kind != ActionKind::Load) mission.progress.visited.reserve(mission.progress.visited.size() + 1);
+            if (action.kind == ActionKind::Survey || action.kind == ActionKind::Arrive) {
+                if (action.kind == ActionKind::Survey) completed_surveys.push_back(ship->id);
+                mission.progress.visited.push_back(action.target);
+                ++mission.progress.revision;
+                return ActionOutcome::Succeeded;
+            }
             const bool ordered = mission.assignment.delivery.has_value();
             auto& world = simulation.world_entities();
             const auto entity = world.resolve(command.ship);
-            auto& hold = world.get<CargoManifest>(entity);
+            auto* manifest = world.try_get<CargoManifest>(entity);
+            if (!manifest) return ActionOutcome::Rejected;
+            auto& hold = *manifest;
             const auto& cargo = world.get<AssemblyResources>(entity).totals;
             if (ordered) {
                 const auto& order = *logistics.get(*mission.assignment.delivery);
@@ -431,12 +439,9 @@ std::optional<agents::ActionOutcome> AgentSimulation::execute(const agents::Agen
                     hold.cargo_task = mission.assignment.task.id;
                 }
             } else {
-                if (action.kind == ActionKind::Survey) completed_surveys.push_back(ship->id);
                 mission.progress.visited.push_back(action.target);
-                if (action.kind == ActionKind::Deliver) {
-                    if (ordered) finish_delivery_mission(ship->id, true);
-                    else clear_cargo(ship->id);
-                }
+                if (ordered) finish_delivery_mission(ship->id, true);
+                else clear_cargo(ship->id);
             }
             ++mission.progress.revision;
             return ActionOutcome::Succeeded;

@@ -71,11 +71,13 @@ void AgentSimulation::clear_snapshot(Simulation& world) {
     entities.remove_all<WorkProgress>();
     entities.remove_all<WorkExecution>();
     entities.remove_all<StationServices>();
-    for (auto [entity, identity, assignment, hold] : entities.view<Identity, WorkAssignment, CargoManifest>()) {
+    for (auto [entity, identity, assignment] : entities.view<Identity, WorkAssignment>()) {
         world.pin_coast_detail(identity.id, false);
-        world.assign_cargo_amount(identity.id, 0);
-        hold.cargo_order.reset();
-        hold.cargo_task.reset();
+        if (auto* hold = entities.try_get<CargoManifest>(entity)) {
+            world.assign_cargo_amount(identity.id, 0);
+            hold->cargo_order.reset();
+            hold->cargo_task.reset();
+        }
     }
     entities.remove_all<WorkAssignment>();
     WorldAgentStore::clear_snapshot(world);

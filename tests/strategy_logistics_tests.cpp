@@ -1,3 +1,4 @@
+#include "model_fixture.hpp"
 #include "world_geometry_fixture.hpp"
 #include "scenarios/lr5.hpp"
 #include <scenarios/strategy.hpp>
@@ -43,12 +44,10 @@ int main() {
     require(route.success && route.routes.front().cost_mode == sim::RouteCostMode::EarliestArrival && witness.status == sim::HierarchyStatus::Found &&
         route.routes.front().legs.size() == 1 && route.routes.front().legs.front().edge == demo.shortcut,
         "real portal chooses the direct edge");
-    const auto copied_engines = world.find_spacecraft(demo.ship)->engines;
     const auto* source_system = world.find_star_system_for_beacon(demo.source);
-    const auto far = world.add_civilian_coaster(source_system->id, 2.52e9, 0);
+    const auto far = world.spawn_model(scenarios::circular_placement(world, *world.model_of(demo.ship),
+        source_system->id, 2.52e9, 0));
     world.set_ship_faction(far, 1);
-    sim::WorldGeometryFixture::equip_engines(world, far, copied_engines);
-    sim::WorldGeometryFixture::set_cargo_capacity_for_setup(world, far, 8);
     const auto off_beacon = agents.submit_delivery(far,demo.source,demo.target,1);
     const auto unauthorized = agents.submit_delivery(world.active_spacecraft_id_value(),demo.source,demo.target,1);
     const auto oversized = agents.submit_delivery(demo.ship,demo.source,demo.target,9);
@@ -91,7 +90,7 @@ int main() {
         agents.inspect(demo.ship)->permit.owner == agents::Controller::Agent,
         "command never transfers control");
 
-    auto restricted = scenarios::make_lr5_simulation(871);
+    sim::Simulation restricted(model_fixture::service_scene(scenarios::make_lr5(), scenarios::lr5_scout_ship, 0, 2), 871);
     sim::AgentSimulation controller(restricted);
     const auto& beacons = scenarios::require_lr5_solar_system(restricted).navigation_beacons;
     const auto origin = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
@@ -103,7 +102,6 @@ int main() {
     if (carrier->docked()) restricted.try_toggle_docking_for_ship(npc);
     carrier->body.position = carrier->previous_position = origin->body.position;
     carrier->body.velocity = origin->body.velocity;
-    sim::WorldGeometryFixture::set_cargo_capacity_for_setup(restricted, carrier->id, 2);
     restricted.set_ship_faction(npc,1);
     controller.configure_strategy(1);
     require(controller.add_depot(origin->id,4,8,2,station) &&
