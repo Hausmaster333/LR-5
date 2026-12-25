@@ -6,6 +6,7 @@
 #include "graph_test_support.hpp"
 
 #include <cmath>
+#include <source_location>
 
 namespace {
 
@@ -13,8 +14,8 @@ using namespace sim;
 using graph_tests::expect;
 using graph_tests::expect_throws;
 
-void near(double value, double expected) {
-    expect(std::abs(value - expected) < 1e-8, "mass property mismatch");
+void near(double value, double expected, std::source_location where = std::source_location::current()) {
+    expect(std::abs(value - expected) < 1e-8, ("mass property mismatch at " + std::to_string(where.line())).c_str());
 }
 
 PrototypeId make_tank(PrototypeCatalog& catalog, double capacity) {
@@ -274,6 +275,80 @@ void composition_contracts() {
     expect(!world.try_get<Sensors>(child) && !world.try_get<ModuleIndex<Sensors>>(root), "sensor leak");
 }
 
+void check_physical_targets() {
+    auto scene = model_scene();
+    auto catalog = std::make_shared<PrototypeCatalog>();
+    scene.catalog = catalog;
+    const auto shooter = model_fixture::armed(*catalog, model_fixture::vessel(*catalog));
+    auto free = model_fixture::vessel(*catalog, 0);
+    free.remove<FlightControlDefinition>();
+    const auto debris = catalog->publish(std::move(free));
+    const auto station = model_fixture::station(*catalog, 0, false, {{{}, 5}});
+    scene.models = {{shooter, 11, 2, {10000, 0}, {}, 0, 0, {}},
+        {shooter, 12, 2, {12500, 0}, {}, 0, 0, {}},
+        {debris, 13, 2, {13500, 0}, {}, 0, 0, {}},
+        model_fixture::orbit(station, 14, {15000, 0})};
+    auto& systems = scene.universe.galaxies.front().star_systems;
+    auto remote = systems.front();
+    remote.id = 20;
+    remote.celestial_bodies.front().id = 21;
+    systems.push_back(std::move(remote));
+    scene.models.push_back({debris, 15, 20, {11000, 0}, {}, 0, 0, {}});
+    Asteroid rock;
+    rock.id = 16;
+    rock.current_system_id = 2;
+    rock.motion = AsteroidMotion::Inertial;
+    rock.body.position = {16000, 0};
+    rock.body.mass = rock.body.inertia = 1000;
+    scene.asteroids.push_back(rock);
+    Simulation world(scene);
+    expect(world.select_target(11).status == TargetSelectionStatus::Empty, "no self lock");
+    expect(world.select_target(15).status == TargetSelectionStatus::Empty, "no remote lock");
+    expect(world.select_target(16).status == TargetSelectionStatus::Acquired, "asteroid at sensor range");
+    expect(world.select_target(14).status == TargetSelectionStatus::Acquired, "station lock");
+    expect(world.select_target(13).status == TargetSelectionStatus::Acquired, "passive hull lock");
+    expect(world.select_target({12500, 0}, 1).target_id == 12 && world.selected_target_in_range(), "ship lock");
+    const auto shot = world.try_fire(WeaponType::HomingMissile);
+    expect(shot.success && world.missiles().front().target == 12, "track a moving hull");
+    expect(world.remove_model(12) && !world.selected_target_in_range(), "stale target out of range");
+    world.step(constants::fixed_time_step, {});
+    expect(!world.selected_target() && !world.missiles().front().target, "release dead lock and seeker");
+}
+
+void check_passive_isolation() {
+    auto scene = model_scene();
+    scene.active_ship = 0;
+    scene.universe.galaxies.front().star_systems.front().celestial_bodies.front().mass = 1e22;
+    auto catalog = std::make_shared<PrototypeCatalog>();
+    scene.catalog = catalog;
+    auto draft = model_fixture::vessel(*catalog, 0);
+    const auto ship = catalog->publish(std::move(draft));
+    auto passive = catalog->clone(ship, "Passive");
+    passive.remove<FlightControlDefinition>();
+    const auto debris = catalog->publish(std::move(passive));
+    const Vec2 velocity{0, std::sqrt(constants::gravitational_constant * 1e22 / 1e7)};
+    scene.models = {{ship, 11, 2, {1e7, 0}, velocity, 0, 0, {}}};
+    Simulation world(scene);
+    Simulation reference(scene);
+    world.enable_isolated_coasting(true);
+    const auto step = [&] {
+        world.step(constants::fixed_time_step, {});
+        reference.step(constants::fixed_time_step, {});
+        expect((world.model_body(11)->position - reference.model_body(11)->position).length() < 1e-4,
+            "coast agrees with detailed flight");
+    };
+    step();
+    expect(world.coasting(11), "isolated ship coasts");
+    const ModelPlacement body{debris, 0, 2, {1e7 + 30, 0}, velocity, 0, 0, {}};
+    const auto id = world.spawn_model(body);
+    expect(reference.spawn_model(body) == id, "consistent IDs");
+    step();
+    expect(!world.coasting(11) && world.coast_promotions().size() == 1, "passive hull wakes ship");
+    expect(world.remove_model(id) && reference.remove_model(id), "remove passive hull");
+    step();
+    expect(world.coasting(11), "isolation resumes");
+}
+
 void passive_hull() {
     auto scene = model_scene();
     scene.active_ship = 0;
@@ -313,7 +388,6 @@ void passive_hull() {
     rock.body.position = {30015.5, 0};
     rock.body.mass = rock.body.inertia = 1000;
     scene.asteroids.push_back(rock);
-    scene.keep_starting_asteroids = true;
     Simulation world(scene);
     expect(world.spacecrafts().empty() && !world.active_spacecraft_id_value(), "debris became pilot");
     const auto id = world.spawn_model({debris, 0, 2, {40000, 0}, {120, 0}, 0, 0, {}});
@@ -349,6 +423,12 @@ void mobile_service() {
     host.emplace<Classification>(Classification{"civilian", {"cargo"}});
     host.emplace<HealthDefinition>(100.0, 1.0);
     host.emplace<MassDefinition>(1000.0, Vec2{}, 100000.0);
+    for (double limit : {80., 250., 320.}) {
+        DockingPort bounded;
+        bounded.maximum_ship_length = limit;
+        expect(bounded.accepts_length(limit - .01) && bounded.accepts_length(limit)
+            && !bounded.accepts_length(limit + .01), "port length contract");
+    }
     DockingPort port;
     port.id = 7;
     port.name = "A";
@@ -377,7 +457,11 @@ void mobile_service() {
     const auto first = simulation.spawn_model({depot, 0, 2, {4e7, 0}, {0, 10}, 0, 0, {}});
     const auto second = simulation.spawn_model({other_depot, 0, 2, {4e7, 0}, {0, 10}, 0, 0, {}});
     simulation.step(constants::fixed_time_step, {});
-    near((simulation.model_body(first)->position - simulation.model_body(second)->position).length(), 0);
+    const auto a = *simulation.model_body(first);
+    const auto b = *simulation.model_body(second);
+    expect((a.position - b.position).length() > 0, "metadata cannot bypass contact");
+    near((a.velocity - b.velocity).length(), 0);
+    near((a.position.x + b.position.x) * 0.5, 4e7);
     expect(!simulation.try_fire_for(second, WeaponType::StandardMissile).success, "tags granted a launcher");
     expect(simulation.remove_model(first) && simulation.remove_model(second)
         && !simulation.find_docking_host(first) && !simulation.find_docking_host(second), "host index leaked");
@@ -625,8 +709,8 @@ double conserved_shot(WeaponType type, double boost) {
     auto catalog = std::make_shared<PrototypeCatalog>();
     scene.catalog = catalog;
     auto ship = model_fixture::vessel(*catalog);
-    ship.emplace<Appearance>(SpacecraftClass::MediumCruiser);
-    ship.mount("gun", model_fixture::turret(*catalog));
+    ship.mount("gun", publish_module(*catalog, "Short barrel", MountKind::Turret,
+        TurretSpecification{constants::pi / 2, 4.5}));
     scene.models.push_back({model_fixture::armed(*catalog, std::move(ship), 2),
         11, 2, {2000, 100}, {40 + boost, -3}, 0, 0.04, {}});
     Asteroid rock;
@@ -640,9 +724,11 @@ double conserved_shot(WeaponType type, double boost) {
     Simulation simulation(std::move(scene));
     expect(simulation.select_target(12).status == TargetSelectionStatus::Acquired, "moving shot target");
     const RigidBody2D before = simulation.active_spacecraft().body;
+    const auto muzzle = simulation.active_spacecraft().world_point({2, 1}) + rotated({4.5, 0}, before.angle);
     const auto launched = simulation.try_fire(type);
     expect(launched.success, "munition launches");
     const auto round = *simulation.model_body(type == WeaponType::Railgun ? *launched.projectile_id : *launched.missile_id);
+    if (type == WeaponType::Railgun) near((round.position - muzzle).length(), 0);
     const RigidBody2D remaining = simulation.active_spacecraft().body;
     const auto center = ((remaining.position - before.position) * remaining.mass +
         (round.position - before.position) * round.mass).length();
@@ -664,6 +750,8 @@ double conserved_shot(WeaponType type, double boost) {
 int main() {
     return graph_tests::run([] {
         composition_contracts();
+        check_physical_targets();
+        check_passive_isolation();
         passive_hull();
         mobile_service();
         launcher_independence();

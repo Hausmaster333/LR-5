@@ -1,6 +1,6 @@
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
-#include "scenarios/lr5_roles.hpp"
+#include "support/test_world.hpp"
+#include "support/test_ids.hpp"
 #include "sim/simulation.hpp"
 #include "worldgen/world.hpp"
 
@@ -14,12 +14,12 @@ int main() {
         using graph_tests::expect;
         std::istringstream catalog("id,galaxy,x,y,name\n10,7,0,0,Demo A\n20,7,3,4,Demo B\n30,7,9,4,Demo C\n");
         const auto region = worldgen::generate(worldgen::load_catalog(catalog), {44, 7, 0, 0, 7});
-        auto simulator = scenarios::make_lr5_simulation(44);
+        auto simulator = fixtures::port_simulation(44);
         sim::WorldGeometryFixture::clear_asteroids(simulator);
         if (simulator.active_spacecraft().docked()) simulator.try_toggle_docking();
         auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(simulator);
         const auto& beacons = simulator.active_star_system().navigation_beacons;
-        const auto start = std::ranges::find(beacons, scenarios::lr5_interstellar_entry, [](const auto& object) -> decltype(auto) { return (object.id); });
+        const auto start = std::ranges::find(beacons, fixtures::interstellar_entry, [](const auto& object) -> decltype(auto) { return (object.id); });
         expect(start != beacons.end(), "entry beacon available");
         const auto start_position = start->body.position;
         const auto start_velocity = start->body.velocity;

@@ -15,13 +15,14 @@ std::optional<worldgen::FreeWarpLeg> Simulation::free_warp_quote(
     const auto* to = find_beacon(to_id);
     const auto* source_system = find_star_system_for_beacon(from_id);
     const auto* target_system = find_star_system_for_beacon(to_id);
-    const auto* galaxy = beacon_galaxy(from_id);
+    const auto* galaxy = map_galaxy_for_beacon(from_id);
     if (!ship.warp_available() || !from || !to || !source_system || !target_system || !galaxy || from_id == to_id
-        || galaxy != beacon_galaxy(to_id) || ship.current_system_id != source_system->id
+        || galaxy != map_galaxy_for_beacon(to_id) || ship.current_system_id != source_system->id
         || (ship.body.position - from->body.position).length() > from->activation_radius) return std::nullopt;
     const bool local = source_system->id == target_system->id;
     if (!local && (from->type != NavigationBeaconType::Interstellar
         || to->type != NavigationBeaconType::Interstellar)) return std::nullopt;
+    if (regional_weather(source_system->id, target_system->id, ship.id).blocked) return std::nullopt;
     const auto region = local ? source_system->id : galaxy->id;
     const auto level = local ? worldgen::WarpScale::Local : worldgen::WarpScale::Interstellar;
     constexpr double meters_per_local_unit = 1.0e6;
@@ -86,16 +87,29 @@ RoutePreviewResult Simulation::plan_hybrid_warp(const FlightRead& ship, std::uin
     const auto& graph = view.network;
     constexpr double local_unit = 1.0e6;
     std::vector<worldgen::WarpNode> nodes;
-    for (const auto& galaxy : universe_state.galaxies)
-        for (const auto& system : galaxy.star_systems)
-            for (const auto& beacon : system.navigation_beacons)
-                if (knowledge ? view.find_node_by_beacon(beacon.id) != nullptr : beacon.jump_available) nodes.push_back({beacon.id, system.id, galaxy.id,
-                    {beacon.body.position.x / local_unit, beacon.body.position.y / local_unit},
+    for (const auto& galaxy : atlas()) {
+        for (const auto& system : galaxy.star_systems) {
+            for (const auto& beacon : system.navigation_beacons) {
+                if (knowledge ? !view.find_node_by_beacon(beacon.id) : !beacon.jump_available) continue;
+                // Внутрисистемная цена зависит от текущего положения маяка.
+                const auto& position = find_beacon(beacon.id)->body.position;
+                nodes.push_back({beacon.id, system.id, galaxy.id,
+                    {position.x / local_unit, position.y / local_unit},
                     {system.interstellar_position_ly.x, system.interstellar_position_ly.y},
                     beacon.type == NavigationBeaconType::Interstellar});
+            }
+        }
+    }
     RouteSearchDiagnostics info;
     worldgen::HybridNetwork network(std::move(nodes), {},
-        [this](std::uint32_t system, double radius) { return nearby_systems(system, radius); });
+        [&](std::uint32_t system, double radius) {
+            auto nearby = nearby_systems(system, radius);
+            std::erase_if(nearby, [&](auto target) {
+                if (knowledge) return view.free_passage && !view.free_passage(system, target);
+                return regional_weather(system, target, ship.id).blocked;
+            });
+            return nearby;
+        });
     for (const auto& edge : graph.edges()) {
         const auto candidate = view.link(edge);
         if (!candidate) continue;

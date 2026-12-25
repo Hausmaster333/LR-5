@@ -35,12 +35,11 @@ struct WorldDefinition {
     std::vector<std::uint32_t> initial_orbit_stations;
     std::vector<std::uint32_t> initial_field_stations;
     std::vector<InitialDockingPlacement> initial_docking;
-    // Контрольный профиль может не публиковать камни, сохранив поток RNG и номера после сборки.
-    bool keep_starting_asteroids{true};
     std::shared_ptr<const PrototypeCatalog> catalog;
     std::vector<ModelPlacement> models;
     std::optional<std::uint32_t> observer_system;
     bool defer_unobserved_orbits{};
+    bool warp_disturbances{};
 };
 
 } // namespace sim

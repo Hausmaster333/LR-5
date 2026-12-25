@@ -44,7 +44,7 @@ sim::WorldDefinition example(std::uint32_t active, double mass) {
 }
 
 sim::ModelPlacement& add_station(sim::WorldDefinition& scene, std::uint32_t id, sim::Vec2 position,
-    double shield = sim::constants::station_shield_radius) {
+    double shield = 1800.0) {
     auto catalog = scene.catalog->snapshot();
     const auto model = model_fixture::station(*catalog, shield);
     scene.catalog = catalog;
@@ -408,8 +408,8 @@ int main() {
                        (source.velocity - body->body.velocity).length() == 0, "published pair shares physical coordinates");
             }
         }
-        expect(paired.toggle_gravity_source(4) && paired.gravity_source(2, 3)->enabled &&
-               !paired.gravity_source(2, 4)->enabled && !paired.toggle_gravity_source(990),
+        expect(paired.toggle_gravity_source(2, 4) && paired.gravity_source(2, 3)->enabled &&
+               !paired.gravity_source(2, 4)->enabled && !paired.toggle_gravity_source(2, 990),
                "gravity control uses body ID, not display name");
         sim::Simulation world(example(9,1e24), 42);
         expect(world.stations().empty() && world.asteroids().empty() && world.route_graph().nodes().empty() &&
@@ -423,12 +423,14 @@ int main() {
         const sim::Vec2 sample{1e7,0};
         const auto local = diagnostic.gravity_contribution_at(2,3,sample);
         const auto distant = diagnostic.gravity_contribution_at(10,11,sample);
-        const auto total = diagnostic.gravity_acceleration_at(sample);
+        const auto total = diagnostic.gravity_acceleration_at(2, sample);
         expect(local && distant && local->x < 0 && !diagnostic.gravity_contribution_at(2,11,sample) &&
-            !diagnostic.toggle_gravity_source(11) && diagnostic.toggle_gravity_source(3) &&
-            (total - diagnostic.gravity_acceleration_at(sample) - *local).length() < 1e-12 &&
+            !diagnostic.toggle_gravity_source(2, 11) && diagnostic.toggle_gravity_source(2, 3) &&
+            (total - diagnostic.gravity_acceleration_at(2, sample) - *local).length() < 1e-12 &&
             (diagnostic.gravity_contribution_at(10,11,sample).value() - *distant).length() == 0,
             "only explicitly selected local body's contribution changes");
+        expect(diagnostic.toggle_gravity_source(10, 11) && !diagnostic.gravity_source(10, 11)->enabled,
+            "remote gravity control is independent of the pilot");
         const auto generation = world.session_generation();
         world.step(sim::constants::fixed_time_step,{});
         expect(world.tick() == 1 && world.active_spacecraft().body.velocity.x < 0, "arbitrary single-star profile follows normal gravity");

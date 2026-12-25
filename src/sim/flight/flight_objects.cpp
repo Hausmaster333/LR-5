@@ -6,6 +6,25 @@ void instantiate(WorldRegistry& world, ecs::Entity root, const CollisionShape& s
     world.emplace<CollisionShape>(root, shape);
 }
 
+void instantiate(WorldRegistry& world, ecs::Entity module, const MiningRig& rig) {
+    world.emplace<MiningRig>(module, rig);
+}
+
+const MiningRig* mining_rig(const WorldRegistry& world, std::uint32_t actor) {
+    const auto* modules = world.try_get<ModuleIndex<MiningRig>>(world.resolve(actor));
+    if (!modules) return nullptr;
+    for (auto part : modules->entities) {
+        const auto* health = world.try_get<Health>(part);
+        if (health && health->hit_points <= 0) continue;
+        if (const auto* rig = world.try_get<MiningRig>(part)) return rig;
+    }
+    return nullptr;
+}
+
+void instantiate(WorldRegistry& world, ecs::Entity root, const CargoTerminal& terminal) {
+    world.emplace<CargoTerminal>(root, terminal);
+}
+
 void instantiate(WorldRegistry& world, ecs::Entity root, const DockingPorts& ports) {
     world.emplace<DockingPorts>(root, DockingPorts{ports.ports});
 }
@@ -50,6 +69,7 @@ void refresh_sensors(WorldRegistry& world, ecs::Entity root) {
     auto include = [&](ecs::Entity source) {
         const auto* sensor = world.try_get<Sensors>(source);
         if (!sensor || !sensor->enabled) return;
+        coverage.survey_range = std::max(coverage.survey_range, sensor->survey_range);
         coverage.radar_range = std::max(coverage.radar_range, sensor->radar_range);
         coverage.target_acquisition_range = std::max(coverage.target_acquisition_range, sensor->target_acquisition_range);
     };
@@ -118,7 +138,7 @@ static SpacecraftView<ReadOnly> project_spacecraft(WorldRegistry::Access<ReadOnl
     const auto& totals = owner.template get<AssemblyResources>(entity).totals;
     static const Ammunition empty_ammo{};
     static const WeaponLoadout no_weapons{
-        {0, 0, 0, 0, 0, 0, 0, 0, false}, {0, 0, 0, 0, 0, 0, 0, 0, false},
+        {0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0},
         {0, 0, 0, 0, 0}, {}, {}, {}
     };
     static const WeaponsControl no_controls{};
@@ -135,7 +155,7 @@ static SpacecraftView<ReadOnly> project_spacecraft(WorldRegistry::Access<ReadOnl
     const auto* turrets = owner.template try_get<ModuleIndex<TurretAim>>(entity);
     static const std::vector<ecs::Entity> none;
     return {
-        project_flight<ReadOnly>(owner, entity), owner.template get<Appearance>(entity).style,
+        project_flight<ReadOnly>(owner, entity),
         hull.name, hull.width, owner.template get<AssemblyMass>(entity).dry.mass,
         totals.cargo_capacity, totals.cargo_lots,
         ammo.standard_ammo, ammo.homing_ammo, ammo.railgun_ammo,
@@ -143,7 +163,8 @@ static SpacecraftView<ReadOnly> project_spacecraft(WorldRegistry::Access<ReadOnl
         controls.weapon_cooldown, controls.next_missile_hatch, controls.next_turret,
         controls.selected_weapon,
         radar.radar_range, radar.target_acquisition_range,
-        {owner, equipment.engines}, {owner, turrets ? turrets->entities : none}, weapons, equipment.engine_work, control
+        {owner, equipment.engines}, {owner, turrets ? turrets->entities : none}, weapons,
+        equipment.engine_work, equipment.assisted_throttle, control
     };
 }
 

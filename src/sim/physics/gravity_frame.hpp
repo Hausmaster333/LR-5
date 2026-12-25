@@ -103,7 +103,7 @@ struct Simulation::GravityFrame {
             for (const auto& body : system->celestial_bodies) {
                 const auto next = end ? (*end)[i] : body.body.position;
                 ++i;
-                if (body.type == CelestialBodyType::AsteroidBelt || body.mass <= 0 ||
+                if (body.mass <= 0 ||
                     simulation.disabled_gravity_sources.contains(body.id)) continue;
                 field.push_back({body.body.position, next, constants::gravitational_constant * body.mass,
                     body.radius * body.radius});

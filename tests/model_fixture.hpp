@@ -49,18 +49,18 @@ inline sim::PrototypeId traveler(sim::PrototypeCatalog& catalog, double preparat
     return catalog.publish(std::move(draft));
 }
 
-inline sim::PrototypeId station(sim::PrototypeCatalog& catalog, double shield = sim::constants::station_shield_radius,
+inline sim::PrototypeId station(sim::PrototypeCatalog& catalog, double shield = 1800.0,
     bool with_port = true, std::vector<sim::CircleCollider> geometry = {}) {
     using namespace sim;
     auto depot = catalog.create("Test depot");
     depot.emplace<Hull>("Test depot", 800.0, 1400.0, 810.0);
     depot.emplace<OrbitControlDefinition>(shield);
-    depot.emplace<MassDefinition>(rectangular_mass(constants::station_dry_mass, 800, 1400));
+    depot.emplace<MassDefinition>(rectangular_mass(12.0e9, 800, 1400));
     depot.emplace<CollisionShape>(std::move(geometry));
     if (with_port) depot.emplace<DockingPorts>(std::vector{DockingPort{}});
     depot.emplace<MountPoints>(std::vector{socket("fuel", MountKind::Tank)});
     depot.mount("fuel", publish_module(catalog, "Reserve", MountKind::Tank,
-        FuelDefinition{constants::stationkeeping_fuel}));
+        FuelDefinition{1.0e9}));
     return catalog.publish(std::move(depot));
 }
 

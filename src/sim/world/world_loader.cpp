@@ -39,6 +39,7 @@ Simulation::Simulation(WorldDefinition definition, std::uint32_t seed) {
 }
 
 void Simulation::reset(WorldDefinition definition, std::uint32_t seed) {
+    require_independent_clock();
     Simulation candidate(EmptySession{});
     candidate.isolated_coasting = isolated_coasting;
     candidate.replenish_station_fields = replenish_station_fields;
@@ -56,6 +57,7 @@ void Simulation::publish_session(Simulation& candidate) {
 
 void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed) {
     seed_value = seed;
+    warp_disturbances = definition.warp_disturbances;
     random_generator.seed(seed);
     universe_state = WorldUniverse(world_entities(), std::move(definition.universe));
     world_lookup = build_world_lookup(universe_state);
@@ -130,7 +132,7 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
             if (port == station->ports.end()) throw std::invalid_argument(context() + ": unknown port");
             if (port->occupied_ship) throw std::invalid_argument(context() + ": occupied by spacecraft "
                 + std::to_string(*port->occupied_ship));
-            if (!fits_port(ship->read, *port)) throw std::invalid_argument(context() + ": incompatible port");
+            if (!port->accepts_length(ship->read.length)) throw std::invalid_argument(context() + ": incompatible port");
             ship->docking = DockingReference{station->id, port->id};
             port->occupied_ship = ship->id;
         }
@@ -141,7 +143,7 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
             if (!port.occupied_ship) continue;
             const auto* ship = find_spacecraft(*port.occupied_ship);
             if (!ship || ship->current_system_id != station.current_system_id ||
-                ship->docking != DockingReference{station.id, port.id} || !fits_port(*ship, port))
+                ship->docking != DockingReference{station.id, port.id} || !port.accepts_length(ship->length))
                 throw std::invalid_argument("world: station " + std::to_string(station.id) + " port "
                     + std::to_string(port.id) + " inconsistent spacecraft " + std::to_string(*port.occupied_ship));
         }
@@ -259,9 +261,6 @@ void Simulation::load_definition(WorldDefinition definition, std::uint32_t seed)
         replenish_asteroids(*station, system, random_generator, true);
     }
     if (definition.defer_unobserved_orbits) defer_empty_systems();
-    if (!definition.keep_starting_asteroids) {
-        asteroid_list.erase_if(world_entities(), [](const auto&) { return true; });
-    }
 }
 
 void Simulation::validate_circular_pair() {

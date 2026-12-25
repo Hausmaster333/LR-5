@@ -27,8 +27,8 @@ bool AgentSimulation::at_work_point(const FlightRead& ship, const Mission& missi
         point != service_beacons.end() && point->second == id;
 }
 
-bool AgentSimulation::critical_for_service(const FlightRead& ship) noexcept {
-    return ship.fuel_mass < reserve_fuel || ship.hit_points < ship.maximum_hit_points * 0.2;
+bool AgentSimulation::critical_for_service(const SpacecraftRead& ship) noexcept {
+    return assess_needs(ship).mandatory;
 }
 
 agents::PlanningInput AgentSimulation::evaluate(const agents::AgentRead& agent,
@@ -43,12 +43,13 @@ agents::PlanningInput AgentSimulation::evaluate(const agents::AgentRead& agent,
             {{service_goal, agents::NeedLevel::Normal, 20, available}}};
     }
     const auto* ship = simulation.find_spacecraft(agent.ship);
-    const bool critical = critical_for_service(*ship);
-    const bool maintenance = needs_maintenance(observed.fuel_kg, observed.integrity, ship->maximum_hit_points);
+    const auto need = assess_needs(*ship, mission.execution.service_ticket != 0);
+    const bool critical = need.mandatory;
+    const bool maintenance = need.kind == CrewNeed::Fuel || need.kind == CrewNeed::Repair;
     agents::PlanningInput result{mission.progress.revision,
-        critical ? agents::NeedLevel::Critical : agents::NeedLevel::Normal, {}};
+        critical ? agents::NeedLevel::Service : agents::NeedLevel::Normal, {}};
     if (mission.assignment.task.role == agents::Role::Cargo) {
-        result.goals.push_back({normal_goal, agents::NeedLevel::Normal, 20, !mission.progress.work_retired && !complete(agent.ship) && mission.assignment.logistics_access.value_or(true)});
+        result.goals.push_back({normal_goal, agents::NeedLevel::Normal, 20, !mission.free() && mission.assignment.logistics_access.value_or(true)});
     } else {
         for (std::size_t i = 0; i < mission.assignment.task.objectives.size(); ++i) {
             const auto point = mission.assignment.task.objectives[i];
@@ -60,14 +61,15 @@ agents::PlanningInput AgentSimulation::evaluate(const agents::AgentRead& agent,
                 agents::NeedLevel::Normal, utility, available});
         }
     }
-    const bool need_repair = observed.integrity < ship->maximum_hit_points * 0.5;
+    if (!maintenance) return result;
+    const bool need_repair = need.kind == CrewNeed::Repair;
     const bool service_known_possible = std::ranges::any_of(service_beacons, [&](const auto& entry) {
         const auto status = mission.knowledge.known_services.find(entry.first);
         return status == mission.knowledge.known_services.end() || now - status->second.observed_at > status_lifetime ||
             (need_repair ? status->second.available.second : status->second.available.first);
     });
     result.goals.push_back({service_goal,
-        critical ? agents::NeedLevel::Critical : agents::NeedLevel::Normal,
+        critical ? agents::NeedLevel::Service : agents::NeedLevel::Normal,
         critical ? 100 : 25, (critical || maintenance) && service_known_possible});
     return result;
 }
@@ -132,8 +134,8 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRead& agent,
             });
     }
     const auto* ship = simulation.find_spacecraft(agent.ship);
-    const auto snapshot = knowledge_graph(agent, observed.fuel_kg > reserve_fuel);
-    const bool repairing = observed.integrity < ship->maximum_hit_points * 0.5;
+    const auto snapshot = knowledge_graph(agent, observed.fuel_kg > minimum_fuel(*ship));
+    const bool repairing = assess_needs(*ship, mission.execution.service_ticket != 0).kind == CrewNeed::Repair;
     const auto goal_fact = goal == service_goal ? serviced :
         mission.assignment.task.role == agents::Role::Cargo ? delivered : surveyed;
     auto candidates = [&](agents::PlanningState state) {
@@ -143,41 +145,66 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRead& agent,
             result.push_back({next, {kind, static_cast<std::uint32_t>(id), 0}, price});
         };
         const auto work = work_effect(mission.assignment.task, goal, (state.facts & loaded) != 0);
+        if (mission.assignment.delivery && work && (state.facts & docked)) {
+            const auto& order = *logistics.get(*mission.assignment.delivery);
+            const auto depot = work->action == ActionKind::Load ? order.source : order.destination;
+            if (state.service_station != depots().at(depot).station || work->point != state.location) {
+                auto next = state;
+                next.facts &= ~docked;
+                next.service_station = 0;
+                add(next, ActionKind::Undock, state.service_station, 1);
+                return result;
+            }
+        }
         if (work && work->point == state.location && (state.facts & on_site)) {
-            // Эффект на месте не расходует ресурс и не меняет точку или док.
-            // После Load обслуживание доступно из того же состояния; не
-            // тратим общий бюджет на маршруты до ещё не совершённой погрузки.
+            // GOAP работает с узлами маршрута. Исполнитель подтверждает эффект
+            // только после сближения и грузовой операции на физическом носителе.
+            if (mission.assignment.delivery) {
+                state.facts &= ~docked;
+                state.service_station = 0;
+            }
             state.facts |= work->effect;
             add(state, work->action, work->point, 1);
             return result;
         }
         std::vector<std::uint32_t> targets;
-        for (const auto& [id, beacon] : service_beacons) {
-            const auto status = mission.knowledge.known_services.find(id);
-            const auto available = status == mission.knowledge.known_services.end() ||
-                now - status->second.observed_at > status_lifetime ||
-                (repairing ? status->second.available.second : status->second.available.first);
-            if (available && (!work || work->point != beacon) &&
-                (goal == service_goal || state.fuel < whole(ship->maximum_fuel_mass))) {
-                targets.push_back(beacon);
-            }
-            if (state.location != beacon || !(state.facts & on_site)) continue;
-            if (!(state.facts & docked) && available) {
-                auto next = state;
-                next.facts |= docked;
-                next.service_station = id;
-                result.push_back({next, {ActionKind::Dock, id, repairing ? 1U : 0U}, 1});
-            } else if (state.service_station == id) {
-                auto next = state;
-                next.facts |= serviced;
-                if (!repairing) next.fuel = whole(ship->maximum_fuel_mass);
-                if (available) add(next, repairing ? ActionKind::Repair : ActionKind::Refuel, id, 2);
-                next = state;
-                next.facts &= ~docked;
-                next.service_station = 0;
-                add(next, ActionKind::Undock, id, 1);
+        // Не расширяем каждый рабочий узел всеми доками галактики.
+        if (goal == service_goal || (state.facts & docked) ||
+            state.fuel < whole(2 * reserve_fuel)) {
+            for (const auto& [id, beacon] : service_beacons) {
+                const auto status = mission.knowledge.known_services.find(id);
+                const auto available = status == mission.knowledge.known_services.end() ||
+                    now - status->second.observed_at > status_lifetime ||
+                    (repairing ? status->second.available.second : status->second.available.first);
+                if (available && (!work || work->point != beacon) &&
+                    (goal == service_goal || state.fuel < whole(ship->maximum_fuel_mass))) {
+                    targets.push_back(beacon);
+                }
+                if (state.location != beacon || !(state.facts & on_site)) continue;
+                if (!(state.facts & docked) && available) {
+                    auto next = state;
+                    next.facts |= docked;
+                    next.service_station = id;
+                    result.push_back({next, {ActionKind::Dock, id, repairing ? 1U : 0U}, 1});
+                } else if (state.service_station == id) {
+                    auto next = state;
+                    next.facts |= serviced;
+                    if (!repairing) {
+                        const auto capacity = whole(ship->maximum_fuel_mass);
+                        next.fuel += std::min(capacity - std::min(capacity, state.fuel),
+                            station_service(id).remaining(agents::ServiceKind::Refuel));
+                    }
+                    if (available) add(next, repairing ? ActionKind::Repair : ActionKind::Refuel, id, 2);
+                    next = state;
+                    next.facts &= ~docked;
+                    next.service_station = 0;
+                    add(next, ActionKind::Undock, id, 1);
+                }
             }
         }
+        // Ближайший доступный сервис не требует поиска пути на другие станции.
+        if (goal == service_goal && std::ranges::find(targets, state.location) != targets.end())
+            targets = {state.location};
         std::sort(targets.begin(), targets.end());
         targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
         // Сначала проверяем предметную подцель, затем сервисы в порядке ID.
@@ -185,7 +212,7 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRead& agent,
         for (auto target : targets) {
             if (state.location == target) {
                 if (!(state.facts & on_site) && !(state.facts & docked) && observed.engines_available &&
-                    state.fuel > whole(reserve_fuel)) {
+                    state.fuel > whole(minimum_fuel(*ship))) {
                     const auto* beacon = simulation.find_beacon(target);
                     const auto* scene = simulation.find_star_system_for_beacon(target);
                     if (beacon && scene && observed.scene == scene->id &&
@@ -203,9 +230,12 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRead& agent,
             RoutePreviewResult paths;
             // Утверждённое иерархическое предложение — только подсказка. Каждый EdgeId
             // заново проверяется по знанию агента и входит в общий бюджет GOAP.
-            const auto* hint = mission.assignment.strategy_route ? &*mission.assignment.strategy_route : nullptr;
-            if (hint && hint->beacon_ids.front() == state.location && hint->beacon_ids.back() == target &&
-                hint->legs.size() <= navigation_allowance()) {
+            const auto& routes = mission.assignment.strategy_routes;
+            const auto hint = std::ranges::find_if(routes, [&](const auto& route) {
+                return !route.beacon_ids.empty() && route.beacon_ids.front() == state.location &&
+                    route.beacon_ids.back() == target;
+            });
+            if (hint != routes.end() && hint->legs.size() <= navigation_allowance()) {
                 Route validated = *hint;
                 validated.total_cost = 0;
                 auto fuel_left = state.fuel;
@@ -234,7 +264,7 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRead& agent,
                     conditional = conditional || agent.navigation.route_use(leg.edge, now, status_lifetime, true) ==
                         agents::RouteUse::Conditional;
                 }
-                if (valid && (!conditional || fuel_left >= whole(reserve_fuel)))
+                if (valid && (!conditional || fuel_left >= whole(minimum_fuel(*ship))))
                     paths.routes.push_back(std::move(validated));
             }
             if (paths.routes.empty()) {
@@ -277,7 +307,7 @@ agents::PlannerOutcome AgentSimulation::plan(const agents::AgentRead& agent,
                         implicit ? std::nullopt : std::optional{leg.edge},
                         implicit ? std::optional{*implicit} : std::nullopt, leg.quote});
                 }
-                if (payable && (!conditional || next.fuel >= whole(reserve_fuel))) result.push_back({next, std::move(action), 1U + whole(path.total_cost)});
+                if (payable && (!conditional || next.fuel >= whole(minimum_fuel(*ship)))) result.push_back({next, std::move(action), 1U + whole(path.total_cost)});
             }
         }
         return result;

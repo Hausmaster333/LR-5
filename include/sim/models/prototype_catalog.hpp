@@ -48,7 +48,8 @@ enum class MountKind {
     Structural,
     Sensor,
     Launcher,
-    WarpDrive
+    WarpDrive,
+    MiningRig
 };
 
 enum class Connection {

@@ -83,6 +83,11 @@ void PrototypeCatalog::validate(ecs::Entity key) {
             throw std::invalid_argument("module category and function disagree");
         }
     };
+    require_mount(MountKind::MiningRig, data.has<Field<MiningRig>>(key));
+    if (const auto* rig = data.try_get<Field<MiningRig>>(key)) {
+        if (!positive(rig->value.lots_per_second) || !positive(rig->value.reach_m))
+            throw std::invalid_argument("invalid mining rig");
+    }
     require_mount(MountKind::Tank, data.has<Field<FuelDefinition>>(key));
     require_mount(MountKind::Cargo, data.has<Field<CargoDefinition>>(key));
     require_mount(MountKind::Engine, data.has<Field<EngineSpecification>>(key));
@@ -106,8 +111,15 @@ void PrototypeCatalog::validate(ecs::Entity key) {
             if (flight) flight->bounding_radius = std::max(flight->bounding_radius, extent);
         }
     }
-    if (station && !travel::valid_quantity(station->value.shield_radius)) {
-        throw std::invalid_argument("invalid shield radius");
+    if (station && (!travel::valid_quantity(station->value.shield_radius)
+        || !travel::valid_quantity(station->value.maximum_acceleration)
+        || !travel::valid_quantity(station->value.maximum_angular_acceleration)
+        || !positive(station->value.specific_impulse))) {
+        throw std::invalid_argument("invalid orbit control definition");
+    }
+    if (const auto* terminal = data.try_get<Field<CargoTerminal>>(key)) {
+        if (!positive(terminal->value.range_m) || terminal->value.range_m > 1500)
+            throw std::invalid_argument("invalid cargo terminal range");
     }
     if (ports_definition) {
         const auto& layout = ports_definition->value;
@@ -142,14 +154,15 @@ void PrototypeCatalog::validate(ecs::Entity key) {
     if (const auto* drive = data.try_get<Field<WarpDefinition>>(key)) {
         const auto& timing = drive->value.settings;
         const auto valid_time = [](double duration) { return duration == 0 || travel::duration_ticks(duration).has_value(); };
-        if (!travel::valid_quantity(drive->value.energy.warp_energy_j) || !valid_time(timing.opening_duration)
+        if (!(timing.storm_protection >= 0 && timing.storm_protection <= 1)
+            || !travel::valid_quantity(drive->value.energy.warp_energy_j) || !valid_time(timing.opening_duration)
             || !valid_time(timing.exit_duration) || !valid_time(timing.cooldown_duration)
             || !valid_time(timing.nominal_preparation) || !valid_time(timing.nominal_transit)) {
             throw std::invalid_argument("invalid warp model");
         }
     }
     if (const auto* sensors = data.try_get<Field<Sensors>>(key)) {
-        if (!travel::valid_quantity(sensors->value.radar_range)
+        if (!travel::valid_quantity(sensors->value.survey_range) || !travel::valid_quantity(sensors->value.radar_range)
             || !travel::valid_quantity(sensors->value.target_acquisition_range)) throw std::invalid_argument("invalid sensors");
     }
     const auto* points = data.try_get<Field<MountPoints>>(key);
@@ -179,7 +192,8 @@ void PrototypeCatalog::validate(ecs::Entity key) {
         }
     }
     if (const auto* turret = data.try_get<Field<TurretSpecification>>(key)) {
-        if (!std::isfinite(turret->value->maximum_turn_rate) || turret->value->maximum_turn_rate < 0) {
+        if (!travel::valid_quantity(turret->value->maximum_turn_rate)
+            || !travel::valid_quantity(turret->value->muzzle_offset)) {
             throw std::invalid_argument("invalid turret");
         }
     }
@@ -347,6 +361,7 @@ static void index_modules(WorldRegistry& world, ecs::Entity root, ecs::Entity ob
     AssemblyResources& resources, Propulsion& equipment) {
     if (root != object) {
         index_source<Sensors>(world, root, object);
+        index_source<MiningRig>(world, root, object);
         index_source<MissileLauncher>(world, root, object);
         index_source<WarpDriveSettings>(world, root, object);
     }
@@ -415,10 +430,7 @@ ecs::Entity PrototypeCatalog::place(WorldRegistry& world, const ModelPlacement& 
         }
     }
     const bool controlled = world.try_get<FlightControl>(root);
-    if (controlled) {
-        const auto* appearance = try_get<Appearance>(placement.model);
-        world.emplace<Appearance>(root, appearance ? *appearance : Appearance{});
-    } else if (!world.try_get<StationOrbit>(root) && !world.try_get<MissileShape>(root)
+    if (!controlled && !world.try_get<StationOrbit>(root) && !world.try_get<MissileShape>(root)
         && !world.try_get<ProjectileShape>(root)) {
         world.emplace<BallisticMotion>(root);
     }

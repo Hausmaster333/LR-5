@@ -179,17 +179,17 @@ AsteroidRead ObjectCollection<Asteroid, AsteroidView>::project<true>(const World
 
 template <>
 template <>
-MissileWrite ObjectCollection<Missile, MissileView>::project<false>(WorldRegistry&, ecs::Entity);
+MissileWrite ObjectCollection<MissileSeries, MissileView>::project<false>(WorldRegistry&, ecs::Entity);
 template <>
 template <>
-MissileRead ObjectCollection<Missile, MissileView>::project<true>(const WorldRegistry&, ecs::Entity);
+MissileRead ObjectCollection<MissileSeries, MissileView>::project<true>(const WorldRegistry&, ecs::Entity);
 
 template <>
 template <>
-ProjectileWrite ObjectCollection<Projectile, ProjectileView>::project<false>(WorldRegistry&, ecs::Entity);
+ProjectileWrite ObjectCollection<ProjectileSeries, ProjectileView>::project<false>(WorldRegistry&, ecs::Entity);
 template <>
 template <>
-ProjectileRead ObjectCollection<Projectile, ProjectileView>::project<true>(const WorldRegistry&, ecs::Entity);
+ProjectileRead ObjectCollection<ProjectileSeries, ProjectileView>::project<true>(const WorldRegistry&, ecs::Entity);
 
 } // namespace sim
 

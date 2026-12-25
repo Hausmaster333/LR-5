@@ -39,15 +39,23 @@ void Application::draw_pilot_ui() {
     sf::Color warp_color = muted;
     if (warp.active()) {
         const auto flight = app::warp_presentation(warp, simulation_state.tick());
-        warp_status = std::string("Варп: ") + warp_state_name(flight.phase);
+        if (flight.remote()) {
+            const auto [from, to] = app::transit_points(simulation_state, warp.execution);
+            warp_status = from + "  →  " + to;
+            if (warp.execution.entry_storm > 0) {
+                warp_status += "  ·  Шторм при входе " + fixed(100 * warp.execution.entry_storm, 0) + "%";
+                warp_color = caution;
+            }
+        } else warp_status = std::string("Варп: ") + warp_state_name(flight.phase);
         if (flight.has_progress) warp_status += "  " + fixed(flight.progress * 100.0, 0) + "%";
-        warp_color = accent;
+        if (warp.execution.entry_storm == 0) warp_color = accent;
     }
     switch (warp.execution.issue) {
         case sim::WarpIssue::Cancelled: warp_status = "Варп отменён до входа"; warp_color = caution; break;
         case sim::WarpIssue::ShipUnavailable: warp_status = "Корабль недоступен"; warp_color = blocked; break;
         case sim::WarpIssue::DepartureChanged: warp_status = "Точка входа недоступна"; warp_color = blocked; break;
         case sim::WarpIssue::NoFeasibleRoute: warp_status = "Доступный обход не найден"; warp_color = blocked; break;
+        case sim::WarpIssue::Storm: warp_status = "Путь перекрыт варп-штормом"; warp_color = blocked; break;
         case sim::WarpIssue::GateClosed: warp_status = "Переход закрыт"; warp_color = blocked; break;
         case sim::WarpIssue::AccessDenied: warp_status = "Нет допуска к переходу"; warp_color = blocked; break;
         case sim::WarpIssue::InsufficientResources: warp_status = "Не хватает ресурсов для варпа"; warp_color = blocked; break;
@@ -96,18 +104,21 @@ void Application::draw_pilot_ui() {
     rule(margin, bottom, right, bottom, divider);
     draw_text("NEXUS / Полёт", margin, 18 * scale, 24 * scale, ink);
     if (viewport.x > 620 * scale) {
-        const auto location = viewed && system && viewed->id != system->id
+        const auto location = warp.execution.state == sim::WarpState::Transit ? std::string("Варп") : viewed && system && viewed->id != system->id
             ? "Камера: " + viewed->name : (system ? system->name : camera_label());
         draw_text(location + (paused ? "  /  Пауза" : "  /  ×" + fixed(time_warp_values[time_warp_index], 2)),
             right - 285 * scale, 23 * scale, 17 * scale, muted);
     }
-    std::string task = std::string(game.frontier() ? ship.name : class_name(ship.spacecraft_class)) + "  #" + std::to_string(ship.id);
-    if (game.agents()) {
-        if (const auto record = game.agents()->inspection(ship.id)) {
-            task = record->role == agents::Role::Cargo ? "Грузовой рейс" : "Разведка";
-            task += "  /  " + std::to_string(record->task);
-            if (game.agents()->complete(ship.id)) task += " · Выполнено";
+    std::string task = ship_label(ship);
+    if (const auto record = game.civilians().inspection(ship.id)) {
+        switch (record->role) {
+            case agents::Role::Idle: task += " · Дежурство"; break;
+            case agents::Role::Cargo: task += " · Грузовой рейс"; break;
+            case agents::Role::Scout: task += " · Разведка"; break;
+            case agents::Role::Service: task += " · Обслуживание"; break;
         }
+        task += "  /  " + std::to_string(record->task);
+        if (game.civilians().complete(ship.id)) task += " · Выполнено";
     }
     draw_text(task, margin, 78 * scale, 27 * scale, ink);
     if (warp.active() || warp.execution.issue != sim::WarpIssue::None)
@@ -115,7 +126,7 @@ void Application::draw_pilot_ui() {
     else if (status_timer > 0.0 && !status_message.empty())
         draw_text(status_message, margin, 114 * scale, 16 * scale, caution);
 
-    else if (game.frontier() && viewport.x > 800 * scale)
+    else if (viewport.x > 800 * scale)
         draw_text(ship.engines.empty() ? "Нет двигателей тяги    P  Пауза"
             : "W S  Тяга    A D  Вектор    Q E  Поворот    P  Пауза", margin, 114 * scale, 15 * scale, muted);
 
@@ -125,17 +136,20 @@ void Application::draw_pilot_ui() {
         draw_text(label, x, bottom + 4 * scale, 13 * scale, muted);
         draw_text(value, x, bottom + 22 * scale, 20 * scale, ink);
     };
-    metric(0, docking.has_port && docking.distance <= 1500 ? "Скорость к порту" : "Скорость",
+    if (warp.execution.state == sim::WarpState::Transit) {
+        const auto remaining = warp.execution.transit_duration - warp.elapsed_seconds(simulation_state.tick());
+        metric(0, "До выхода", remaining <= 0 ? "Ожидание" : fixed(remaining, 1) + " с");
+    } else metric(0, docking.has_port && docking.distance <= 1500 ? "Скорость к порту" : "Скорость",
         fixed(docking.has_port && docking.distance <= 1500 ? docking.relative_speed : ship.body.velocity.length(), 1)
             + " м/с");
     metric(1, "Топливо", ship.maximum_fuel_mass > 0
         ? fixed(100.0 * percent(ship.fuel_mass, ship.maximum_fuel_mass), 0) + "%" : "Нет баков");
     if (ship.warp_available()) metric(2, "Варп-заряд", engineering(ship.warp_energy_j, "Дж"));
     else metric(2, "Варп-привод", ship.energy ? "Повреждён" : "Не установлен");
-    draw_text(game.frontier() ? "V  Система  ·  B  Атлас" : "V  Карта  ·  F6 Наблюдение", margin + 3 * strip, bottom + 19 * scale, 15 * scale, muted);
+    draw_text("V  Система  ·  B  Атлас", margin + 3 * strip, bottom + 19 * scale, 15 * scale, muted);
 
     if (!ship.alive()) {
-        draw_text("Судно недоступно · Tab другой корабль", margin, 145 * scale, 18 * scale, caution);
+        draw_text("Судно недоступно · Tab наблюдение", margin, 145 * scale, 18 * scale, caution);
         return;
     }
     if (ship.docked()) {

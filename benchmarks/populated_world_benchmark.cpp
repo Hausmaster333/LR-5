@@ -1,5 +1,5 @@
-#include "scenarios/lr5.hpp"
-#include <scenarios/scaling.hpp>
+#include "support/test_world.hpp"
+#include <support/scaling.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -32,7 +32,7 @@ struct Result {
 };
 
 Result run(unsigned seed, unsigned zones, bool scale, bool motion_only) {
-    auto world = scenarios::make_lr5_simulation(seed);
+    auto world = fixtures::port_simulation(seed);
     world.enable_isolated_coasting(scale);
     sim::AgentSimulation agents(world, scale ? sim::CivilianSchedule{24, true, true} : sim::CivilianSchedule{});
     const auto ships = sim::populate_scale_world(world, agents, zones, 8);

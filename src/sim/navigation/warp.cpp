@@ -1,4 +1,6 @@
 #include "sim/simulation.hpp"
+#include "sim/navigation/warp_disturbance.hpp"
+#include <random>
 #include <search/algorithms.hpp>
 
 #include <algorithm>
@@ -122,14 +124,15 @@ std::vector<std::uint32_t> Simulation::nearby_systems(std::uint32_t source, doub
 }
 
 WarpCommandResult Simulation::start_expedition(std::uint32_t ship_id, std::uint32_t destination,
-                                              Vec2 exit, worldgen::FreeWarpProfile profile) {
+                                              Vec2 exit, worldgen::FreeWarpProfile profile,
+                                              std::optional<std::uint32_t> anchor) {
     auto ship = write_flight(ship_id);
     if (!ship || ship->warp_drive.active())
         return {false, "Корабль недоступен", WarpIssue::ShipUnavailable};
     WarpDrive next = ship->warp_drive.idle_with_settings();
-    next.route.expedition = Expedition{ship->current_system_id, destination, exit, profile};
+    next.route.expedition = Expedition{ship->current_system_id, destination, exit, profile, anchor};
     const auto check = check_warp_admission(ship->read, next.route, 0);
-    if (!check.quote) return {false, "Переход к координате недоступен", check.issue};
+    if (!check.quote) return {false, check.issue == WarpIssue::Storm ? "Варп-шторм" : "Переход к координате недоступен", check.issue};
     next.route.total_estimated_time = double(check.quote->metrics.duration) / travel::ticks_per_second;
     next.preparation_duration = warp_preparation_for(ship->read, next.route);
     next.state = WarpState::Preparing;
@@ -165,6 +168,7 @@ WarpCommandResult Simulation::start_warp_route_for_ship(std::uint32_t ship_id, c
             switch (admission.issue) {
                 case WarpIssue::ShipUnavailable: return "Корабль не готов к переходу";
                 case WarpIssue::DepartureChanged: return "Корабль вне зоны стартового маяка";
+                case WarpIssue::Storm: return "Переход перекрыт варп-штормом";
                 case WarpIssue::GateClosed: return "Переход закрыт";
                 case WarpIssue::AccessDenied: return "Нет допуска";
                 case WarpIssue::InsufficientResources: return "Недостаточно ресурсов";
@@ -221,24 +225,42 @@ Simulation::WarpAdmission Simulation::check_warp_admission(const FlightRead& shi
         const auto& trip = *route.expedition;
         if (trip.source != ship.current_system_id) return reject(WarpIssue::DepartureChanged);
         const auto& profile = trip.profile;
-        const auto neighbors = nearby_systems(trip.source, profile.range);
-        if (!std::ranges::binary_search(neighbors, trip.destination) || !std::isfinite(trip.exit.length())
+        const bool local = trip.source == trip.destination;
+        if (!(profile.range > 0 && std::isfinite(profile.range)) ||
+            (!local && !std::ranges::binary_search(nearby_systems(trip.source, profile.range), trip.destination)) ||
+            !std::isfinite(trip.exit.length())
             || !(profile.units_per_second > 0 && std::isfinite(profile.units_per_second))
             || !travel::valid_quantity(profile.joules_per_unit)) return reject(WarpIssue::NoFeasibleRoute);
         const auto point = [&](auto id) {
             const auto pos = world_lookup.systems.at(id);
             return universe_state.galaxies[pos.galaxy].star_systems[pos.system].interstellar_position_ly;
         };
-        const double distance = (point(trip.source) - point(trip.destination)).length();
+        // Единицы профиля совпадают с гибридным поиском. Внутри системы это миллионы метров.
+        const double distance = local ? (trip.exit - ship.body.position).length() / 1e6 :
+            (point(trip.source) - point(trip.destination)).length();
+        if (!(distance > 0 && distance <= profile.range)) return reject(WarpIssue::NoFeasibleRoute);
         // Постоянно занятая центральной звездой точка никогда не освободится.
         const auto pos = world_lookup.systems.at(trip.destination);
         const auto& system = universe_state.galaxies[pos.galaxy].star_systems[pos.system];
-        if (!circular_pair || circular_pair->system != trip.destination) {
+        if (local && !warp_exit_clear(ship, system, trip.exit, angle_of(trip.exit - ship.body.position)))
+            return reject(WarpIssue::NoFeasibleRoute);
+        if (trip.anchor) {
+            if (local) return reject(WarpIssue::NoFeasibleRoute);
+            if (const auto* body = find_celestial_body(system, *trip.anchor)) {
+                if (trip.exit.length() <= body->radius + ship.bounding_radius) return reject(WarpIssue::NoFeasibleRoute);
+            } else {
+                const auto* beacon = map_system_for_beacon(*trip.anchor) == &system ? map_beacon(*trip.anchor) : nullptr;
+                if (!beacon || !beacon->jump_available || trip.exit.length() > beacon->activation_radius)
+                    return reject(WarpIssue::NoFeasibleRoute);
+            }
+        } else if (!circular_pair || circular_pair->system != trip.destination) {
             for (const auto& body : system.celestial_bodies) {
                 if (!body.parent_body_id && trip.exit.length() <= body.radius + ship.bounding_radius)
                     return reject(WarpIssue::NoFeasibleRoute);
             }
         }
+        const auto weather = regional_weather(trip.source, trip.destination, ship.id);
+        if (weather.blocked) return reject(WarpIssue::Storm);
         const auto duration = travel::duration_ticks(distance / profile.units_per_second);
         if (!duration) return reject(WarpIssue::NoFeasibleRoute);
         const travel::Resources use{0, distance * profile.joules_per_unit};
@@ -247,7 +269,7 @@ Simulation::WarpAdmission Simulation::check_warp_admission(const FlightRead& shi
         if (!quote) return reject(WarpIssue::NoFeasibleRoute);
         if (!travel::can_pay({ship.fuel_mass, ship.warp_energy_j}, use))
             return reject(WarpIssue::InsufficientResources);
-        return {WarpIssue::None, quote};
+        return {WarpIssue::None, quote, weather.strength};
     }
     if (leg >= route.legs.size() || leg >= route.beacon_ids.size() || leg >= route.node_ids.size() ||
         route.beacon_ids.size() - leg < 2 || route.node_ids.size() - leg < 2)
@@ -284,6 +306,9 @@ Simulation::WarpAdmission Simulation::check_warp_admission(const FlightRead& shi
             ? route.hybrid_profile->local : route.hybrid_profile->interstellar;
         // Отделяем существование свободного пути от оплаты; обе проверки выполняются при допуске.
         constexpr auto unbounded = std::numeric_limits<double>::max();
+        const auto weather = regional_weather(from_system->id, to_system->id, ship.id);
+        if (weather.blocked) return reject(WarpIssue::Storm);
+        result.storm = weather.strength;
         const auto live = free_warp_quote(ship, from_id, to_id, caps, travel::Resources{unbounded, unbounded});
         if (!live || live->scale != implicit->scale || live->scope != implicit->scope)
             return reject(WarpIssue::NoFeasibleRoute);
@@ -292,10 +317,12 @@ Simulation::WarpAdmission Simulation::check_warp_admission(const FlightRead& shi
         const auto* edge = route_graph().find_edge(segment.edge);
         if (!edge || edge->from_node_id != from_node->id || edge->to_node_id != to_node->id)
             return reject(WarpIssue::NoFeasibleRoute);
-        if (!passage_open(*edge)) return reject(WarpIssue::GateClosed);
+        const auto state = passage_state(*edge, ship.id);
+        if (!state.open()) return reject(state.weather.blocked ? WarpIssue::Storm : WarpIssue::GateClosed);
+        result.storm = state.weather.strength;
         if (!edge_access_for_ship(ship.id, *edge)) return reject(WarpIssue::AccessDenied);
         auto link = travel_link(*edge);
-        link.metrics.hazard = edge_risk_for_ship(ship.id, *edge);
+        link.metrics.hazard = adjusted_risk(ship.id, *edge, state);
         result.quote = travel::TravelModel::estimate(link, travel_profile(route.cost_mode));
     }
     if (!result.quote) return reject(WarpIssue::NoFeasibleRoute);
@@ -307,8 +334,8 @@ Simulation::WarpAdmission Simulation::check_warp_admission(const FlightRead& shi
 bool Simulation::route_beacons_available(const RouteEdge& edge) const {
     const auto* from = route_graph().find_node(edge.from_node_id);
     const auto* to = route_graph().find_node(edge.to_node_id);
-    const auto* source = from ? find_beacon(from->beacon_id) : nullptr;
-    const auto* destination = to ? find_beacon(to->beacon_id) : nullptr;
+    const auto* source = from ? map_beacon(from->beacon_id) : nullptr;
+    const auto* destination = to ? map_beacon(to->beacon_id) : nullptr;
     return source && destination && source->jump_available && destination->jump_available;
 }
 
@@ -358,6 +385,8 @@ void Simulation::process_warp_boundary(const std::vector<PendingWarp>& pending) 
         activate_warp_work(ship->id);
         warp.write().issue = WarpIssue::None;
 
+        warp.write().delay_ticks = 0;
+        warp.write().exit_offset = {};
         warp.write().state = WarpState::Exiting;
         warp.write().phase_ticks = 0;
         warp.write().state_timer = 0;
@@ -466,18 +495,42 @@ void Simulation::finish_warp_phase(FlightWrite& ship) {
             reset_timer();
             return;
         }
-        if (quote->metrics.duration == 0
-            || quote->metrics.duration > std::numeric_limits<SimTick>::max() - clock.tick()
+        WarpDisturbance disturbance;
+        if (warp_disturbances) {
+            // Отдельный поток для этого перехода. Повтор выхода и порядок обхода флота на него не влияют.
+            const auto time = clock.tick();
+            std::seed_seq key{seed_value, std::uint32_t(time), std::uint32_t(time >> 32),
+                              std::uint32_t(ship.id), std::uint32_t(ship.current_system_id)};
+            std::mt19937 samples(key);
+            const double encounter = std::ldexp(double(samples()), -32);
+            const double bearing = std::ldexp(double(samples()), -32);
+            const auto& route = execution.route;
+            const auto* edge = route.expedition || route.implicit_at(i) ? nullptr :
+                route_graph().find_edge(route.legs[i].edge);
+            const bool guided = !route.expedition || (route.expedition->anchor &&
+                map_system_for_beacon(*route.expedition->anchor) == map_system(route.expedition->destination));
+            const auto gate = edge && edge->departure_gate_id ? std::optional{passage_integrity(*edge)} : std::nullopt;
+            WarpConditions environment = edge ? edge->conditions : WarpConditions{};
+            environment.storm = admission.storm * (1 - 0.5 * ship.warp_drive.settings.storm_protection);
+            disturbance = warp_disturbance(environment, guided, gate, encounter, bearing);
+        }
+        const auto room = std::numeric_limits<SimTick>::max() - clock.tick();
+        if (quote->metrics.duration == 0 || quote->metrics.duration > room
+            || disturbance.delay > room - quote->metrics.duration
             || warp_transit_sequence == std::numeric_limits<std::uint64_t>::max()) {
             throw std::overflow_error("invalid transit deadline or token");
         }
-        scheduler.schedule(clock.tick(), clock.tick() + quote->metrics.duration,
+        const auto duration = quote->metrics.duration + disturbance.delay;
+        scheduler.schedule(clock.tick(), clock.tick() + duration,
                            ScheduledKind::TransitExit, ship.id, warp_transit_sequence + 1);
         execution.issue = WarpIssue::None;
-        execution.transit_ticks = quote->metrics.duration;
+        execution.entry_storm = admission.storm;
+        execution.delay_ticks = disturbance.delay;
+        execution.exit_offset = disturbance.offset;
+        execution.transit_ticks = duration;
         execution.admitted_tick = clock.tick();
         const auto transit_id = ++warp_transit_sequence;
-        execution.transit_duration = static_cast<double>(quote->metrics.duration) / travel::ticks_per_second;
+        execution.transit_duration = static_cast<double>(duration) / travel::ticks_per_second;
         ship.set_fuel(ship.fuel_mass - quote->metrics.use.fuel_kg);
         ship.set_warp_energy(ship.warp_energy_j - quote->metrics.use.energy_j);
         ship.enter_transit(transit_id);
@@ -507,9 +560,17 @@ void Simulation::finish_warp_phase(FlightWrite& ship) {
 bool Simulation::execute_warp_segment(FlightWrite& ship, ArrivalIndex& arrivals) {
     auto& warp = ship.warp_drive;
 
-    const auto arrive = [&](const WorldSystem& system, Vec2 exit, Vec2 direction, Vec2 velocity) {
+    const auto arrive = [&](const WorldSystem& system, Vec2 exit, Vec2 direction, Vec2 velocity,
+                            const BeaconRead* anchor = nullptr) {
         const auto angle = angle_of(direction);
-        if (!warp_exit_clear(ship.read, system, exit, angle, &arrivals)) return false;
+        const auto offset = warp.execution.exit_offset;
+        const auto shifted = exit + offset;
+        // Если возмущённая точка недоступна, проверяем штатную. Никогда не игнорируем коллизию.
+        if (offset.length_squared() > 0 && (!anchor ||
+            (shifted - anchor->body.position).length() <= anchor->activation_radius) &&
+            warp_exit_clear(ship.read, system, shifted, angle, &arrivals))
+            exit = shifted;
+        else if (!warp_exit_clear(ship.read, system, exit, angle, &arrivals)) return false;
         arrivals[system.id].push_back(find_spacecraft(ship.id));
         ship.current_system_id = system.id;
         auto& world = world_entities();
@@ -527,8 +588,16 @@ bool Simulation::execute_warp_segment(FlightWrite& ship, ArrivalIndex& arrivals)
         const auto* target = find_star_system(trip.destination);
         const auto* source = find_star_system(trip.source);
         if (!target || !source) return false;
-        const auto direction = (target->interstellar_position_ly - source->interstellar_position_ly).normalized();
-        return arrive(*target, trip.exit, direction, {});
+        const bool local = trip.source == trip.destination;
+        const auto direction = local ? (trip.exit - ship.body.position).normalized() :
+            (target->interstellar_position_ly - source->interstellar_position_ly).normalized();
+        if (trip.anchor) {
+            if (const auto* body = find_celestial_body(*target, *trip.anchor))
+                return arrive(*target, body->body.position + trip.exit, direction, body->body.velocity);
+            const auto* anchor = find_beacon(*trip.anchor);
+            return anchor && arrive(*target, anchor->body.position + trip.exit, direction, anchor->body.velocity, anchor);
+        }
+        return arrive(*target, trip.exit, direction, local ? ship.body.velocity : Vec2{});
     }
 
     if (warp.execution.current_route_index + 1 >= warp.execution.route.beacon_ids.size()) {
@@ -548,8 +617,8 @@ bool Simulation::execute_warp_segment(FlightWrite& ship, ArrivalIndex& arrivals)
 
     const WorldSystem* source_system = find_star_system_for_beacon(source->id);
     const WorldSystem* target_system = find_star_system_for_beacon(target->id);
-    const WorldGalaxy* source_galaxy = beacon_galaxy(source->id);
-    const WorldGalaxy* target_galaxy = beacon_galaxy(target->id);
+    const WorldGalaxy* source_galaxy = map_galaxy_for_beacon(source->id);
+    const WorldGalaxy* target_galaxy = map_galaxy_for_beacon(target->id);
 
     if (!source_system || !target_system || !source_galaxy || !target_galaxy) {
         return false;
@@ -570,7 +639,7 @@ bool Simulation::execute_warp_segment(FlightWrite& ship, ArrivalIndex& arrivals)
         : direction.normalized();
 
     const Vec2 exit = target->body.position + direction * target->safe_exit_radius;
-    if (arrive(*target_system, exit, direction, target->body.velocity)) return true;
+    if (arrive(*target_system, exit, direction, target->body.velocity, target)) return true;
     if (warp.execution.route.implicit_at(warp.execution.current_route_index)) return false;
 
     // Равномерно пробуем область вокруг штатного выхода. При повторе меняем фазу поиска.
@@ -582,7 +651,7 @@ bool Simulation::execute_warp_segment(FlightWrite& ship, ArrivalIndex& arrivals)
         const auto distance = radius * std::sqrt((i + 1.0) / samples);
         const auto point = exit + rotated(direction, angle) * distance;
         if ((point - target->body.position).length() > target->activation_radius) continue;
-        if (arrive(*target_system, point, direction, target->body.velocity)) return true;
+        if (arrive(*target_system, point, direction, target->body.velocity, target)) return true;
     }
     return false;
 }

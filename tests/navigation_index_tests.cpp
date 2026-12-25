@@ -1,4 +1,4 @@
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include "sim/simulation.hpp"
 #include "worldgen/world.hpp"
 
@@ -69,11 +69,11 @@ void check_world(const sim::Simulation& simulation) {
     for (const auto& galaxy : simulation.universe().galaxies) {
         for (const auto& system : galaxy.star_systems) {
             expect(simulation.find_star_system(system.id) == &system &&
-                simulation.find_galaxy_for_system(system.id) == &galaxy, "indexed system owner matches scan");
+                simulation.map_galaxy_for_system(system.id) == &galaxy, "indexed system owner matches scan");
             for (const auto& beacon : system.navigation_beacons) {
                 expect(simulation.find_beacon(beacon.id) == &beacon &&
                     simulation.find_star_system_for_beacon(beacon.id) == &system &&
-                    simulation.find_galaxy_for_beacon(beacon.id) == &galaxy, "indexed beacon owner matches scan");
+                    simulation.map_galaxy_for_beacon(beacon.id) == &galaxy, "indexed beacon owner matches scan");
             }
         }
     }
@@ -84,7 +84,7 @@ void check_world(const sim::Simulation& simulation) {
     }
     auto missing = std::numeric_limits<std::uint32_t>::max();
     expect(!simulation.find_beacon(missing) && !simulation.find_star_system(missing) &&
-        !simulation.find_galaxy_for_system(missing), "absent IDs are not resolved");
+        !simulation.map_galaxy_for_system(missing), "absent IDs are not resolved");
 }
 
 worldgen::World make_region(std::uint32_t count) {
@@ -102,7 +102,7 @@ worldgen::World make_region(std::uint32_t count) {
 }
 
 void world_positions() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     check_world(world);
     const auto catalog = make_region(300);
     const auto refs = world.install_generated_region(catalog);
@@ -133,7 +133,7 @@ void world_positions() {
     expect(after_failure.front().system_id == no_failure.front().system_id &&
         after_failure.front().beacon_id == no_failure.front().beacon_id, "failure does not consume IDs");
     check_world(world);
-    scenarios::reset_lr5(world, 871);
+    fixtures::reset_port_world(world, 871);
     expect(!world.find_beacon(refs.front().beacon_id) && !world.find_star_system(refs.front().system_id) &&
         !world.route_graph().find_node_by_beacon(refs.front().beacon_id), "reset removes stale keys");
     check_world(world);

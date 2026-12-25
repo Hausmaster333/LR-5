@@ -7,18 +7,6 @@
 
 namespace sim {
 
-static bool dock_compatible(DockClass required, DockClass offered) {
-    if (required == DockClass::Small) {
-        return true;
-    }
-
-    if (required == DockClass::Medium) {
-        return offered != DockClass::Small;
-    }
-
-    return offered == DockClass::Heavy;
-}
-
 // Ищет порт станции по идентификатору порта (не по индексу массива)
 static DockingPort* find_port_by_id(DockingHostWrite& station, std::size_t port_id) {
     const auto iterator = std::find_if(
@@ -150,7 +138,9 @@ double Simulation::apply_docking_assist(Maneuver& ship, double time_step) {
     if (demand <= 0) return 0;
     const auto fraction = std::min({demand, 1.0, ship.fuel_mass / (flow * time_step)});
     const auto scale = fraction / demand;
-    ship.body.apply_force(force * scale);
+    const auto applied = force * scale;
+    ship.body.apply_force(applied);
+    ship.assisted_throttle = applied / thrust;
     ship.body.accumulated_torque += torque * scale;
     return flow * fraction * time_step;
 }
@@ -269,7 +259,7 @@ bool Simulation::collider_in_docking_corridor(
 ) const {
 
     for (const DockingPort& port : station.ports) {
-        const bool compatible = fits_port(ship, port);
+        const bool compatible = port.accepts_length(ship.length);
         const bool occupied_by_other = port.occupied_ship
             && *port.occupied_ship != ship.id;
 
@@ -291,23 +281,6 @@ bool Simulation::collider_in_docking_corridor(
     }
 
     return false;
-}
-
-DockClass Simulation::required_dock_class(const FlightRead& ship) const {
-    if (ship.length <= 80.0) {
-        return DockClass::Small;
-    }
-
-    if (ship.length <= 250.0) {
-        return DockClass::Medium;
-    }
-
-    return DockClass::Heavy;
-}
-
-bool Simulation::fits_port(const FlightRead& ship, const DockingPort& port) const {
-    return ship.length <= port.maximum_ship_length &&
-        dock_compatible(required_dock_class(ship), port.dock_class);
 }
 
 DockingSolution Simulation::docking_solution() const {
@@ -339,11 +312,10 @@ DockingSolution Simulation::docking_solution_for(const FlightRead& ship,
         [](const auto& port) { return port.occupied_ship.has_value(); })) return best;
     const auto scan = [&](const auto& hosts) {
         for (const DockingHostRead& station : hosts) {
-            if (station.id == ship.id) continue;
+            if (station.id == ship.id || (station_id && station.id != *station_id)) continue;
             if (const auto* carrier = find_spacecraft(station.id);
                 carrier && (carrier->docked() || carrier->warp_drive.active() || !carrier->alive())) continue;
             if (!station_access_for_ship(ship.id, station.id)) continue;
-            if (station_id && station.id != *station_id) continue;
             if (station.current_system_id != ship.current_system_id) {
                 continue;
             }
@@ -355,13 +327,10 @@ DockingSolution Simulation::docking_solution_for(const FlightRead& ship,
                     continue;
                 }
 
-                const bool compatible = fits_port(ship, port);
+                const bool compatible = port.accepts_length(ship.length);
                 const bool occupied_by_other = port.occupied_ship
                     && *port.occupied_ship != ship.id;
-                const bool available = !occupied_by_other
-                    && !docking_port_reserved_by_other(reference, ship.id);
-
-                if (!compatible || !available) {
+                if (!compatible || occupied_by_other) {
                     continue;
                 }
 
@@ -369,7 +338,7 @@ DockingSolution Simulation::docking_solution_for(const FlightRead& ship,
                 const Vec2 normal = station.world_direction(port.outward_normal);
                 const double distance = (ship.stern_point() - port_position).length();
 
-                if (distance >= best_distance) {
+                if (distance >= best_distance || docking_port_reserved_by_other(reference, ship.id)) {
                     continue;
                 }
 
@@ -411,7 +380,7 @@ bool Simulation::suitable_port_exists(std::uint32_t ship_id, std::uint32_t stati
     const auto* station = find_docking_host(station_id);
     if (!ship || !station || !station->operational() || ship_id == station_id || ship->current_system_id != station->current_system_id) return false;
     return std::ranges::any_of(station->ports, [&](const auto& port) {
-        return fits_port(*ship, port);
+        return port.accepts_length(ship->length);
     });
 }
 

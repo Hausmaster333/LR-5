@@ -1,6 +1,6 @@
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include "graph_test_support.hpp"
-#include <scenarios/lr5_roles.hpp>
+#include <support/test_ids.hpp>
 #include <sim/simulation.hpp>
 #include <worldgen/world.hpp>
 
@@ -13,8 +13,8 @@ int main() {
         worldgen::World region;
         region.systems = {{{10, {0, 0}}, 7, "same name", false}, {{20, {1, 0}}, 7, "same name", false}};
         region.connections = {{10,20,1,true}};
-        const auto source = scenarios::lr5_interstellar_entry;
-        auto world = scenarios::make_lr5_simulation(42);
+        const auto source = fixtures::interstellar_entry;
+        auto world = fixtures::port_simulation(42);
         const auto generation = world.session_generation();
         const auto* old_node = world.route_graph().find_node_by_beacon(source);
         const auto pre_count = world.route_graph().outgoing_edges(old_node->id).size();
@@ -62,8 +62,8 @@ int main() {
                 point->beacon_id != autonomous.front().beacon_id && world.session_generation() == generation,
                 "same source ID binds independent installations and uses two gate IDs");
         }
-        auto underway = scenarios::make_lr5_simulation(42);
-        scenarios::reset_lr5_at_beacon(underway, 42, source);
+        auto underway = fixtures::port_simulation(42);
+        fixtures::reset_at_beacon(underway, 42, source);
         const auto started = underway.install_generated_region(region, {}, std::span{&one_way, 1U});
         const auto ref = std::ranges::find(started, 10U, &sim::Simulation::GeneratedSystemRef::source_id);
         expect(ref != started.end(), "A29 stable profile endpoint");

@@ -1,6 +1,6 @@
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include "graph_test_support.hpp"
-#include <scenarios/strategy.hpp>
+#include <support/strategy.hpp>
 #include <algorithm>
 #include <new>
 
@@ -36,7 +36,7 @@ struct AgentAssignmentTestAccess {
 static void before_reservation(sim::AgentAssignmentTestAccess::Stage stage) {
     using Access = sim::AgentAssignmentTestAccess;
     using graph_tests::expect;
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::AgentSimulation controller(world, {24, true, true});
     const auto fixture = sim::create_strategy_scenario(world, controller);
     const bool deadhead = stage == Access::Stage::Deadhead;
@@ -73,7 +73,7 @@ static void before_reservation(sim::AgentAssignmentTestAccess::Stage stage) {
 static void assignment_rollback(sim::AgentAssignmentTestAccess::Stage stage) {
     using Access = sim::AgentAssignmentTestAccess;
     using graph_tests::expect;
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::AgentSimulation controller(world, {24, true, true});
     const auto fixture = sim::create_strategy_scenario(world, controller);
     const auto order = controller.submit_delivery(fixture.ship, fixture.source, fixture.target, 1);
@@ -95,7 +95,7 @@ static void assignment_rollback(sim::AgentAssignmentTestAccess::Stage stage) {
 static void retained_request_retries_once() {
     using Access = sim::AgentAssignmentTestAccess;
     using graph_tests::expect;
-    auto world = scenarios::make_lr5_simulation(42);
+    auto world = fixtures::port_simulation(42);
     sim::AgentSimulation controller(world, {24, true, true});
     const auto fixture = sim::create_strategy_scenario(world, controller);
     const auto order = controller.submit_delivery(fixture.ship, fixture.source, fixture.target, 1);
@@ -129,7 +129,7 @@ int main() {
         before_reservation(Access::Stage::Delivery);
         assignment_rollback(Access::Stage::Assignment);
         assignment_rollback(Access::Stage::Roster);
-        auto world = scenarios::make_lr5_simulation(871);
+        auto world = fixtures::port_simulation(871);
         sim::AgentSimulation controller(world, {24, true, true});
         const auto example = sim::create_strategy_scenario(world, controller);
         expect(!controller.inspect(example.ship), "T35 prior to assignment no agent");

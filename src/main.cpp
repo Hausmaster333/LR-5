@@ -21,26 +21,11 @@ int main(int argument_count, char* arguments[]) {
                 const auto parsed = std::from_chars(input.data(), end, seed);
                 if (parsed.ec != std::errc{} || parsed.ptr != end) throw std::invalid_argument("invalid seed");
             }
-            Application nexus(executable_path, {}, scenarios::generated_session(seed));
+            auto session = scenarios::generated_session(seed);
+            Application nexus(executable_path, *session);
             return nexus.run();
         }
-        if (argument_count == 3 && mode == "--world-demo")
-            return Application(executable_path, app::lr5_presentation()).run_world_demo(arguments[2]);
-        if (argument_count == 2) {
-            const auto demo = [&] { return Application(executable_path, app::lr5_presentation()); };
-            if (mode == "--strategy-session") return demo().run_strategy_session();
-            if (mode == "--strategy-demo") return demo().run_strategy_demo();
-            if (mode == "--agents-session") return demo().run(true);
-            if (mode == "--agents-session-smoke") return demo().run(true, true);
-            if (mode == "--factions-demo") return demo().run_factions_demo();
-            if (mode == "--scale-world-demo") return demo().run_populated_scale_demo();
-            if (mode == "--scale-demo-pan") return demo().run_agents_demo(true, true);
-            if (mode == "--scale-demo") return demo().run_agents_demo(true);
-            if (mode == "--agents-demo") return demo().run_agents_demo();
-            if (mode == "--travel-demo") return demo().run_travel_demo();
-            if (mode == "--lr5") return demo().run();
-        }
-        throw std::invalid_argument("unknown mode or argument count; use --nexus [seed] or --lr5");
+        throw std::invalid_argument("usage: space_sim [--nexus [seed]]");
     } catch (const std::exception& error) {
         std::cerr << "Fatal error: " << error.what() << '\n';
         return 1;

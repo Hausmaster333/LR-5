@@ -46,6 +46,23 @@ struct WorldGeometryFixture {
         return *station;
     }
 
+    static void remove_terminal(Simulation& world, std::uint32_t id) {
+        auto& entities = world.world_entities();
+        entities.remove<CargoTerminal>(entities.resolve(id));
+    }
+
+    // Ставим реальный терминал у точки перегрузки, сохраняя скорость маяка.
+    static void prepare_terminal(Simulation& world, std::uint32_t station_id,
+                                 std::uint32_t ship_id, std::uint32_t beacon_id) {
+        auto& entities = world.world_entities();
+        for (auto id : {station_id, ship_id}) entities.emplace<CargoTerminal>(entities.resolve(id), 1450.);
+        auto& station = station_for_setup(world, station_id);
+        const auto* beacon = world.find_beacon(beacon_id);
+        station.stationkeeping_enabled = false;
+        station.body.position = station.previous_position = beacon->body.position + Vec2{0, -1200};
+        station.body.velocity = beacon->body.velocity;
+    }
+
     static void set_station_orbit_parent(Simulation& world, std::uint32_t station_id, std::uint32_t body_id) {
         const auto* station = world.find_station(station_id);
         const auto* system = station ? world.find_star_system(station->current_system_id) : nullptr;

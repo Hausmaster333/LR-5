@@ -130,7 +130,6 @@ struct MissileShape {
     using SnapshotStorage = void;
 
     double collision_radius;
-    bool heavy_sprite;
 };
 
 struct ProjectileShape {
@@ -191,7 +190,6 @@ struct MissileView {
     ObjectField<ReadOnly, double>& age;
     ObjectField<ReadOnly, double>& lifetime;
     ObjectField<ReadOnly, double>& collision_radius;
-    ObjectField<ReadOnly, bool>& heavy_sprite;
     ObjectField<ReadOnly, bool>& alive;
 
     double total_mass() const { return dry_mass + fuel_mass; }

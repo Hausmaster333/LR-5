@@ -174,7 +174,7 @@ static std::vector<BodyOrbitStep> orbital_order(const auto& system) {
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         const auto& body = bodies[i];
         if (!std::isfinite(body.mass) || body.mass < 0 ||
-            (body.type != CelestialBodyType::AsteroidBelt && body.mass == 0) ||
+            body.mass == 0 ||
             !std::isfinite(body.radius) || body.radius < 0)
             throw std::invalid_argument("world: invalid body mass, radius or orbit");
         if (!by_id.emplace(body.id, i).second)

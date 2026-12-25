@@ -69,7 +69,7 @@ void instantiate(WorldRegistry& world, ecs::Entity root, const MissileSeries& mo
         model.type, spec.seeker_range, spec.turn_rate, {}, GuidanceState::None
     });
     world.emplace<MunitionLifetime>(root, MunitionLifetime{0, spec.lifetime});
-    world.emplace<MissileShape>(root, MissileShape{spec.collision_radius, spec.heavy_sprite});
+    world.emplace<MissileShape>(root, MissileShape{spec.collision_radius});
     world.emplace<ObjectLife>(root, ObjectLife{true});
 }
 
@@ -93,20 +93,20 @@ static MissileView<ReadOnly> project_missile(WorldRegistry::Access<ReadOnly>& ow
         missile_guidance.type, missile_guidance.seeker_range, missile_guidance.turn_rate, missile_guidance.target,
         missile_guidance.guidance_state,
         munition_lifetime.age, munition_lifetime.lifetime,
-        missile_shape.collision_radius, missile_shape.heavy_sprite,
+        missile_shape.collision_radius,
         object_life.alive
     };
 }
 
 template <>
 template <>
-MissileWrite ObjectCollection<Missile, MissileView>::project<false>(WorldRegistry& owner, ecs::Entity entity) {
+MissileWrite ObjectCollection<MissileSeries, MissileView>::project<false>(WorldRegistry& owner, ecs::Entity entity) {
     return project_missile<false>(owner, entity);
 }
 
 template <>
 template <>
-MissileRead ObjectCollection<Missile, MissileView>::project<true>(const WorldRegistry& owner, ecs::Entity entity) {
+MissileRead ObjectCollection<MissileSeries, MissileView>::project<true>(const WorldRegistry& owner, ecs::Entity entity) {
     return project_missile<true>(owner, entity);
 }
 
@@ -138,13 +138,13 @@ static ProjectileView<ReadOnly> project_projectile(WorldRegistry::Access<ReadOnl
 
 template <>
 template <>
-ProjectileWrite ObjectCollection<Projectile, ProjectileView>::project<false>(WorldRegistry& owner, ecs::Entity entity) {
+ProjectileWrite ObjectCollection<ProjectileSeries, ProjectileView>::project<false>(WorldRegistry& owner, ecs::Entity entity) {
     return project_projectile<false>(owner, entity);
 }
 
 template <>
 template <>
-ProjectileRead ObjectCollection<Projectile, ProjectileView>::project<true>(const WorldRegistry& owner, ecs::Entity entity) {
+ProjectileRead ObjectCollection<ProjectileSeries, ProjectileView>::project<true>(const WorldRegistry& owner, ecs::Entity entity) {
     return project_projectile<true>(owner, entity);
 }
 

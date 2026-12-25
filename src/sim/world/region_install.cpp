@@ -42,7 +42,6 @@ std::vector<Simulation::GeneratedSystemRef> Simulation::install_generated_region
             WorldGalaxy galaxy;
             galaxy.id = allocate_id();
             galaxy.name = "Generated region " + std::to_string(item.galaxy);
-            // Не помещаем учебные галактики поверх Млечного Пути на общей карте.
             const auto lane = next.galaxies.size();
             galaxy.universe_position_ly = profile.galaxy_origin + Vec2{
                 profile.galaxy_lane_spacing.x * static_cast<double>(lane),

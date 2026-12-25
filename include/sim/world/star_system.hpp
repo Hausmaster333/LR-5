@@ -20,8 +20,7 @@ struct RgbColor {
 enum class CelestialBodyType {
     Star,
     Planet,
-    Satellite,
-    AsteroidBelt
+    Satellite
 };
 
 enum class NavigationBeaconType {

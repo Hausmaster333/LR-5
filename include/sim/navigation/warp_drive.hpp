@@ -25,6 +25,7 @@ enum class WarpIssue {
     NoFeasibleRoute,
     WaitingExit,
     GateClosed,
+    Storm,
     AccessDenied,
     InsufficientResources
 };

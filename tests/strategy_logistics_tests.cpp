@@ -1,7 +1,7 @@
 #include "model_fixture.hpp"
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
-#include <scenarios/strategy.hpp>
+#include "support/test_world.hpp"
+#include <support/strategy.hpp>
 #include <stdexcept>
 
 namespace {
@@ -32,7 +32,7 @@ int main() {
     require(ledger.reserve(lost) && ledger.load(lost,7,2) &&
         ledger.abort(lost,true) && !ledger.abort(lost,true) && ledger.lost() == 1, "explicit once-only loss");
 
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::AgentSimulation agents(world,{24,true,true});
     const auto demo = sim::create_strategy_scenario(world,agents);
     sim::HierarchicalNavigation hierarchy;
@@ -45,7 +45,7 @@ int main() {
         route.routes.front().legs.size() == 1 && route.routes.front().legs.front().edge == demo.shortcut,
         "real portal chooses the direct edge");
     const auto* source_system = world.find_star_system_for_beacon(demo.source);
-    const auto far = world.spawn_model(scenarios::circular_placement(world, *world.model_of(demo.ship),
+    const auto far = world.spawn_model(fixtures::circular_placement(world, *world.model_of(demo.ship),
         source_system->id, 2.52e9, 0));
     world.set_ship_faction(far, 1);
     const auto off_beacon = agents.submit_delivery(far,demo.source,demo.target,1);
@@ -90,22 +90,23 @@ int main() {
         agents.inspect(demo.ship)->permit.owner == agents::Controller::Agent,
         "command never transfers control");
 
-    sim::Simulation restricted(model_fixture::service_scene(scenarios::make_lr5(), scenarios::lr5_scout_ship, 0, 2), 871);
+    sim::Simulation restricted(model_fixture::service_scene(fixtures::port_world(), fixtures::scout_ship, 0, 2), 871);
     sim::AgentSimulation controller(restricted);
-    const auto& beacons = scenarios::require_lr5_solar_system(restricted).navigation_beacons;
-    const auto origin = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-    const auto end = std::ranges::find(beacons, "Mars: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    const auto& beacons = fixtures::require_home_system(restricted).navigation_beacons;
+    const auto origin = std::ranges::find(beacons, "Source: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    const auto end = std::ranges::find(beacons, "Via: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
     require(origin != beacons.end() && end != beacons.end(), "station fixture points");
-    const auto station = scenarios::require_lr5_solar_station(restricted).id;
+    const auto station = fixtures::require_home_station(restricted).id;
     const auto npc = restricted.spacecrafts().at(1).id;
     auto* carrier = sim::WorldGeometryFixture::find_ship_for_setup(restricted, npc);
     if (carrier->docked()) restricted.try_toggle_docking_for_ship(npc);
     carrier->body.position = carrier->previous_position = origin->body.position;
     carrier->body.velocity = origin->body.velocity;
+    sim::WorldGeometryFixture::prepare_terminal(restricted, station, npc, origin->id);
     restricted.set_ship_faction(npc,1);
     controller.configure_strategy(1);
-    require(controller.add_depot(origin->id,4,8,2,station) &&
-        controller.add_depot(end->id,0,8,4,station), "station-linked depot fixture");
+    require(controller.add_depot({origin->id, origin->id, station}, 4, 8, 2) &&
+        controller.add_depot({end->id, origin->id, station}, 0, 8, 4), "station-linked depot fixture");
     const auto awaiting = controller.submit_delivery(npc,origin->id,end->id,1);
     controller.tick(0);
     require(controller.delivery_order(awaiting)->status == sim::DeliveryStatus::Reserved,

@@ -1,7 +1,7 @@
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include <iostream>
-#include <scenarios/strategy.hpp>
+#include <support/strategy.hpp>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -16,7 +16,7 @@ void require(bool condition, const char *message) {
 enum class ResetCase { None, NewApproach, NewTicket };
 
 void cancellation(ResetCase mode) {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     auto &ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
     require(ship.docking.has_value(), "initial physical dock");
@@ -41,7 +41,7 @@ void cancellation(ResetCase mode) {
         return;
     }
     const auto id = ship.id;
-    scenarios::reset_lr5(world, 871);
+    fixtures::reset_port_world(world, 871);
     auto *fresh = sim::WorldGeometryFixture::find_ship_for_setup(world, id);
     require(fresh && fresh->docked(), "new ship");
     if (mode == ResetCase::NewTicket) {
@@ -77,7 +77,7 @@ void cancellation(ResetCase mode) {
     const auto accepted = controller.cancel_service(id);
     require(!accepted && fresh->docking_assist, "F1 stale cancellation cannot disrupt live assistance");
     require(!controller.set_service_enabled(station, agents::ServiceKind::Refuel, false) &&
-                !controller.add_service({station, beacon, 40, 0}) && !controller.add_depot(beacon, 1, 2, 1),
+                !controller.add_service({station, beacon, 40, 0}) && !controller.add_depot({beacon, beacon}, 1, 2, 1),
             "F1 all stale bool configuration intentions fail before writes");
     try {
         controller.configure_strategy(2);
@@ -92,7 +92,7 @@ static_assert(!std::is_copy_assignable_v<sim::Simulation>);
 static_assert(!std::is_move_assignable_v<sim::Simulation>);
 
 static void independent_snapshot() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     const auto id = world.active_spacecraft_id_value();
     const auto generation = world.session_generation();
     const auto& original_ship = world.active_spacecraft();
@@ -102,7 +102,7 @@ static void independent_snapshot() {
             copy.find_spacecraft(id) != &original_ship, "R1 snapshot owns its indexed entities");
     copy.step(sim::constants::fixed_time_step, {});
     require(world.tick() == 0 && copy.tick() == 1, "R1 independent clocks");
-    scenarios::reset_lr5(copy, 42);
+    fixtures::reset_port_world(copy, 42);
     require(world.session_generation() == generation && copy.session_generation() != generation &&
             world.find_spacecraft(id) == &original_ship, "R1 reset does not affect source");
 }

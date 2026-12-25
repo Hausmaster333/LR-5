@@ -1,5 +1,4 @@
 #include "sim/agents/agent_simulation.hpp"
-#include "scenarios/lr5.hpp"
 #include "app/application.hpp"
 #include <sim/fixed_step_driver.hpp>
 
@@ -15,93 +14,31 @@
 #include <utility>
 #include <vector>
 
-Application::Application(const std::filesystem::path& executable_path, app::PresentationProfile profile,
-                         std::unique_ptr<sim::Frontier> session_world)
+Application::Application(const std::filesystem::path& executable_path, sim::Frontier& session)
     : window(sf::VideoMode(1280, 720), utf8("NEXUS"), sf::Style::Default),
-      presentation(std::move(profile)), game(presentation, std::move(session_world)),
+      game(session),
       simulation_state(game.world()),
       executable_directory(std::filesystem::absolute(executable_path).parent_path()) {
-    if (game.frontier() && !simulation_state.active_pilot()) throw std::invalid_argument("missing pilot");
-    refresh_session_beacon_labels();
+    if (!simulation_state.active_pilot()) throw std::invalid_argument("missing pilot");
     window.setVerticalSyncEnabled(true);
     window.setKeyRepeatEnabled(false);
     load_assets();
     create_stars();
-    if (game.frontier()) zoom = 3.0;
+    camera.zoom = 3.0;
     follow_ship();
     observed_active_system_id = simulation_state.active_star_system_id_value();
 }
 
-void Application::refresh_session_beacon_labels() {
-    // Вычисляем только для исходного каталога принятой сессии.
-    // Маяки, добавленные позже, сохраняют полное имя.
-    std::unordered_map<std::uint32_t, std::string> labels;
-    if (presentation.initial_beacon_label) {
-        for (const auto& galaxy : simulation_state.atlas()) {
-            for (const auto& system : galaxy.star_systems) {
-                for (const auto& beacon : system.navigation_beacons) {
-                    if (!presentation.beacon_labels.contains(beacon.id)) {
-                        labels.emplace(beacon.id, presentation.initial_beacon_label(beacon));
-                    }
-                }
-            }
-        }
-    }
-    session_beacon_labels.swap(labels);
-}
-
 Application::~Application() = default;
 
-bool Application::start_civilian_session() {
-    if (!presentation.lr5_demonstrations) {
-        show_status("У профиля нет ролей учебной гражданской сессии");
-        return false;
-    }
-    auto session = scenarios::make_lr5_civilian_controller(simulation_state);
-    if (!session) return false;
-    refresh_session_beacon_labels();
-    game.attach(std::move(session));
-    follow_ship();
-    show_status("Гражданская сессия: Tab — корабль, F8 — передача управления");
-    return true;
-}
-
 bool Application::player_owns_active_ship() const {
-    const auto agent = game.agents()
-        ? game.agents()->inspect(simulation_state.active_spacecraft_id_value()) : std::nullopt;
+    const auto agent = game.civilians().inspect(simulation_state.active_spacecraft_id_value());
     return !agent || agent->permit.owner == agents::Controller::Player;
 }
 
-int Application::run(bool civilian_session, bool smoke) {
-    if (civilian_session && !start_civilian_session()) {
-        std::cerr << "Civilian session: unable to initialize Cargo and Scout\n";
-        return 1;
-    }
+int Application::run() {
     sf::Clock clock;
     sim::FixedStepDriver driver;
-    bool smoke_take_requested = false;
-    bool smoke_return_requested = false;
-    bool smoke_player_observed = false;
-    bool smoke_agent_observed = false;
-    const auto drive_smoke_handoff = [&] {
-        // Проверяем реальные переходы владения на тиках, а не на кадрах рендера.
-        const auto tick = simulation_state.tick();
-        if (tick >= 60 && !smoke_take_requested) {
-            handle_key(sf::Keyboard::F8);
-            smoke_take_requested = true;
-        }
-        if (smoke_take_requested && tick >= 100 && player_owns_active_ship()) {
-            smoke_player_observed = true;
-        }
-        if (smoke_player_observed && tick >= 120 && !smoke_return_requested) {
-            handle_key(sf::Keyboard::F8);
-            smoke_return_requested = true;
-        }
-        if (smoke_return_requested && tick >= 160 && !player_owns_active_ship()) {
-            smoke_agent_observed = true;
-        }
-    };
-
     // Физика получает одинаковые шаги 1/120 с
     while (window.isOpen()) {
         // Ограничиваем слишком большой кадр после зависания окна
@@ -112,25 +49,11 @@ int Application::run(bool civilian_session, bool smoke) {
             : frames_per_second * 0.92 + (1.0 / std::max(frame_time, 1e-6)) * 0.08;
         // Сначала обрабатываем ввод, затем накопленные шаги физики
         process_events();
-        if (smoke && simulation_state.tick() >= 360) {
-            const auto cargo = std::ranges::any_of(game.agents()->trace(),
-                [](const auto& entry) { return entry.state.role == agents::Role::Cargo && entry.state.goal.has_value(); });
-            const auto scout = std::ranges::any_of(game.agents()->trace(),
-                [](const auto& entry) { return entry.state.role == agents::Role::Scout && entry.state.goal.has_value(); });
-            std::cout << "Agents session: cargo=" << cargo << ", scout=" << scout
-                << ", handoff=" << smoke_agent_observed << '\n';
-            window.close();
-            return cargo && scout && smoke_agent_observed ? 0 : 1;
-        }
         if (!paused) {
             const sim::ControlState controls = read_controls();
             driver.frame(real_frame, time_warp_values[time_warp_index], false,
                          maximum_steps_per_frame, [&] {
-                if (smoke) {
-                    if (simulation_state.tick() >= 360) return;
-                    drive_smoke_handoff();
-                }
-                const auto input = !game.agents() || player_owns_active_ship() ? controls : sim::ControlState{};
+                const auto input = player_owns_active_ship() ? controls : sim::ControlState{};
                 game.step(input);
             });
             if (driver.behind() && time_warp_index > 0) {

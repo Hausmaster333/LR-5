@@ -19,7 +19,8 @@ namespace agents {
 enum class Role {
     Cargo,
     Scout,
-    Service
+    Service,
+    Idle
 };
 
 // Представление рабочего набора компонентов на время решения.
@@ -29,7 +30,7 @@ struct AgentView {
     using Field = std::conditional_t<ReadOnly, const T, T>;
 
     std::uint32_t ship;
-    const Role& role;
+    Field<Role>& role;
     Field<std::optional<std::uint32_t>>& scene;
     Field<ControlOwnership>& control;
     Field<NavigationKnowledge>& navigation;

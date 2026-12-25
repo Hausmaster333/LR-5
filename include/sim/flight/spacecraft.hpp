@@ -12,13 +12,6 @@
 
 namespace sim {
 
-enum class SpacecraftClass {
-    Interceptor, // Перехватчик
-    MediumCruiser, // Крейсер
-    HeavyBattleship, // Тяжёлый линкор
-    Unclassified
-};
-
 enum class EngineRole {
     Main, // Основной двигатель / центральная группа
     Left, // Левая дополнительная группа

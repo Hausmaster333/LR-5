@@ -14,7 +14,7 @@ struct GeneratedRegionProfile {
     double activation_radius{1.0e7};
     double safe_exit_radius{1.0e6};
     double link_ly_per_second{100};
-    Vec2 galaxy_origin{3.8e6, 0};
+    Vec2 galaxy_origin{};
     Vec2 galaxy_lane_spacing{6.0e5, 4.0e5};
     std::uint32_t galaxy_rows{3};
 };

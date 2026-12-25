@@ -1,5 +1,5 @@
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include <iostream>
 #include <sim/agents/agent_simulation.hpp>
 #include <worldgen/world.hpp>
@@ -20,7 +20,7 @@ void require(bool condition, const char* message) {
 }
 
 const sim::BeaconRead& named(const sim::Simulation& world, std::string_view name) {
-    const auto& beacons = scenarios::require_lr5_solar_system(world).navigation_beacons;
+    const auto& beacons = fixtures::require_home_system(world).navigation_beacons;
     const auto result = std::ranges::find(beacons, name, [](const auto& object) -> decltype(auto) { return (object.name); });
     require(result != beacons.end(), "fixture beacon not found");
     return *result;
@@ -90,8 +90,8 @@ void observation_range() {
 }
 
 void observation_and_survey() {
-    for (const auto name : {"Earth: beacon 1", "Saturn: beacon 1", "Uranus: beacon 1", "Neptune: beacon 1"}) {
-        auto world = scenarios::make_lr5_simulation(871);
+    for (const auto name : {"Source: beacon 1", "Hub: beacon 1", "Outer: beacon 1", "Edge: beacon 1"}) {
+        auto world = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(world);
         const auto& point = named(world, name);
         const auto scout_id = world.spacecrafts().at(1).id;
@@ -129,12 +129,12 @@ void observation_and_survey() {
 
 void exact_work_boundary_and_cargo_phases() {
     {
-        auto world = scenarios::make_lr5_simulation(871);
+        auto world = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(world);
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
         if (ship.docked()) world.try_toggle_docking_for_ship(id);
-        const auto& point = named(world, "Neptune: beacon 1");
+        const auto& point = named(world, "Edge: beacon 1");
         put_at(ship, point);
         sim::WorldGeometryFixture::set_radar_for_setup(world, ship.id, 25'000);
         sim::Asteroid rock{};
@@ -142,6 +142,9 @@ void exact_work_boundary_and_cargo_phases() {
         rock.alive = true;
         rock.current_system_id = ship.current_system_id;
         rock.body.position = rock.previous_position = point.body.position + sim::Vec2{100, 0};
+        // Проверяем только границу разведки. Нулевая скорость относительно
+        // звезды превращала этот астероид во встречную угрозу на орбите.
+        rock.body.velocity = point.body.velocity;
         require((rock.body.position - point.body.position).length() == 100, "T02 exact fixture distance");
         sim::WorldGeometryFixture::insert_asteroid(world, rock);
         sim::AgentSimulation controller(world);
@@ -151,12 +154,12 @@ void exact_work_boundary_and_cargo_phases() {
             "T02 an asteroid at exactly 100 m is sensed but does not block the survey");
     }
     {
-        auto world = scenarios::make_lr5_simulation(871);
+        auto world = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(world);
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
         if (ship.docked()) world.try_toggle_docking_for_ship(id);
-        const auto& point = named(world, "Earth: beacon 1");
+        const auto& point = named(world, "Source: beacon 1");
         put_at(ship, point);
         sim::AgentSimulation controller(world);
         require(controller.assign(id, {12, agents::Role::Cargo, point.id, {point.id}}, point.id), "T05 assign");
@@ -182,14 +185,16 @@ void exact_work_boundary_and_cargo_phases() {
 void real_presence_and_service_targets() {
     constexpr unsigned ticks_per_round = 120;
     for (const auto role : {agents::Role::Scout, agents::Role::Cargo}) {
-        auto world = scenarios::make_lr5_simulation(871);
+        auto world = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(world);
         const auto id = world.spacecrafts().at(1).id;
         if (world.find_spacecraft(id)->docked()) world.try_toggle_docking_for_ship(id);
-        const auto& point = named(world, "Earth: beacon 1");
+        const auto& point = named(world, "Source: beacon 1");
         auto& ship = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
         sim::AgentSimulation controller(world);
         require(controller.assign(id, {1, role, point.id, {point.id}}, point.id), "assign local work");
+        const auto other = role == agents::Role::Scout ? agents::Role::Cargo : agents::Role::Scout;
+        require(!controller.assign(id, {2, other, point.id, {point.id}}, point.id), "unfinished job retains its role");
         put_at(ship, point, {point.activation_radius + 10000, 0});
         for (unsigned i = 0; i < ticks_per_round; ++i) {
             controller.tick(world.tick());
@@ -204,19 +209,47 @@ void real_presence_and_service_targets() {
         }
         require(controller.complete(id) && controller.visited(id) == std::vector{point.id},
             "T04/T05 legitimate return enables exactly one work effect");
+        const auto activity = controller.activity(id);
+        const auto effect = role == agents::Role::Scout ? agents::ActionKind::Survey : agents::ActionKind::Deliver;
+        require(activity && activity->complete && !activity->log.empty() &&
+            activity->log.back().kind == effect && activity->log.back().target == point.id &&
+            activity->log.back().outcome == agents::ActionOutcome::Succeeded, "instant effects enter the agent log");
+        const auto previous_count = activity->log.size();
+        require(controller.assign(id, {2, other, point.id, {point.id}}, point.id) &&
+            controller.inspect(id)->role == other && controller.visited(id).empty(), "completed worker changes role");
+        const auto replacement = controller.activity(id);
+        require(replacement && replacement->steps.empty() && replacement->log.size() == previous_count &&
+            replacement->goal_beacon == point.id, "new task keeps journal and replaces goal and plan");
+        for (unsigned i = 0; i < 10 && !controller.complete(id); ++i) {
+            controller.tick(world.tick());
+            world.step(sim::constants::fixed_time_step,{});
+        }
+        require(controller.complete(id), "replacement job completes");
+        for (unsigned task = 3; task <= 12; ++task) {
+            require(controller.assign(id, {task, agents::Role::Scout, point.id, {point.id}}, point.id),
+                "repeat survey");
+            for (unsigned i = 0; i < 10 && !controller.complete(id); ++i) {
+                controller.tick(world.tick());
+                world.step(sim::constants::fixed_time_step,{});
+            }
+            require(controller.complete(id), "repeat survey finishes");
+        }
+        const auto recent = controller.activity(id);
+        require(recent && recent->log.size() == 8 && recent->log.front().tick < recent->log.back().tick &&
+            recent->log.back().kind == agents::ActionKind::Survey, "keep eight most recent actions in order");
     }
     for (bool service : {false,true}) {
-        auto world = scenarios::make_lr5_simulation(871);
+        auto world = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(world);
         const auto id = world.spacecrafts().at(1).id;
         if (world.find_spacecraft(id)->docked()) world.try_toggle_docking_for_ship(id);
-        const auto& origin = named(world, "Saturn: beacon 1");
-        const auto& target = named(world, "Earth: beacon 1");
+        const auto& origin = named(world, "Hub: beacon 1");
+        const auto& target = named(world, "Source: beacon 1");
         auto& ship = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
         put_at(ship, origin);
         ship.set_fuel(ship.maximum_fuel_mass - 1);
         sim::AgentSimulation controller(world);
-        if (service) require(controller.add_service({scenarios::require_lr5_solar_station(world).id, origin.id, 1000, 100}),
+        if (service) require(controller.add_service({fixtures::require_home_station(world).id, origin.id, 1000, 100}),
             "service at start");
         require(controller.assign(id, {1, agents::Role::Scout, 0, {target.id}}, origin.id), "remote survey assigned");
         for (unsigned tick = 0; tick < ticks_per_round; ++tick) {
@@ -236,14 +269,14 @@ void real_presence_and_service_targets() {
 
 void overlap_and_approach() {
     {
-        auto world = scenarios::make_lr5_simulation(871);
+        auto world = fixtures::network_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(world);
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
         if (ship.docked()) world.try_toggle_docking_for_ship(id);
-        const auto& local = named(world, "Earth: beacon 1");
+        const auto& local = named(world, "Source: beacon 1");
         // Только подготовка теста: два реально разных адреса в одной области действия.
-        const auto& target = named(world, "Mars: beacon 1");
+        const auto& target = named(world, "Via: beacon 1");
         sim::WorldGeometryFixture::set_beacon_position(world, target.id, local.body.position + sim::Vec2{100, 0});
         put_at(ship, local);
         sim::AgentSimulation controller(world);
@@ -261,18 +294,18 @@ void overlap_and_approach() {
         controller.tick(1);
         require(!controller.complete(other_id), "T06 same coordinates in another system are not presence");
         require(!remote.navigation_beacons.empty(), "remote service fixture");
-        const auto station = scenarios::require_lr5_solar_station(world).id;
+        const auto station = fixtures::require_home_station(world).id;
         require(!controller.add_service({station, remote.navigation_beacons.front().id, 1, 0}) &&
             controller.add_service({station, local.id, 1, 0}) &&
             !controller.add_service({station, target.id, 1, 0}), "T08 invalid and conflicting service registration");
     }
     for (bool powered : {false,true}) {
-        auto world = scenarios::make_lr5_simulation(871);
+        auto world = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(world);
         const auto id = world.spacecrafts().at(1).id;
         auto& ship = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
         if (ship.docked()) world.try_toggle_docking_for_ship(id);
-        const auto& point = named(world, "Saturn: beacon 1");
+        const auto& point = named(world, "Hub: beacon 1");
         put_at(ship, point, {point.activation_radius + 5.0, 0});
         if (!powered) ship.set_fuel(5);
         auto initial_fuel = ship.fuel_mass;
@@ -293,7 +326,7 @@ void overlap_and_approach() {
 
 void navigation_budget_can_recover() {
     const auto run = [](bool use_a_star) {
-        auto world = scenarios::make_lr5_simulation(871);
+        auto world = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(world);
         worldgen::World catalog;
         for (unsigned id = 1; id <= 42; ++id) {
@@ -328,7 +361,7 @@ void navigation_budget_can_recover() {
 }
 
 void approach_handoff() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
     if (ship.docked()) world.try_toggle_docking();
@@ -356,7 +389,7 @@ void approach_handoff() {
 }
 
 void service_handoff() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
     require(ship.docking.has_value(), "initial physical dock");
@@ -390,18 +423,18 @@ void service_handoff() {
 }
 
 void optional_midpoint_service_does_not_consume_the_cargo_plan() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     const auto id = world.spacecrafts().at(1).id;
     auto& ship = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
     if (ship.docked()) world.try_toggle_docking_for_ship(id);
-    const auto& pickup = named(world, "Earth: beacon 1");
-    const auto& service = named(world, "Mars: beacon 1");
-    const auto& destination = named(world, "Saturn: beacon 1");
+    const auto& pickup = named(world, "Source: beacon 1");
+    const auto& service = named(world, "Via: beacon 1");
+    const auto& destination = named(world, "Hub: beacon 1");
     ship.set_fuel(ship.maximum_fuel_mass - 1);
     put_at(ship, pickup);
     sim::AgentSimulation controller(world);
-    require(controller.add_service({scenarios::require_lr5_solar_station(world).id, service.id, 40, 10}),
+    require(controller.add_service({fixtures::require_home_station(world).id, service.id, 40, 10}),
         "T10 registered optional service on a different waypoint");
     require(controller.assign(id, {66, agents::Role::Cargo, pickup.id, {destination.id}}, pickup.id),
         "T10 ordinary cargo task");
@@ -414,20 +447,20 @@ void optional_midpoint_service_does_not_consume_the_cargo_plan() {
 }
 
 void reject_stale_session() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     const auto id = world.active_spacecraft_id_value();
-    auto beacon = named(world, "Earth: beacon 1").id;
+    auto beacon = named(world, "Source: beacon 1").id;
     sim::AgentSimulation stale(world,{24,true,true});
     require(stale.assign(id, {4, agents::Role::Scout, 0, {beacon}}, beacon), "old controller fixture");
     auto old_permit = stale.inspect(id)->permit;
-    scenarios::reset_lr5(world, 871);
+    fixtures::reset_port_world(world, 871);
     require(!stale.inspect(id) && !stale.complete(id), "T42 previous session isn't queryable by recycled identity");
     try {
         stale.tick(world.tick());
         require(false, "old simulation controller must not execute");
     } catch (const std::logic_error&) {}
     sim::AgentSimulation fresh(world,{24,true,true});
-    beacon = named(world, "Earth: beacon 1").id;
+    beacon = named(world, "Source: beacon 1").id;
     require(fresh.assign(id, {5, agents::Role::Scout, 0, {beacon}}, beacon), "fresh controller fixture");
     require(fresh.inspect(id)->permit == old_permit && fresh.inspection(id)->task == 5,
         "T42 new facade does not see old planning work");
@@ -463,11 +496,11 @@ static agents::IssuedAction issue(agents::AgentRecord& a, agents::PlannerOutcome
     return a.plan.issue().value();
 }
 static void displacement(){
-    auto w = scenarios::make_lr5_simulation(871); sim::WorldGeometryFixture::clear_asteroids(w);
+    auto w = fixtures::port_simulation(871); sim::WorldGeometryFixture::clear_asteroids(w);
     const auto id=w.spacecrafts().at(1).id;
     auto& ship=*sim::WorldGeometryFixture::find_ship_for_setup(w, id);
     if(ship.docked()) w.try_toggle_docking_for_ship(id);
-    const auto& beacon=named(w,"Earth: beacon 1");
+    const auto& beacon=named(w,"Source: beacon 1");
     put_at(ship,beacon);
     sim::AgentSimulation c(w);
     require(c.assign(id,{17,agents::Role::Scout,0,{beacon.id}},beacon.id),"T04 assignment");

@@ -1,3 +1,4 @@
+#include "sim/flight/targeting.hpp"
 #include "sim/simulation.hpp"
 #include "physics/gravity_frame.hpp"
 #include "sim/agents/agent_simulation.hpp"
@@ -20,9 +21,6 @@ Simulation::Simulation(const Simulation& other)
     if (agent_controller) AgentSimulation::clear_snapshot(*this);
 }
 
-
-
-// Выполняет один шаг симуляции
 bool Simulation::queue_civilian_acceleration(std::uint32_t ship_id, Vec2 acceleration, double reserve) {
     const auto* ship = find_spacecraft(ship_id);
     if (!ship || !ship->alive() || ship->docked() || ship->warp_drive.active() || ship->engines.empty() ||
@@ -39,21 +37,34 @@ void Simulation::update_warp_drives(SimTick target_tick) {
     while (clock.tick() < target_tick) {
         collect_warp_phase_work(pending);
         if (pending.empty()) {
-            const auto deadline = scheduler.next_due();
+            auto deadline = scheduler.next_due();
+            if (next_storm && (!deadline || *next_storm < *deadline)) deadline = next_storm;
             if (!deadline || *deadline > target_tick) {
                 clock.advance_to(target_tick);
+                if (!storm_ids.empty()) update_storms();
                 break;
             }
             clock.advance_to(std::max(clock.tick() + 1, *deadline));
         } else {
             clock.advance_to(clock.tick() + 1);
         }
+        if (!storm_ids.empty() || next_storm) update_storms();
         // Сначала выходы, затем ранее активные фазы в порядке заявок.
         process_warp_boundary(pending);
     }
 }
 
+void Simulation::require_independent_clock() const {
+    if (agent_controller && agent_controller->session_owned)
+        throw std::logic_error("session owns this simulation clock");
+}
+
 void Simulation::step(double time_step, const ControlState& controls) {
+    require_independent_clock();
+    advance_physics(time_step, controls);
+}
+
+void Simulation::advance_physics(double time_step, const ControlState& controls) {
     if (!std::isfinite(time_step) || time_step <= 0.0) {
         return;
     }
@@ -85,7 +96,7 @@ void Simulation::step(double time_step, const ControlState& controls) {
 }
 
 void Simulation::publish_model(const PrototypeCatalog& catalog, const ModelPlacement& placement) {
-    if (!find_star_system(placement.system)) throw std::invalid_argument("world: unknown model system");
+    if (!map_system(placement.system)) throw std::invalid_argument("world: unknown model system");
     auto& world = world_entities();
     WorldRegistry::Insertion transaction(world);
     const auto entity = catalog.place(world, placement);
@@ -111,12 +122,11 @@ void Simulation::publish_model(const PrototypeCatalog& catalog, const ModelPlace
         if (missile) {
             auto& guidance = world.get<MissileGuidance>(entity);
             if (placement.munition->target) {
-                const auto* target = find_asteroid(*placement.munition->target);
-                if (guidance.type != MissileType::Homing || !target || !target->alive
-                    || target->current_system_id != placement.system) {
+                if (guidance.type != MissileType::Homing ||
+                    !track_target(world, placement.munition->owner, placement.system, placement.munition->target)) {
                     throw std::invalid_argument("world: invalid missile target");
                 }
-                guidance.target = target->id;
+                guidance.target = placement.munition->target;
                 guidance.guidance_state = GuidanceState::Tracking;
             }
             missile_list.index_registered(world, entity);
@@ -144,7 +154,7 @@ void Simulation::publish_model(const PrototypeCatalog& catalog, const ModelPlace
     } else if (station) {
         if (placement.station) {
             const auto& input = *placement.station;
-            const auto* system = find_star_system(placement.system);
+            const auto* system = map_system(placement.system);
             if (!find_celestial_body(*system, input.orbit_parent)) {
                 throw std::invalid_argument("world: station has an invalid orbit parent");
             }
@@ -168,6 +178,8 @@ std::uint32_t Simulation::spawn_model(ModelPlacement placement) {
     if (placement.id) serial = placement.id;
     placement.id = claim_entity_id(serial);
     publish_model(*prototype_catalog, placement);
+    // Включаем расчёт орбит только после успешной публикации тела.
+    find_star_system(placement.system);
     next_entity_id = serial;
     return placement.id;
 }
@@ -197,6 +209,7 @@ bool Simulation::remove_model(std::uint32_t id) {
             if (ports->docked_mass.mass > 0) return false;
             mobile_hosts.unindex(entity);
         }
+        if (agent_controller) agent_controller->remove_controller(id);
         spacecraft_list.erase_if(world, [=](const auto& candidate) { return candidate.id == id; });
         coast_owners.erase(id);
         coast_pins.erase(id);
@@ -226,85 +239,12 @@ void Simulation::remove_dead_entities() {
     auto& world = world_entities();
     for (auto [entity, lock, address] : world.view<TargetLock, Location>()) {
         if (!lock.selected_target) continue;
-        const auto* target = find_asteroid(*lock.selected_target);
-        if (!target || !target->alive || target->current_system_id != SystemAddress<false>{address, world}) {
+        if (std::holds_alternative<InTransit>(address.value) ||
+            !track_target(world, world.identity_of(entity), SystemAddress<false>{address, world}, lock.selected_target)) {
             lock.selected_target.reset();
         }
     }
 }
-// Ищет астероид рядом с точкой
-TargetSelectionResult Simulation::select_target(
-    const sim::Vec2& world_position,
-    double radius
-) {
-    if (!active_spacecraft_id || !active_spacecraft().physically_present()) return {TargetSelectionStatus::Empty, {}, 0.0};
-    const AsteroidRead* best = nullptr;
-    double best_distance = radius;
-
-    // Ищем ближайший астероид под курсором
-    for (const AsteroidRead& asteroid : std::as_const(asteroid_list)) {
-        if (!asteroid.alive || asteroid.current_system_id != active_spacecraft().current_system_id) {
-            continue;
-        }
-
-        const double distance = (asteroid.body.position - world_position).length();
-
-        if (distance <= best_distance) {
-            best = &asteroid;
-            best_distance = distance;
-        }
-    }
-
-    if (!best) {
-        clear_target();
-        return {TargetSelectionStatus::Empty, {}, 0.0};
-    }
-
-    return select_target(best->id);
-}
-
-// Проверяет цель перед захватом
-TargetSelectionResult Simulation::select_target(std::uint32_t target_id) {
-    return select_target_for(active_spacecraft_id, target_id);
-}
-
-TargetSelectionResult Simulation::select_target_for(std::uint32_t actor, std::uint32_t target_id) {
-    auto& world = world_entities();
-    const auto entity = world.resolve(actor);
-    auto* lock = world.try_get<TargetLock>(entity);
-    const auto* health = world.try_get<Health>(entity);
-    auto* location = world.try_get<Location>(entity);
-    if (!lock || !location || (health && health->hit_points <= 0)
-        || std::holds_alternative<InTransit>(location->value)) return {TargetSelectionStatus::Empty, {}, 0};
-    const auto* sensors = world.try_get<SensorCoverage>(entity);
-    if (!sensors || sensors->target_acquisition_range <= 0) return {TargetSelectionStatus::OutOfRange, {}, 0};
-    // Проверяем существование выбранного астероида
-    const AsteroidRead* asteroid = find_asteroid(target_id);
-
-    if (!asteroid || !asteroid->alive || SystemAddress<false>{*location, world} != asteroid->current_system_id) {
-        return {TargetSelectionStatus::Empty, {}, 0.0};
-    }
-
-    // Проверяем дальность радара активного корабля
-    const double distance = (
-        asteroid->body.position - world.get<Kinematics>(entity).position
-    ).length();
-
-    if (distance > sensors->target_acquisition_range) {
-        return {TargetSelectionStatus::OutOfRange, asteroid->id, distance};
-    }
-
-    lock->selected_target = asteroid->id;
-    return {TargetSelectionStatus::Acquired, asteroid->id, distance};
-}
-
-// Снимает захват цели
-void Simulation::clear_target() {
-    if (auto* lock = world_entities().try_get<TargetLock>(world_entities().resolve(active_spacecraft_id))) {
-        lock->selected_target.reset();
-    }
-}
-
 // Выбирает оружие корабля
 void Simulation::set_selected_weapon(WeaponType type) {
     if (active_spacecraft_id && active_spacecraft().supports_weapon(type)) {
@@ -447,31 +387,9 @@ const AsteroidRead* Simulation::find_asteroid(std::uint32_t id) const {
     return asteroid_list.find(world_entities().resolve(id));
 }
 
-// Проверяет существование астероида
-bool Simulation::target_exists(std::uint32_t id) const {
-    return find_asteroid(id) != nullptr;
-}
-
-// Возвращает расстояние до цели
-double Simulation::selected_target_distance() const {
-    const AsteroidRead* target = selected_target()
-        ? find_asteroid(*active_spacecraft().selected_target)
-        : nullptr;
-
-    return target
-        ? (target->body.position - active_spacecraft().body.position).length()
-        : 0.0;
-}
-
-// Проверяет дальность захвата цели
-bool Simulation::selected_target_in_range() const {
-    return selected_target()
-        && selected_target_distance() <= active_spacecraft().target_acquisition_range;
-}
-
-// Переключает вклад тела текущей системы, не меняя орбиту или коллайдеры.
-bool Simulation::toggle_gravity_source(std::uint32_t body_id) {
-    const auto* system = find_star_system(active_star_system_id);
+// Переключает вклад тела заданной системы, не меняя орбиту или коллайдеры.
+bool Simulation::toggle_gravity_source(std::uint32_t system_id, std::uint32_t body_id) {
+    const auto* system = find_star_system(system_id);
     if (!system || !find_celestial_body(*system, body_id)) return false;
     bool enabled = disabled_gravity_sources.erase(body_id) != 0;
     if (!enabled) disabled_gravity_sources.insert(body_id);

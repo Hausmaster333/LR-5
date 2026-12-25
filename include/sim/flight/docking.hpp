@@ -9,12 +9,6 @@
 
 namespace sim {
 
-enum class DockClass {
-    Small,
-    Medium,
-    Heavy
-};
-
 struct DockingReference {
     std::uint32_t station_id{0};
     std::size_t port_id{0};

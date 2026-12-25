@@ -1,9 +1,9 @@
 #include "model_fixture.hpp"
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include "gate_fixture.hpp"
 #include <iostream>
-#include <scenarios/strategy.hpp>
+#include <support/strategy.hpp>
 #include <stdexcept>
 
 namespace {
@@ -15,18 +15,18 @@ void require(bool condition, const char *message) {
 
 static void reject_false_source_presence() {
     for (bool foreign : {false, true}) {
-        sim::Simulation world(model_fixture::service_scene(scenarios::make_lr5(), scenarios::lr5_scout_ship, 0, 2), 871);
+        sim::Simulation world(model_fixture::service_scene(fixtures::port_world(true), fixtures::scout_ship, 0, 2), 871);
         sim::AgentSimulation controller(world);
-        const auto &beacons = scenarios::require_lr5_solar_system(world).navigation_beacons;
-        const auto source = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-        const auto target = std::ranges::find(beacons, "Mars: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        const auto &beacons = fixtures::require_home_system(world).navigation_beacons;
+        const auto source = std::ranges::find(beacons, "Source: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        const auto target = std::ranges::find(beacons, "Via: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
         require(source != beacons.end() && target != beacons.end(), "F3 source fixture");
         auto &ship = *sim::WorldGeometryFixture::find_ship_for_setup(world, world.spacecrafts().at(1).id);
         if (ship.docked())
             world.try_toggle_docking_for_ship(ship.id);
         world.set_ship_faction(ship.id, 1);
         controller.configure_strategy(1);
-        require(controller.add_depot(source->id, 4, 8, 2) && controller.add_depot(target->id, 0, 8, 2), "F3 depots");
+        require(controller.add_depot({source->id, source->id}, 4, 8, 2) && controller.add_depot({target->id, target->id}, 0, 8, 2), "F3 depots");
         ship.body.position = ship.previous_position =
             source->body.position + (foreign ? sim::Vec2{} : sim::Vec2{0, 15 * source->activation_radius});
         if (foreign)
@@ -44,8 +44,8 @@ static void reject_false_source_presence() {
 static void ordinary_deadhead() {
     for (bool blocked : {false, true}) {
         GateFixture f;
-        const auto id = f.world.spawn_model(scenarios::circular_placement(f.world,
-            scenarios::civilian_design(f.world, scenarios::CivilianModelRole::Hauler), f.systems[1].system_id, 2.5e9, 0));
+        const auto id = f.world.spawn_model(fixtures::circular_placement(f.world,
+            fixtures::civilian_design(f.world, fixtures::CivilianModelRole::Hauler), f.systems[1].system_id, 2.5e9, 0));
         auto &ship = *sim::WorldGeometryFixture::find_ship_for_setup(f.world, id);
         const auto start = f.systems[1].beacon_id;
         const auto source = f.systems[0].beacon_id;
@@ -53,7 +53,7 @@ static void ordinary_deadhead() {
         f.world.set_ship_faction(id, 1);
         sim::AgentSimulation controller(f.world);
         controller.configure_strategy(1);
-        require(controller.add_depot(source, 4, 8, 2) && controller.add_depot(target, 0, 8, 2), "F3 deadhead depots");
+        require(controller.add_depot({source, source}, 4, 8, 2) && controller.add_depot({target, target}, 0, 8, 2), "F3 deadhead depots");
         if (blocked) {
             const auto node = f.world.route_graph().find_node_by_beacon(start)->id;
             for (auto edge : f.world.route_graph().outgoing_edges(node))
@@ -86,25 +86,26 @@ int main() {
     reject_false_source_presence();
     ordinary_deadhead();
     for (bool overlap : {false, true}) {
-        sim::Simulation restricted(model_fixture::service_scene(scenarios::make_lr5(), scenarios::lr5_scout_ship, 0, 2), 871);
+        sim::Simulation restricted(model_fixture::service_scene(fixtures::port_world(), fixtures::scout_ship, 0, 2), 871);
         sim::AgentSimulation controller(restricted);
-        const auto &beacons = scenarios::require_lr5_solar_system(restricted).navigation_beacons;
-        const auto origin = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-        const auto end = std::ranges::find(beacons, "Mars: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        const auto &beacons = fixtures::require_home_system(restricted).navigation_beacons;
+        const auto origin = std::ranges::find(beacons, "Source: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        const auto end = std::ranges::find(beacons, "Via: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
         require(origin != beacons.end() && end != beacons.end(), "station fixture points");
-        const auto station = scenarios::require_lr5_solar_station(restricted).id;
+        const auto station = fixtures::require_home_station(restricted).id;
         const auto npc = restricted.spacecrafts().at(1).id;
         auto *carrier = sim::WorldGeometryFixture::find_ship_for_setup(restricted, npc);
         if (carrier->docked())
             restricted.try_toggle_docking_for_ship(npc);
         carrier->body.position = carrier->previous_position = origin->body.position;
         carrier->body.velocity = origin->body.velocity;
+        sim::WorldGeometryFixture::prepare_terminal(restricted, station, npc, origin->id);
         restricted.set_ship_faction(npc, 1);
         controller.configure_strategy(1);
-        require(controller.add_depot(origin->id, 4, 8, 2, station) && controller.add_depot(end->id, 0, 8, 4), "depots");
+        require(controller.add_depot({origin->id, origin->id, station}, 4, 8, 2) && controller.add_depot({end->id, end->id}, 0, 8, 4), "depots");
 
-        auto other = std::ranges::find(beacons, "Venus: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-        require(other != beacons.end(), "Venus");
+        auto other = std::ranges::find(beacons, "Bridge: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        require(other != beacons.end(), "Bridge");
         carrier->body.position = carrier->previous_position = origin->body.position + sim::Vec2{100, 0};
         require((carrier->body.position - origin->body.position).length() < origin->activation_radius, "in range");
         if (overlap)
@@ -125,7 +126,7 @@ int main() {
             if (carrier->warp_drive.active()) {
                 require(!carrier->warp_drive.execution.route.beacon_ids.empty() &&
                             carrier->warp_drive.execution.route.beacon_ids.front() != other->id,
-                        "F3 no fictional Venus leg");
+                        "F3 no fictional Bridge leg");
             }
         }
         require(order->status == sim::DeliveryStatus::Delivered && controller.depots().at(origin->id).stock == 3 &&

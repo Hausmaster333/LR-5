@@ -90,11 +90,12 @@ bool Simulation::station_access_for_ship(std::uint32_t ship, std::uint32_t stati
 }
 
 double Simulation::edge_risk_for_ship(std::uint32_t ship, const RouteEdge& edge) const {
-    return adjusted_risk(ship, edge, passage_integrity(edge));
+    return adjusted_risk(ship, edge, passage_state(edge, ship));
 }
 
-double Simulation::adjusted_risk(std::uint32_t ship, const RouteEdge& edge, double integrity) const {
-    const auto risk = edge.hazard() + (1 - integrity);
+double Simulation::adjusted_risk(std::uint32_t ship, const RouteEdge& edge, const PassageState& state) const {
+    const auto risk = edge.hazard() + (1 - state.integrity) +
+        (state.weather.strength - edge.conditions.storm);
     if (system_controllers.empty()) return risk;
     const auto* node = route_graph().find_node(edge.to_node_id);
     const auto* system = node ? find_star_system_for_beacon(node->beacon_id) : nullptr;
@@ -127,10 +128,10 @@ factions::InfluenceField Simulation::faction_influence(
 NavigationView Simulation::live_navigation_for_ship(std::uint32_t ship) const & {
     NavigationView snapshot(route_graph());
     snapshot.evaluate = [this, ship](const RouteEdge& edge, travel::Link& link) {
-        const auto integrity = passage_integrity(edge);
-        link.open = edge.available && integrity > 0;
+        const auto state = passage_state(edge, ship);
+        link.open = state.open();
         link.allowed = edge_access_for_ship(ship, edge);
-        link.metrics.hazard = adjusted_risk(ship, edge, integrity);
+        link.metrics.hazard = adjusted_risk(ship, edge, state);
         return true;
     };
     return snapshot;

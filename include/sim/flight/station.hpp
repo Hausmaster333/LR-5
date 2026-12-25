@@ -35,13 +35,16 @@ using StationCollider = CircleCollider;
 struct DockingPort {
     std::size_t id{0};
     std::string name;
-    DockClass dock_class{DockClass::Small};
     Vec2 local_position{}; // Положение в координатах станции, м
     Vec2 outward_normal{1.0, 0.0}; // Внешняя нормаль направления стыковки
     double maximum_ship_length{80.0}; // Допустимая длина корабля, м
     double corridor_half_width{16.0};  // Полуширина безопасного прохода, м
     double corridor_length{120.0}; // Длина безопасного прохода, м
     std::optional<std::uint32_t> occupied_ship;
+
+    bool accepts_length(double length) const noexcept {
+        return length > 0 && length <= maximum_ship_length;
+    }
 };
 
 } // namespace sim

@@ -15,6 +15,23 @@ void Simulation::pin_coast_detail(std::uint32_t ship, bool pin) {
     else coast_pins.erase(ship);
 }
 
+std::vector<Simulation::LocalParticipant> Simulation::local_participants() const {
+    std::vector<LocalParticipant> occupants;
+    occupants.reserve(spacecraft_list.size() + station_list.size() + asteroid_list.size() +
+        missile_list.size() + projectile_list.size());
+    for (const auto& ship : std::as_const(spacecraft_list))
+        if (ship.physically_present()) occupants.push_back({ship.current_system_id, &ship});
+    for (const auto& station : std::as_const(station_list)) occupants.push_back({station.current_system_id});
+    for (const auto& rock : asteroid_list) if (rock.alive) occupants.push_back({rock.current_system_id});
+    for (const auto& item : missile_list) if (item.alive) occupants.push_back({item.current_system_id});
+    for (const auto& item : projectile_list) if (item.alive) occupants.push_back({item.current_system_id});
+    for (auto [entity, motion, address] : world_entities().view<BallisticMotion, Location>()) {
+        if (const auto* local = std::get_if<InSystem>(&address.value))
+            occupants.push_back({local->system});
+    }
+    return occupants;
+}
+
 void Simulation::update_isolated_coast_owners(double time_step) {
     coast_wakeups.clear();
     if (!isolated_coasting || time_step > constants::fixed_time_step) {
@@ -26,20 +43,8 @@ void Simulation::update_isolated_coast_owners(double time_step) {
     }
     // Группируем по системе без выделения узла на каждый объект. Второй участник
     // исключает всю группу до проверки кинематики и вычисления орбитальной скорости.
-    struct Occupant {
-        std::uint32_t system;
-        const SpacecraftRead* ship{};
-    };
-    std::vector<Occupant> occupants;
-    occupants.reserve(spacecraft_list.size() + station_list.size() + asteroid_list.size() +
-        missile_list.size() + projectile_list.size());
-    for (const auto& ship : std::as_const(spacecraft_list))
-        if (ship.physically_present()) occupants.push_back({ship.current_system_id, &ship});
-    for (const auto& station : std::as_const(station_list)) occupants.push_back({station.current_system_id});
-    for (const auto& rock : asteroid_list) if (rock.alive) occupants.push_back({rock.current_system_id});
-    for (const auto& item : missile_list) if (item.alive) occupants.push_back({item.current_system_id});
-    for (const auto& item : projectile_list) if (item.alive) occupants.push_back({item.current_system_id});
-    std::ranges::sort(occupants, {}, &Occupant::system);
+    auto occupants = local_participants();
+    std::ranges::sort(occupants, {}, &LocalParticipant::system);
     std::vector<std::uint32_t> eligible;
     eligible.reserve(spacecraft_list.size());
     for (std::size_t next = 0; next < occupants.size();) {

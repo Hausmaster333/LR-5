@@ -1,4 +1,4 @@
-#include <sim/agents/agent_simulation.hpp>
+#include "work_rules.hpp"
 
 #include <cmath>
 #include <limits>
@@ -7,34 +7,31 @@
 
 namespace sim {
 
-bool AgentSimulation::add_depot(std::uint32_t beacon, std::uint64_t stock, std::uint64_t capacity,
-                               std::uint64_t desired, std::uint32_t station, CargoKind kind) {
+bool AgentSimulation::add_depot(DepotAddress address, std::uint64_t stock, std::uint64_t capacity,
+                                std::uint64_t desired, CargoKind kind) {
     if (!current_session()) return false;
-    const auto* system = simulation.find_star_system_for_beacon(beacon);
+    const auto* system = simulation.map_system_for_beacon(address.beacon);
     if (!system) return false;
-    if (station) {
-        const auto* facility = simulation.find_docking_host(station);
+    if (address.station) {
+        const auto* facility = simulation.find_docking_host(address.station);
         if (!facility || facility->current_system_id != system->id) return false;
     }
-    const auto [it, inserted] = depot_stations.emplace(beacon, station);
-    if (!inserted) return false;
-    try {
-        if (logistics.add(beacon, stock, capacity, desired, kind)) return true;
-    } catch (...) {
-        depot_stations.erase(it);
-        throw;
-    }
-    depot_stations.erase(it);
-    return false;
+    return logistics.add(address.id, stock, capacity, desired, kind, address.beacon, address.station);
 }
 
-bool AgentSimulation::depot_available(std::uint32_t ship, std::uint32_t beacon) const {
-    const auto found = depot_stations.find(beacon);
-    return found != depot_stations.end() &&
-        (!found->second || simulation.station_access_for_ship(ship, found->second));
+bool AgentSimulation::depot_available(std::uint32_t ship, std::uint32_t depot) const {
+    const auto found = depots().find(depot);
+    if (found == depots().end()) return false;
+    const auto station = found->second.station;
+    if (!station) return true;
+    const auto* host = simulation.find_docking_host(station);
+    const auto* actor = simulation.find_spacecraft(ship);
+    if (!host || !host->operational() || !actor || !simulation.station_access_for_ship(ship, station)) return false;
+    return terminal_range(ship, station) > 0 || std::ranges::any_of(host->ports,
+        [&](const auto& port) { return port.accepts_length(actor->length); });
 }
 
-bool AgentSimulation::at_depot(const FlightRead& ship, std::uint32_t beacon) const {
+bool AgentSimulation::at_anchor(const FlightRead& ship, std::uint32_t beacon) const {
     return !ship.warp_drive.active() && in_beacon_zone(ship, beacon);
 }
 
@@ -52,23 +49,30 @@ std::optional<agents::ControlPermit> AgentSimulation::strategy_permit(std::uint3
     return std::nullopt;
 }
 
-bool AgentSimulation::can_view_dispatch(std::uint32_t id) const {
-    if (!current_session()) return false;
+bool AgentSimulation::can_transport(std::uint32_t id, std::optional<factions::FactionId> authority) const {
+    if (!current_session() || !authority || id == simulation.active_spacecraft_id_value()) return false;
     const auto* ship = simulation.find_spacecraft(id);
-    return strategy_permission && ship && ship->cargo_capacity_lots &&
-        !ship->engines.empty() && id != simulation.active_spacecraft_id_value() &&
-        simulation.ship_faction(id) == strategy_permission;
+    return ship && simulation.ship_faction(id) == authority &&
+        supports_action(id, agents::ActionKind::Load) && supports_action(id, agents::ActionKind::Approach);
+}
+
+bool AgentSimulation::can_view_dispatch(std::uint32_t id) const {
+    return can_transport(id, strategy_permission);
 }
 
 bool AgentSimulation::can_dispatch(std::uint32_t id) const {
+    return can_dispatch_for(id, strategy_permission);
+}
+
+bool AgentSimulation::can_dispatch_for(std::uint32_t id, std::optional<factions::FactionId> authority) const {
+    if (!can_transport(id, authority)) return false;
     const auto* ship = simulation.find_spacecraft(id);
-    if (!can_view_dispatch(id) || !ship->alive() || logistics.busy(id) ||
-        ship->docking_assist || ship->warp_drive.active()) return false;
+    if (!ship->alive() || logistics.busy(id) || ship->docking_assist || ship->warp_drive.active()) return false;
     const auto agent = runtime.agents().find(id);
     if (!agent) return true;
     const auto mission = missions.at(id);
-    return agent->role == agents::Role::Cargo && agent->control.permit().owner == agents::Controller::Agent &&
-        (mission.progress.work_retired || complete(id)) && !mission.execution.pending && !mission.execution.service_ticket;
+    return agent->role != agents::Role::Service && agent->control.permit().owner == agents::Controller::Agent &&
+        mission.free() && !mission.execution.pending && !mission.execution.service_ticket;
 }
 
 bool AgentSimulation::delivery_loaded(std::uint32_t ship, const Mission& mission) const {
@@ -97,12 +101,17 @@ void AgentSimulation::finish_delivery_mission(std::uint32_t ship, bool confirm_c
     auto* object = simulation.find_spacecraft(ship);
     mission.progress.work_retired = true;
     mission.assignment.delivery.reset();
-    mission.assignment.strategy_route.reset();
+    mission.assignment.strategy_routes.clear();
     mission.assignment.logistics_access.reset();
     clear_cargo(ship);
     ++mission.progress.revision;
     agent->goal.reset();
     agent->retry.needs_plan = true;
+    if (mission.execution.pending && !confirm_current_effect &&
+        (mission.execution.pending->action.kind == agents::ActionKind::Load ||
+         mission.execution.pending->action.kind == agents::ActionKind::Deliver)) {
+        report(ship, mission, agents::ActionOutcome::Cancelled);
+    }
     if (mission.execution.pending && mission.execution.pending->action.kind == agents::ActionKind::Travel) {
         mission.execution.retired_travel = mission.execution.pending->token;
         const auto phase = object ? object->warp_drive.execution.state : WarpState::Idle;
@@ -127,10 +136,16 @@ void AgentSimulation::finish_delivery_mission(std::uint32_t ship, bool confirm_c
 std::uint64_t AgentSimulation::submit_delivery(std::uint32_t ship, std::uint32_t source,
                                               std::uint32_t destination, std::uint64_t amount,
                                               DeliveryPurpose purpose) {
+    return enqueue_delivery(ship, source, destination, amount, purpose, strategy_permission, strategy_epoch);
+}
+
+std::uint64_t AgentSimulation::enqueue_delivery(std::uint32_t ship, std::uint32_t source,
+        std::uint32_t destination, std::uint64_t amount, DeliveryPurpose purpose,
+        std::optional<factions::FactionId> authority, std::optional<std::uint64_t> player_epoch, WorkSource origin) {
     require_current_session();
-    strategy_queue.push_back({0, strategy_permit(ship), strategy_epoch});
+    strategy_queue.push_back({0, strategy_permit(ship), player_epoch, origin});
     try {
-        const auto id = logistics.submit(ship, source, destination, amount, strategy_permission, purpose);
+        const auto id = logistics.submit(ship, source, destination, amount, authority, purpose);
         strategy_queue.back().id = id;
         return id;
     } catch (...) {
@@ -198,25 +213,20 @@ void AgentSimulation::apply_cancellation_commands() {
     }
 }
 
-void AgentSimulation::assign_delivery_task(const DeliveryOrder& order, std::uint32_t start, Route witness) {
+void AgentSimulation::assign_delivery_task(const DeliveryOrder& order, std::uint32_t start, std::vector<Route> routes, WorkSource source) {
     CivilianTask task{};
     task.id = 0x80000000U + static_cast<std::uint32_t>(order.id);
     task.role = agents::Role::Cargo;
-    task.pickup = order.source;
-    task.objectives = {order.destination};
+    task.source = source;
+    task.pickup = depots().at(order.source).beacon;
+    task.objectives = {depots().at(order.destination).beacon};
     if (auto agent = runtime.agents().find(order.ship)) {
         WorkAssignment replacement{};
         replacement.task = std::move(task);
         replacement.route_anchor = start;
         replacement.delivery = order.id;
-        replacement.strategy_route = std::move(witness);
-        check_dispatch_fault(DispatchStage::Wake);
-        awaken(order.ship);
-        missions.replace(order.ship, std::move(replacement));
-        agent->plan.reset();
-        agent->goal.reset();
-        agent->retry = {};
-        agent->last_plan_status.reset();
+        replacement.strategy_routes = std::move(routes);
+        replace_work(*agent, std::move(replacement));
     } else {
         try {
             if (!assign(order.ship, std::move(task), start))
@@ -230,7 +240,7 @@ void AgentSimulation::assign_delivery_task(const DeliveryOrder& order, std::uint
         }
         auto mission = missions.at(order.ship);
         mission.assignment.delivery = order.id;
-        mission.assignment.strategy_route = std::move(witness);
+        mission.assignment.strategy_routes = std::move(routes);
     }
 }
 
@@ -252,9 +262,11 @@ void AgentSimulation::apply_strategy_commands() {
     // Один приказ на границе тика (до двух плеч); очередь сохраняет порядок выдачи.
     reconcile_delivery_commitments();
     apply_cancellation_commands();
-    while (!strategy_queue.empty() &&
-           logistics.get(strategy_queue.front().id)->status != DeliveryStatus::Queued)
+    while (!strategy_queue.empty()) {
+        const auto* order = logistics.get(strategy_queue.front().id);
+        if (order && order->status == DeliveryStatus::Queued) break;
         strategy_queue.pop_front();
+    }
     if (strategy_queue.empty()) return;
     const auto intent = strategy_queue.front();
     const auto remove_resolved = [&] {
@@ -271,12 +283,29 @@ void AgentSimulation::apply_strategy_commands() {
     remove_resolved();
 }
 
+bool AgentSimulation::authorized(const StrategyIntent& intent, const DeliveryOrder& order) const {
+    if (intent.player_epoch && (*intent.player_epoch != strategy_epoch || order.authority != strategy_permission))
+        return false;
+    if (intent.source != WorkSource::Order) {
+        const auto crew = missions.find(order.ship);
+        if (!crew) return false;
+        const auto policy = crew->knowledge.policy;
+        if ((intent.source == WorkSource::Contract && policy != WorkPolicy::Contracts) ||
+            (intent.source == WorkSource::Shortage && policy != WorkPolicy::Initiative) ||
+            (intent.source == WorkSource::Dispatcher && policy != WorkPolicy::Dispatch)) return false;
+    }
+    return intent.permit == strategy_permit(order.ship) && can_dispatch_for(order.ship, order.authority);
+}
+
 void AgentSimulation::process_strategy_intent(const StrategyIntent& intent) {
     const auto id = intent.id;
     const auto& order = *logistics.get(id);
-    if (!strategy_permission || order.authority != strategy_permission || intent.epoch != strategy_epoch || intent.permit != strategy_permit(order.ship) ||
-        !can_dispatch(order.ship)) {
+    if (!authorized(intent, order)) {
         logistics.deny(id, "Нет полномочий или корабль занят");
+        return;
+    }
+    if (order.purpose == DeliveryPurpose::Extraction && !mining_rig(simulation.world_entities(), order.ship)) {
+        logistics.deny(id, "Требуется добывающая установка");
         return;
     }
     if (!depot_available(order.ship, order.source) || !depot_available(order.ship, order.destination) ||
@@ -298,11 +327,13 @@ void AgentSimulation::process_strategy_intent(const StrategyIntent& intent) {
         logistics.deny(id, "В системе корабля нет маяка");
         return;
     }
-    std::uint32_t start = at_depot(*ship, order.source) ? order.source : 0;
+    const auto pickup = depots().at(order.source).beacon;
+    const auto dropoff = depots().at(order.destination).beacon;
+    std::uint32_t start = at_anchor(*ship, pickup) ? pickup : 0;
     const bool already_at_source = start != 0;
     auto nearest = std::numeric_limits<double>::infinity();
     for (const auto& beacon : system->navigation_beacons) {
-        if (already_at_source || !at_depot(*ship, beacon.id)) continue;
+        if (already_at_source || !at_anchor(*ship, beacon.id)) continue;
         const auto distance = (ship->body.position - beacon.body.position).length();
         if (distance < nearest || (distance == nearest && beacon.id < start)) {
             nearest = distance;
@@ -317,14 +348,15 @@ void AgentSimulation::process_strategy_intent(const StrategyIntent& intent) {
             return;
         }
     }
-    if (!start || !at_depot(*ship, start)) {
+    if (!start || !at_anchor(*ship, start)) {
         logistics.deny(id, "Корабль вне рабочей зоны ближайшего маяка");
         return;
     }
     travel::Resources remaining{ship->fuel_mass, ship->warp_energy_j};
-    if (start != order.source) {
+    std::vector<Route> routes;
+    if (start != pickup) {
         check_dispatch_fault(DispatchStage::Deadhead);
-        const auto deadhead = simulation.preview_hierarchical_for_ship(order.ship, start, order.source,
+        auto deadhead = simulation.preview_hierarchical_for_ship(order.ship, start, pickup,
                                                                       strategic_navigation);
         if (!deadhead.success) {
             logistics.deny(id, "Нет доступа к погрузке");
@@ -336,19 +368,35 @@ void AgentSimulation::process_strategy_intent(const StrategyIntent& intent) {
                 return;
             }
         }
+        routes.push_back(std::move(deadhead.routes.front()));
     }
-    check_dispatch_fault(DispatchStage::Delivery);
-    const auto route = simulation.preview_hierarchical_for_ship(order.ship, order.source,
-        order.destination, strategic_navigation, nullptr, remaining);
-    if (!route.success) {
-        logistics.deny(id, route.error);
-        return;
+    if (pickup != dropoff) {
+        check_dispatch_fault(DispatchStage::Delivery);
+        auto route = simulation.preview_hierarchical_for_ship(order.ship, pickup, dropoff,
+            strategic_navigation, nullptr, remaining);
+        if (!route.success) {
+            logistics.deny(id, route.error);
+            return;
+        }
+        for (const auto& leg : route.routes.front().legs) {
+            if (!travel::debit(remaining, travel::conservative_debit(leg.quote.metrics.use))) {
+                logistics.deny(id, "Недостаточно ресурса на весь рейс");
+                return;
+            }
+        }
+        routes.push_back(std::move(route.routes.front()));
+    }
+    if (const auto mission = missions.find(order.ship); mission && mission->knowledge.home && !routes.empty()) {
+        if (remaining.fuel_kg < civilian_rules::service_reserve(*ship)) {
+            logistics.deny(id, "После рейса не останется топливного резерва");
+            return;
+        }
     }
     std::string assignment_failed = "Не удалось назначить работу; груз не забронирован";
     try {
         if (!logistics.reserve_and_assign(id, [&] {
             check_dispatch_fault(DispatchStage::Assignment);
-            assign_delivery_task(order, start, route.routes.front());
+            assign_delivery_task(order, start, std::move(routes), intent.source);
         })) {
             logistics.deny(id, "Изменились запасы, потребность или доступная ёмкость");
         }

@@ -1,6 +1,6 @@
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include <sim/simulation.hpp>
-#include <scenarios/strategy.hpp>
+#include <support/strategy.hpp>
 #include <travel/planner.hpp>
 
 #include <algorithm>
@@ -69,7 +69,7 @@ void explicit_routes() {
 
 void sum_and_invalidation() {
     using namespace sim;
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     AgentSimulation controller(world);
     const auto fixture = create_strategy_scenario(world, controller);
     const auto& graph = world.route_graph();
@@ -95,16 +95,16 @@ void sum_and_invalidation() {
         world.set_edge_policy(id, {factions::AccessPolicy::PublicAccess, {}});
     const auto reopened = world.preview_hierarchical_for_ship(fixture.ship, fixture.source, fixture.target, hierarchy, &proof);
     require(reopened.success && !proof.snapshot_reused, "T22: reopened route invalidates hierarchy");
-    const auto& solar = world.active_star_system().navigation_beacons;
-    const auto find_solar = [&](const char* name) {
-        const auto found = std::find_if(solar.begin(), solar.end(), [name](const auto& beacon) {
+    const auto& home = world.active_star_system().navigation_beacons;
+    const auto find_home = [&](const char* name) {
+        const auto found = std::find_if(home.begin(), home.end(), [name](const auto& beacon) {
             return beacon.name == name;
         });
-        require(found != solar.end(), "solar fixture beacon");
+        require(found != home.end(), "home fixture beacon");
         return found->id;
     };
-    const auto refused = world.preview_hierarchical_for_ship(fixture.ship, find_solar("Earth: beacon 1"),
-        find_solar("Saturn: beacon 1"), hierarchy,
+    const auto refused = world.preview_hierarchical_for_ship(fixture.ship, find_home("Source: beacon 1"),
+        find_home("Hub: beacon 1"), hierarchy,
         &proof, travel::Resources{0, 0});
     require(!refused.success && refused.search.hierarchy_refusal == RouteRefusal::HierarchyUnpayable &&
             refused.search.expanded >= proof.abstract_expanded, "T27: reserve fallback preserves both causes/work");

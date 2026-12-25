@@ -1,6 +1,6 @@
 #include "sim/agents/agent_simulation.hpp"
-#include "scenarios/lr5_roles.hpp"
 #include "app/application.hpp"
+#include "scenarios/frontier_models.hpp"
 #include "app/view_model.hpp"
 
 #include <algorithm>
@@ -23,45 +23,26 @@ void Application::render() {
 void Application::draw_frame() {
     // Сначала рисуем мир от дальних объектов к ближним
     window.clear(sf::Color(4, 7, 16));
-    draw_stars();
-
     const bool show_strategic_map = strategic_map_visible();
-    const bool solar_local = view_has_decoration();
-    const auto* watched = observer_mode == ObserverMode::Sandbox && observed_ship
-        ? simulation_state.find_spacecraft(*observed_ship) : nullptr;
-    const bool remote = watched && !watched->physically_present();
+    const auto* watched = observer_mode == ObserverMode::Sandbox && observed_object
+        ? simulation_state.find_spacecraft(*observed_object) :
+        observer_mode == ObserverMode::Off && camera.mode == CameraMode::FollowShip
+            ? &simulation_state.active_spacecraft() : nullptr;
+    const bool remote = watched && !show_strategic_map &&
+        watched->warp_drive.execution.state == sim::WarpState::Transit;
+    if (remote) draw_transit(*watched);
+    else draw_stars();
 
     if (show_strategic_map) {
         draw_strategic_map();
         draw_route_focus();
     } else if (!remote) {
         draw_celestial_bodies();
-        if (solar_local) {
-            draw_profile_local_details();
-        }
         if (tactical_beacons_visible()) {
             draw_navigation_beacons();
         }
     }
 
-    if (remote && !show_strategic_map) {
-        const auto center = screen_center();
-        const float span = window.getSize().x * 0.26f;
-        const auto fraction = static_cast<float>(watched->warp_drive.transit_progress_at(simulation_state.tick()));
-        const float x = center.x - span + 2 * span * fraction;
-        const sf::Color amber(237, 177, 101);
-        const sf::Vertex track[]{
-            sf::Vertex({center.x - span, center.y}, amber), sf::Vertex({x, center.y}, amber),
-            sf::Vertex({x, center.y}, sf::Color(112, 115, 116)),
-            sf::Vertex({center.x + span, center.y}, sf::Color(112, 115, 116))
-        };
-        window.draw(track, 4, sf::Lines);
-        sf::CircleShape marker(6, 4);
-        marker.setOrigin(6, 6);
-        marker.setPosition(x, center.y);
-        marker.setFillColor(amber);
-        window.draw(marker);
-    }
     if (!show_strategic_map && !remote) {
         draw_stations();
 
@@ -74,10 +55,11 @@ void Application::draw_frame() {
         draw_lock_range();
     }
 
-    if (diagnostics_visible && !show_strategic_map) {
+    if (diagnostics_visible && !show_strategic_map && !remote) {
         draw_debug_world_overlay();
     }
-    blend_charts();
+    if (!remote) blend_charts();
+    else chart_ready = false;
     // Лабораторные подробности вызываются отдельно от игрового слоя.
     if (observer_mode != ObserverMode::Off) {
         draw_observer_ui();
@@ -91,42 +73,7 @@ void Application::draw_frame() {
         draw_pilot_ui();
     }
     if (observer_mode == ObserverMode::Off) draw_route_preview_panel();
-    if (game.frontier() && font_loaded) draw_session_bar();
-}
-
-void Application::draw_civilian_inspector() {
-    if (!game.agents() || !font_loaded) return;
-    const auto ship = simulation_state.active_spacecraft_id_value();
-    const auto record = game.agents()->inspection(ship);
-    if (!record) return;
-    const auto role = record->role == agents::Role::Cargo ? "грузовой" : "разведчик";
-    const auto owner = record->owner == agents::Controller::Player ? "игрок" : "агент";
-    const auto state = game.agents()->complete(ship) ? "задача выполнена" :
-        record->goal_status == agents::GoalStatus::SafeWait ? "безопасное ожидание" : "задача не завершена";
-    const auto detail = app::observed_action(*record);
-    const auto outcome = [&]() -> const char* {
-        if (!record->last_plan) return "нет результата поиска";
-        switch (*record->last_plan) {
-            case search::SearchStatus::Found: return "план найден";
-            case search::SearchStatus::NoPath: return "в проверенных вариантах пути нет";
-            case search::SearchStatus::BudgetExceeded: return "лимит поиска";
-            case search::SearchStatus::CostLimitReached: return "кандидаты не прошли проверку ресурсов";
-            case search::SearchStatus::InvalidQuery: return "неверный запрос";
-            case search::SearchStatus::InvalidCost: return "неверная стоимость";
-        }
-        return "нет результата поиска";
-    }();
-    const auto scale = ui_scale();
-    const auto y = std::max(0.0f, static_cast<float>(window.getSize().y) - 83.0f * scale);
-    draw_panel(8.0f * scale, y, 480.0f * scale, 78.0f * scale, sf::Color(10, 23, 38, 220));
-    draw_text("ShipId " + std::to_string(ship) + " · " + role + " · " + owner + " · " + state,
-        14.0f * scale, y + 3.0f * scale, 13.0f * scale, sf::Color::White);
-    draw_text((record->goal ? "Цель " + std::to_string(*record->goal) : "Цель не выбрана")
-        + " · " + outcome, 14.0f * scale, y + 21.0f * scale, 12.0f * scale, sf::Color(140, 212, 240));
-    draw_text(detail + " · контактов " + std::to_string(record->contacts),
-        14.0f * scale, y + 39.0f * scale, 12.0f * scale, sf::Color(140, 212, 240));
-    draw_text("Tab: наблюдение · F8: передача управления",
-        14.0f * scale, y + 57.0f * scale, 12.0f * scale, sf::Color(140, 212, 240));
+    if (font_loaded) draw_session_bar();
 }
 
 // Рисует звездный фон
@@ -141,59 +88,6 @@ void Application::draw_stars() {
     }
 }
 
-// Рисует только локальные детали Сатурна: кольцо A и орбиту Пана
-void Application::draw_profile_local_details() {
-    const sim::WorldSystem* viewed_system = simulation_state.find_star_system(
-        camera.viewed_system_id
-    );
-
-    if (!viewed_system) {
-        return;
-    }
-
-    const sim::WorldSystem& system = *viewed_system;
-    const auto saturn = std::find_if(
-        system.celestial_bodies.begin(),
-        system.celestial_bodies.end(),
-        [this](const sim::CelestialRead& body) {
-            return presentation.ring_body == body.id;
-        }
-    );
-
-    if (saturn == system.celestial_bodies.end()) {
-        return;
-    }
-
-    const sf::Vector2f center = world_to_screen(saturn->body.position);
-    const float radius = static_cast<float>((presentation.ring_inner_radius
-        + presentation.ring_outer_radius) * 0.5 * zoom);
-    const float thickness = static_cast<float>((presentation.ring_outer_radius
-        - presentation.ring_inner_radius) * 0.5 * zoom);
-    if (radius > 8.0f && radius < 12'000.0f) {
-        sf::CircleShape ring(radius, 256);
-        ring.setOrigin(radius, radius);
-        ring.setPosition(center);
-        ring.setFillColor(sf::Color::Transparent);
-        ring.setOutlineThickness(std::max(1.0f, thickness));
-        ring.setOutlineColor(sf::Color(145, 134, 112, 100));
-        window.draw(ring);
-    }
-
-    const float pan_orbit_radius = static_cast<float>(
-        presentation.companion_orbit_radius * zoom
-    );
-
-    if (pan_orbit_radius > 8.0f && pan_orbit_radius < 12'000.0f) {
-        sf::CircleShape orbit(pan_orbit_radius, 320);
-        orbit.setOrigin(pan_orbit_radius, pan_orbit_radius);
-        orbit.setPosition(center);
-        orbit.setFillColor(sf::Color::Transparent);
-        orbit.setOutlineThickness(1.0f);
-        orbit.setOutlineColor(sf::Color(95, 150, 195, 95));
-        window.draw(orbit);
-    }
-}
-
 // Переводит цвет симуляции в цвет SFML
 sf::Color Application::body_color(const sim::RgbColor& color, sf::Uint8 alpha) const {
     return sf::Color(color.red, color.green, color.blue, alpha);
@@ -201,18 +95,6 @@ sf::Color Application::body_color(const sim::RgbColor& color, sf::Uint8 alpha) c
 
 // Рисует направленный эффект текущего варп-прыжка
 void Application::draw_warp_effects() {
-    // Полёт пилота показывается в координатах окна, а не в последней сцене.
-    const auto& pilot = simulation_state.active_spacecraft();
-    if (pilot.warp_drive.execution.state == sim::WarpState::Transit && observer_mode == ObserverMode::Off &&
-        camera.mode == CameraMode::FollowShip) {
-        const auto center = screen_center();
-        const auto fraction = static_cast<float>(pilot.warp_drive.transit_progress_at(simulation_state.tick()));
-        const sf::Vertex streaks[]{
-            sf::Vertex({center.x - 78.0f, center.y + 13.0f}, sf::Color(220, 217, 204, 100)),
-            sf::Vertex({center.x - 78.0f + 156.0f * fraction, center.y + 13.0f}, sf::Color(238, 233, 218))
-        };
-        window.draw(streaks, 2, sf::Lines);
-    }
     for (const sim::SpacecraftRead& ship : simulation_state.spacecrafts()) {
         if (!ship.physically_present_in(camera.viewed_system_id)) {
             continue;
@@ -308,13 +190,13 @@ void Application::draw_texture_sprite(const sf::Texture& texture, bool loaded, c
                        bool preserve_aspect,
                        sf::Color tint) {
     const sf::Vector2f center = world_to_screen(position);
-    if (loaded && length * zoom >= 8.0) {
+    if (loaded && length * camera.zoom >= 8.0) {
         sf::Sprite sprite(texture);
         const sf::Vector2u size = texture.getSize();
         sprite.setOrigin(size.x * 0.5f, size.y * 0.5f);
         sprite.setPosition(center);
-        const float scale_x = static_cast<float>(length * zoom / size.x);
-        const float scale_y = static_cast<float>(width * zoom / size.y);
+        const float scale_x = static_cast<float>(length * camera.zoom / size.x);
+        const float scale_y = static_cast<float>(width * camera.zoom / size.y);
         if (preserve_aspect) {
             const float uniform_scale = std::min(scale_x, scale_y);
             sprite.setScale(uniform_scale, uniform_scale);
@@ -351,7 +233,7 @@ void Application::draw_stations() {
     const sim::Vec2 structural_origin = station.structural_origin();
     const sf::Vector2f center = world_to_screen(structural_origin);
     // Щит виден только при разумном экранном размере
-    const float shield = static_cast<float>(station.shield_radius * zoom);
+    const float shield = static_cast<float>(station.shield_radius * camera.zoom);
     if (shield > 4.0f && shield < 20'000.0f) {
         sf::CircleShape field(shield, 180);
         field.setOrigin(shield, shield);
@@ -371,27 +253,47 @@ void Application::draw_stations() {
             window.draw(spark, sf::BlendAdd);
         }
     }
+    const bool watching = observer_mode == ObserverMode::Sandbox && observed_object == station.id;
+    if (watching) {
+        const auto radius = static_cast<float>(game.terminal_range(station.id) * camera.zoom);
+        if (radius > 4 && radius < 20000) {
+            sf::CircleShape zone(radius, 144);
+            zone.setOrigin(radius, radius);
+            zone.setPosition(center);
+            zone.setFillColor(sf::Color::Transparent);
+            zone.setOutlineThickness(1.5f);
+            zone.setOutlineColor({119, 196, 177, 175});
+            window.draw(zone);
+        }
+    }
     // Корпус станции рисуется поверх поля
-    const sf::Texture* texture = &station_texture;
-    bool texture_loaded = presentation.lr5_demonstrations && station.id == scenarios::lr5_solar_station && station_loaded;
-    sf::Color fallback(75, 86, 99);
+    draw_texture_sprite(station_texture, station_loaded && has_artwork(station.id), structural_origin,
+                        station.body.angle, station.width, station.height, sf::Color(75, 86, 99), true);
 
-    if (presentation.lr5_demonstrations && station.id == scenarios::lr5_trappist_station) {
-        texture = &trappist_station_texture;
-        texture_loaded = trappist_station_loaded;
-        fallback = sf::Color(85, 105, 118);
-    } else if (presentation.lr5_demonstrations && station.id == scenarios::lr5_andromeda_station) {
-        texture = &andromeda_station_texture;
-        texture_loaded = andromeda_station_loaded;
-        fallback = sf::Color(72, 82, 110);
+    if (!watching && font_loaded && center.x >= 0 && center.x <= window.getSize().x &&
+        center.y >= 0 && center.y <= window.getSize().y) {
+        const auto& ports = game.outposts();
+        const auto site = std::ranges::find(ports, station.id, &sim::Outpost::station);
+        const auto* beacon = site == ports.end() ? nullptr : simulation_state.map_beacon(site->beacon);
+        const bool separate = beacon ?
+            (structural_origin - beacon->body.position).length() * camera.zoom > 32 * ui_scale() : shield > 4.f;
+        if (separate) {
+            const auto tint = sf::Color(239, 226, 190);
+            if (shield < 5.f * ui_scale()) {
+                sf::CircleShape marker(4.f * ui_scale(), 6);
+                marker.setOrigin(marker.getRadius(), marker.getRadius());
+                marker.setPosition(center);
+                marker.setFillColor(tint);
+                window.draw(marker);
+            }
+            const auto label = station.name + " №" + std::to_string(station.id);
+            draw_text(label, center.x + std::clamp(shield + 6.f, 12.f * ui_scale(), 90.f * ui_scale()),
+                      center.y - 9 * ui_scale(), 13 * ui_scale(), tint);
+        }
     }
 
-    draw_texture_sprite(*texture, texture_loaded, structural_origin,
-                      station.body.angle, station.width, station.height,
-                      fallback, true);
-
     // Порты показывают занятость и готовность к стыковке
-    const sim::DockingSolution solution = simulation_state.docking_solution();
+    const auto solution = watching ? sim::DockingSolution{} : simulation_state.docking_solution();
     for (const auto& port : station.ports) {
         const sf::Vector2f point = world_to_screen(station.world_point(port.local_position));
         const sim::Vec2 world_normal = station.world_direction(port.outward_normal);
@@ -403,7 +305,7 @@ void Application::draw_stations() {
             && solution.port_id == port.id) {
             color = solution.can_dock ? sf::Color(80, 255, 120) : sf::Color(255, 225, 75);
         }
-        sf::CircleShape marker(std::max(2.0f, static_cast<float>(8.0 * zoom)), 20);
+        sf::CircleShape marker(std::max(2.0f, static_cast<float>(8.0 * camera.zoom)), 20);
         marker.setOrigin(marker.getRadius(), marker.getRadius());
         marker.setPosition(point);
         marker.setFillColor(sf::Color::Transparent);
@@ -443,7 +345,7 @@ void Application::draw_debug_circle(
     sf::Color color
 ) {
     const sf::Vector2f center = world_to_screen(position);
-    const float radius = static_cast<float>(world_radius * zoom);
+    const float radius = static_cast<float>(world_radius * camera.zoom);
     const sf::Vector2u size = window.getSize();
 
     if (center.x + radius < 0.0f || center.y + radius < 0.0f
@@ -725,9 +627,9 @@ void Application::draw_debug_velocity_vectors() {
 
 // Рисует диагностический слой F1
 void Application::draw_debug_world_overlay() {
-    if (view_has_decoration()) {
-        for (auto id : presentation.highlighted_gravity_sources) {
-            if (const auto source = simulation_state.gravity_source(camera.viewed_system_id, id))
+    if (const auto* system = simulation_state.map_system(camera.viewed_system_id)) {
+        for (const auto& body : system->celestial_bodies) {
+            if (const auto source = simulation_state.gravity_source(system->id, body.id))
                 draw_debug_circle(source->position, source->radius, sf::Color(255, 75, 75, 210));
         }
     }
@@ -759,7 +661,7 @@ void Application::draw_asteroids() {
         }
 
         const sf::Vector2f center = world_to_screen(asteroid.body.position);
-        const float radius = static_cast<float>(asteroid.radius * zoom);
+        const float radius = static_cast<float>(asteroid.radius * camera.zoom);
         const sf::Vector2u size = window.getSize();
         if (center.x < -radius || center.y < -radius
             || center.x > size.x + radius || center.y > size.y + radius) continue;
@@ -804,23 +706,15 @@ void Application::draw_missiles() {
 
         const bool homing = missile.type == sim::MissileType::Homing;
 
-        const sf::Texture& texture = missile.heavy_sprite
-            ? (homing ? heavy_homing_missile_texture : heavy_standard_missile_texture)
-            : (homing ? homing_missile_texture : standard_missile_texture);
-        const bool loaded = missile.heavy_sprite
-            ? (homing ? heavy_homing_missile_loaded : heavy_standard_missile_loaded)
-            : (homing ? homing_missile_loaded : standard_missile_loaded);
-        const double length = missile.heavy_sprite
-            ? (homing ? 34.0 : 28.0)
-            : (homing ? 10.0 : 8.0);
-        const double width = missile.heavy_sprite
-            ? (homing ? 9.0 : 7.0)
-            : (homing ? 3.0 : 2.5);
+        const sf::Texture& texture = homing ? homing_missile_texture : standard_missile_texture;
+        const bool loaded = homing ? homing_missile_loaded : standard_missile_loaded;
+        const double width = missile.collision_radius * 1.5;
+        const double length = width * 3.0;
 
         if (missile.actual_thrust > 0.0) {
             const sim::Vec2 nozzle = missile.body.position
                 - sim::rotated({length * 0.5, 0.0}, missile.body.angle);
-            const double exhaust_length = missile.heavy_sprite ? 38.0 : 10.0;
+            const double exhaust_length = length;
             const sim::Vec2 tail = nozzle
                 - sim::rotated({exhaust_length, 0.0}, missile.body.angle)
                 * (0.8 + 0.2 * std::sin(visual_time * 30.0 + missile.id));
@@ -866,7 +760,7 @@ void Application::draw_effect_particles() {
 
         const double remaining = sim::clamp(1.0 - particle.age / particle.lifetime, 0.0, 1.0);
         const float radius = std::max(0.8f,
-            static_cast<float>(particle.size * zoom * (0.4 + 0.6 * remaining)));
+            static_cast<float>(particle.size * camera.zoom * (0.4 + 0.6 * remaining)));
         sf::CircleShape shape(radius, 14);
         shape.setOrigin(radius, radius);
         shape.setPosition(world_to_screen(particle.position));
@@ -878,25 +772,98 @@ void Application::draw_effect_particles() {
 }
 
 // Рисует сопла и пламя двигателей
-void Application::draw_engine_effects(const sim::SpacecraftRead& ship) {
-    // Размер эффекта зависит от класса корабля
-    const bool medium = ship.spacecraft_class == sim::SpacecraftClass::MediumCruiser;
-    const bool battleship = ship.spacecraft_class == sim::SpacecraftClass::HeavyBattleship;
-    const bool detailed_sprite = battleship
-        ? battleship_loaded
-        : medium ? cruiser_loaded : interceptor_loaded;
+void Application::draw_engine_effects(const sim::SpacecraftRead& ship, bool detailed_sprite) {
 
-    // Каждое пламя начинается в физической точке двигателя
+    if (!ship.alive() || ship.docked() || !ship.physically_present()) return;
+    const auto plume = [&](sim::Vec2 nozzle_world, sim::Vec2 exhaust_direction,
+                           double aperture_radius, double intensity, bool reverse, double phase_offset) {
+        const double pulse = 0.90 + 0.10 * std::sin(
+            visual_time * 34.0 + phase_offset * 0.37);
+        const double flame_length = std::max(3.0 / camera.zoom,
+            aperture_radius * (reverse ? 5.0 : 13.0) * intensity * pulse);
+        const double flame_width = std::max(0.9 / camera.zoom,
+            aperture_radius * (reverse ? 0.75 : 1.65) * (0.75 + 0.25 * intensity));
+        const sim::Vec2 side = sim::perpendicular(exhaust_direction);
+
+        // Несколько конусов создают объемное ядро пламени
+        auto draw_cone = [&](double length_scale, double width_scale, sf::Color color) {
+            sf::ConvexShape cone(3);
+            cone.setPoint(0, world_to_screen(nozzle_world + side * (flame_width * width_scale)));
+            cone.setPoint(1, world_to_screen(nozzle_world
+                + exhaust_direction * (flame_length * length_scale)));
+            cone.setPoint(2, world_to_screen(nozzle_world - side * (flame_width * width_scale)));
+            cone.setFillColor(color);
+            window.draw(cone, sf::BlendAdd);
+        };
+        draw_cone(1.15, 1.35, reverse
+            ? sf::Color(255, 125, 55, 75) : sf::Color(35, 120, 255, 105));
+        draw_cone(0.88, 0.82, reverse
+            ? sf::Color(255, 190, 95, 155) : sf::Color(80, 200, 255, 175));
+        draw_cone(0.58, 0.34, sf::Color(225, 250, 255, 235));
+
+        const float glow_radius = std::max(1.0f,
+            static_cast<float>(flame_width * camera.zoom * 0.8));
+        sf::CircleShape glow(glow_radius, 20);
+        glow.setOrigin(glow_radius, glow_radius);
+        glow.setPosition(world_to_screen(nozzle_world));
+        glow.setFillColor(reverse ? sf::Color(255, 155, 80, 150)
+                                  : sf::Color(135, 225, 255, 180));
+        window.draw(glow, sf::BlendAdd);
+
+        // Частицы продолжают факел за основным конусом
+        for (int i = 0; i < 4; ++i) {
+            const double phase = std::fmod(visual_time * (2.2 + i * 0.17)
+                + phase_offset * 0.013 + i * 0.23, 1.0);
+            const sim::Vec2 particle_position = nozzle_world
+                + exhaust_direction * (flame_length * (0.45 + phase * 0.8))
+                + side * (std::sin(phase * 19.0 + i) * flame_width * 0.65);
+            const float radius = std::max(0.65f,
+                static_cast<float>((1.0 - phase) * flame_width * camera.zoom * 0.32));
+            sf::CircleShape particle(radius, 12);
+            particle.setOrigin(radius, radius);
+            particle.setPosition(world_to_screen(particle_position));
+            particle.setFillColor(reverse ? sf::Color(255, 150, 70, 100)
+                                      : sf::Color(85, 190, 255, 110));
+            window.draw(particle, sf::BlendAdd);
+        }
+    };
+
+    // Автоматика задаёт одну силу через центр масс. Показываем её с обратной
+    // стороны корпуса, даже когда его продольная ось не совпадает с ускорением.
+    const auto power = ship.assisted_throttle.length();
+    if (power > 0) {
+        const auto exhaust = -ship.assisted_throttle / power;
+        const auto local = sim::rotated(exhaust, -ship.body.angle);
+        const auto intensity = std::cbrt(power);
+        if (!detailed_sprite) {
+            const auto radius = 0.42 / std::hypot(local.x / ship.length, local.y / ship.width);
+            plume(ship.structural_origin() + exhaust * radius, exhaust,
+                  ship.width * 0.09, intensity, local.x > 0.7, ship.id);
+        } else if (local.x < -0.7) {
+            // Основное сопло на корме спрайта. Ось струи учитывает боковую составляющую.
+            plume(ship.world_point({-0.40 * ship.length, 0}), exhaust, ship.width * 0.09,
+                  intensity, false, ship.id);
+        } else {
+            // Бортовые струи торможения и манёвра не должны выходить из носа.
+            const bool braking = local.x > 0.7;
+            for (double side : {-1.0, 1.0}) {
+                if (side * local.y < -0.15) continue;
+                const auto port = ship.world_point({(braking ? 0.05 : -0.16) * ship.length,
+                                                    side * (braking ? 0.26 : 0.35) * ship.width});
+                plume(port, exhaust, ship.width * 0.075, intensity, braking, ship.id + side);
+            }
+        }
+        return;
+    }
+
+    // Для ручного управления известна тяга каждого двигателя и его точка установки.
     for (const auto& engine : ship.engines) {
         const sim::Vec2 nozzle_world = ship.world_point(engine.local_position);
         const bool main_engine = engine.role == sim::EngineRole::Main;
-        const double aperture_radius = battleship
-            ? (main_engine ? 20.0 : 12.0)
-            : medium ? (main_engine ? 5.8 : 3.8)
-            : (main_engine ? 1.7 : 1.05);
+        const double aperture_radius = ship.width * (main_engine ? 0.08 : 0.05);
         if (diagnostics_visible || !detailed_sprite) {
             const float nozzle_radius = std::max(1.2f,
-                static_cast<float>(aperture_radius * zoom));
+                static_cast<float>(aperture_radius * camera.zoom));
             sf::CircleShape nozzle(nozzle_radius, 24);
             nozzle.setOrigin(nozzle_radius, nozzle_radius);
             nozzle.setPosition(world_to_screen(nozzle_world));
@@ -913,64 +880,16 @@ void Application::draw_engine_effects(const sim::SpacecraftRead& ship) {
         const double throttle = engine.reversing
             ? engine.actual_thrust / std::max(full_reverse_thrust, 1.0)
             : engine.actual_thrust / engine.maximum_thrust;
-        const double pulse = 0.90 + 0.10 * std::sin(
-            visual_time * 34.0 + engine.local_position.y * 0.37);
-        const double flame_length = (engine.reversing
-            ? (battleship ? (main_engine ? 70.0 : 45.0)
-                : medium ? 30.0 : 9.0)
-            : (battleship ? (main_engine ? 210.0 : 125.0)
-                : medium ? (main_engine ? 82.0 : 58.0)
-                : (main_engine ? 25.0 : 18.0)))
-            * throttle * pulse;
-        const double flame_width = aperture_radius
-            * (engine.reversing ? 0.75 : 1.65) * (0.75 + 0.25 * throttle);
         const double exhaust_angle = ship.body.angle + engine.mounting_angle + engine.gimbal_angle
             + (engine.reversing ? 0.0 : sim::constants::pi);
-        const sim::Vec2 exhaust_direction = sim::rotated({1.0, 0.0}, exhaust_angle);
-        const sim::Vec2 side = sim::perpendicular(exhaust_direction);
-
-        // Несколько конусов создают объемное ядро пламени
-        auto draw_cone = [&](double length_scale, double width_scale, sf::Color color) {
-            sf::ConvexShape cone(3);
-            cone.setPoint(0, world_to_screen(nozzle_world + side * (flame_width * width_scale)));
-            cone.setPoint(1, world_to_screen(nozzle_world
-                + exhaust_direction * (flame_length * length_scale)));
-            cone.setPoint(2, world_to_screen(nozzle_world - side * (flame_width * width_scale)));
-            cone.setFillColor(color);
-            window.draw(cone, sf::BlendAdd);
-        };
-        draw_cone(1.15, 1.35, engine.reversing
-            ? sf::Color(255, 125, 55, 75) : sf::Color(35, 120, 255, 105));
-        draw_cone(0.88, 0.82, engine.reversing
-            ? sf::Color(255, 190, 95, 155) : sf::Color(80, 200, 255, 175));
-        draw_cone(0.58, 0.34, sf::Color(225, 250, 255, 235));
-
-        const float glow_radius = std::max(1.0f,
-            static_cast<float>(flame_width * zoom * 0.8));
-        sf::CircleShape glow(glow_radius, 20);
-        glow.setOrigin(glow_radius, glow_radius);
-        glow.setPosition(world_to_screen(nozzle_world));
-        glow.setFillColor(engine.reversing ? sf::Color(255, 155, 80, 150)
-                                           : sf::Color(135, 225, 255, 180));
-        window.draw(glow, sf::BlendAdd);
-
-        // Частицы продолжают факел за основным конусом
-        for (int i = 0; i < 4; ++i) {
-            const double phase = std::fmod(visual_time * (2.2 + i * 0.17)
-                + engine.local_position.y * 0.013 + i * 0.23, 1.0);
-            const sim::Vec2 particle_position = nozzle_world
-                + exhaust_direction * (flame_length * (0.45 + phase * 0.8))
-                + side * (std::sin(phase * 19.0 + i) * flame_width * 0.65);
-            const float radius = std::max(0.65f,
-                static_cast<float>((1.0 - phase) * flame_width * zoom * 0.32));
-            sf::CircleShape particle(radius, 12);
-            particle.setOrigin(radius, radius);
-            particle.setPosition(world_to_screen(particle_position));
-            particle.setFillColor(engine.reversing ? sf::Color(255, 150, 70, 100)
-                                                   : sf::Color(85, 190, 255, 110));
-            window.draw(particle, sf::BlendAdd);
-        }
+        plume(nozzle_world, sim::rotated({1.0, 0.0}, exhaust_angle), aperture_radius,
+              throttle, engine.reversing, engine.local_position.y);
     }
+}
+
+bool Application::has_artwork(std::uint32_t id) const {
+    const auto model = simulation_state.model_of(id);
+    return model && simulation_state.models().try_get<scenarios::HullArtwork>(*model);
 }
 
 // Рисует корабли и башни
@@ -980,28 +899,15 @@ void Application::draw_spacecrafts() {
             continue;
         }
 
-        const bool medium = ship.spacecraft_class == sim::SpacecraftClass::MediumCruiser;
-        const bool battleship = ship.spacecraft_class
-            == sim::SpacecraftClass::HeavyBattleship;
-        const sf::Texture& texture = battleship
-            ? battleship_texture
-            : medium ? cruiser_texture : interceptor_texture;
-        const bool texture_loaded = battleship
-            ? battleship_loaded
-            : medium ? cruiser_loaded : interceptor_loaded;
-
-        draw_texture_sprite(texture, texture_loaded,
-                          ship.structural_origin(), ship.body.angle, ship.length, ship.width,
-                          battleship ? sf::Color(48, 57, 68)
-                          : medium ? sf::Color(62, 70, 80)
-                          : sf::Color(105, 125, 138),
-                          medium || battleship, ship.alive() ? sf::Color::White
-                                                : sf::Color(72, 66, 62, 175));
+        const bool artwork = hull_loaded && has_artwork(ship.id);
+        draw_texture_sprite(hull_texture, artwork, ship.structural_origin(),
+                            ship.body.angle, ship.length, ship.width, sf::Color(105, 125, 138),
+                            false, ship.alive() ? sf::Color::White : sf::Color(72, 66, 62, 175));
 
         // Реверсивный факел рисуется поверх корпуса
-        draw_engine_effects(ship);
+        draw_engine_effects(ship, artwork);
 
-        if (ship.length * zoom < 5.0) {
+        if (ship.length * camera.zoom < 5.0) {
             const sf::Vector2f center = world_to_screen(ship.body.position);
             sf::CircleShape marker(4.0f, 24);
             marker.setOrigin(4.0f, 4.0f);
@@ -1014,7 +920,7 @@ void Application::draw_spacecrafts() {
         for (const auto& turret : ship.turrets) {
             const sim::Vec2 base = ship.world_point(turret.local_position);
             const double angle = ship.body.angle + turret.local_angle;
-            const sim::Vec2 muzzle = base + sim::rotated({24.0, 0.0}, angle);
+            const sim::Vec2 muzzle = base + sim::rotated({turret.muzzle_offset, 0.0}, angle);
             sf::Vertex barrel[]{sf::Vertex(world_to_screen(base), sf::Color(85, 95, 108)),
                                sf::Vertex(world_to_screen(muzzle), sf::Color(190, 210, 220))};
             window.draw(barrel, 2, sf::Lines);
@@ -1070,7 +976,7 @@ void Application::draw_spacecrafts() {
 void Application::draw_lock_range() {
     if (simulation_state.selected_weapon() != sim::WeaponType::HomingMissile) return;
 
-    const float radius = static_cast<float>(simulation_state.active_spacecraft().target_acquisition_range * zoom);
+    const float radius = static_cast<float>(simulation_state.active_spacecraft().target_acquisition_range * camera.zoom);
 
     if (radius < 6.0f || radius > 10'000.0f) return;
 

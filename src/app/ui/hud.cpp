@@ -1,4 +1,3 @@
-#include "scenarios/lr5_roles.hpp"
 #include "app/application.hpp"
 #include "app/view_model.hpp"
 
@@ -59,7 +58,7 @@ sf::FloatRect Application::route_preview_option_bounds(std::size_t index) const 
     const float scale = ui_scale();
     const float left = bounds.left + 12.0f * scale;
     const float width = std::max(0.0f, confirm.left - left - 12.0f * scale)
-        / std::max<std::size_t>(1, pending_routes.size());
+        / std::max<std::size_t>(1, navigation.routes.size());
     return {left + index * width, bounds.top + 44.0f * scale, width, 39.0f * scale};
 }
 
@@ -242,7 +241,7 @@ void Application::draw_station_hud() {
     line("Абсолютная скорость: " + fixed(station.body.velocity.length(), 2) + " м/с", 3, sf::Color(210, 220, 235));
     line("Угол / угл. скорость: " + fixed(station.body.angle * 180.0 / sim::constants::pi, 3) + "° / "
         + fixed(station.body.angular_velocity * 180.0  / sim::constants::pi, 4) + "°/с", 4, sf::Color(210, 220, 235));
-    line("Stationkeeping: "
+    line("Коррекция: "
          + std::string(stationkeeping_name(telemetry.stationkeeping_state)),
          5, telemetry.stationkeeping_state == sim::StationkeepingState::Correcting
          ? sf::Color(255, 210, 90) : sf::Color(120, 235, 155));
@@ -253,16 +252,16 @@ void Application::draw_station_hud() {
              telemetry.attitude_control_torque, "N·m"
          ) + " / " + fixed(telemetry.attitude_control_mass_flow, 3)
          + " кг/с", 7, sf::Color(180, 205, 235));
-    line("Активный корабль: " + std::string(class_name(active_ship.spacecraft_class)),
+    line("Активный корабль: " + ship_label(active_ship),
          8, sf::Color(165, 185, 210));
-    line("Home — корабль, Tab — сменить управление, K — коррекция",
+    line("Home — корабль, Tab — наблюдение, K — коррекция",
          9, sf::Color(155, 175, 200));
 
     if (diagnostics_visible) draw_diagnostics();
     if (help_visible) draw_help();
     if (paused) draw_centered("ПАУЗА", sf::Color(255, 220, 90));
     if (!active_ship.alive()) {
-        draw_centered("КОРАБЛЬ УНИЧТОЖЕН — TAB ИЛИ R", sf::Color(255, 85, 65));
+        draw_centered("КОРАБЛЬ УНИЧТОЖЕН · TAB ДЛЯ НАБЛЮДЕНИЯ", sf::Color(255, 85, 65));
     }
 
     if (status_timer > 0.0) {
@@ -294,7 +293,7 @@ void Application::draw_hud() {
         draw_text(text, x + 12.0f * scale, y + (10.0f + index * 23.0f) * scale,
                  15.0f * scale, color);
     };
-    line(std::string(class_name(ship.spacecraft_class)) + "  [TAB]", 0, sf::Color(105, 215, 255));
+    line(ship_label(ship), 0, sf::Color(105, 215, 255));
     line("HP: " + fixed(ship.hit_points, 0) + " / " + fixed(ship.maximum_hit_points, 0), 1,
          ship.hit_points > ship.maximum_hit_points * 0.3 ? sf::Color(130, 235, 145)
                                                       : sf::Color(255, 90, 90));
@@ -304,7 +303,7 @@ void Application::draw_hud() {
         : "Баки не установлены", 3);
     const double displayed_speed = ship.body.velocity.length();
     const sim::Vec2 circular_velocity = simulation_state.circular_orbit_velocity_at(
-        ship.body.position
+        ship.current_system_id, ship.body.position
     );
     const double circular_speed = circular_velocity.length();
     const double circular_error = (
@@ -357,7 +356,7 @@ void Application::draw_hud() {
     } else line("Совместимый свободный док: нет", 8);
     line("Vкруг: " + fixed(circular_speed, 1) + " м/с  разн.: "
          + fixed(circular_error, 2) + " м/с", 9);
-    line("Warp: " + fixed(time_warp_values[time_warp_index], 2) + "x  T: "
+    line("Время ×" + fixed(time_warp_values[time_warp_index], 2) + "x  T: "
          + fixed(simulation_state.time(), 1) + " с", 10,
          sf::Color(120, 225, 255));
     const auto flight = app::warp_presentation(ship.warp_drive, simulation_state.tick());
@@ -373,6 +372,7 @@ void Application::draw_hud() {
             case sim::WarpIssue::ShipUnavailable: return "корабль недоступен";
             case sim::WarpIssue::DepartureChanged: return "вход недоступен";
             case sim::WarpIssue::NoFeasibleRoute: return "допустимый обход не найден";
+            case sim::WarpIssue::Storm: return "Варп-шторм";
             case sim::WarpIssue::GateClosed: return "Переход закрыт";
             case sim::WarpIssue::AccessDenied: return "Нет допуска к переходу";
             case sim::WarpIssue::InsufficientResources: return "Не хватает ресурсов";
@@ -394,18 +394,15 @@ void Application::draw_hud() {
         ? "Наблюдение: " + viewed_system->name
             + " / Управление: " + controlled_system->name
         : "Камера: " + camera_label();
-    if (presentation.lr5_demonstrations)
-        line(context + "  Счёт: " + std::to_string(100 * simulation_state.destroyed_asteroids()), 12);
-    else line(context, 12);
-    line("W/Q/E тяга, S реверс, Space огонь, F стыковка, K коррекция", 13,
-         sf::Color(155, 175, 200));
-    line("Home корабль, O станция, C камера, V система, B карта, H помощь", 14,
+    line(context, 12);
+    line("Tab наблюдение, F7 стратегия, P пауза", 13, sf::Color(155, 175, 200));
+    line("Home полёт, V система, B атлас, H помощь", 14,
          sf::Color(155, 175, 200));
 
     if (diagnostics_visible) draw_diagnostics();
     if (help_visible) draw_help();
     if (paused) draw_centered("ПАУЗА", sf::Color(255, 220, 90));
-    if (!ship.alive()) draw_centered("КОРАБЛЬ УНИЧТОЖЕН — TAB ИЛИ R",
+    if (!ship.alive()) draw_centered("КОРАБЛЬ УНИЧТОЖЕН · TAB ДЛЯ НАБЛЮДЕНИЯ",
                                     sf::Color(255, 85, 65));
     if (status_timer > 0.0) {
         draw_text(status_message, x + width + 12.0f * scale, y, 16.0f * scale,
@@ -460,7 +457,7 @@ void Application::draw_diagnostics() {
             + fixed(t.left_thrust / 1000.0, 0) + "/" + fixed(t.right_thrust / 1000.0, 0)
             + "/" + fixed(t.retro_thrust / 1000.0, 0) + " кН"),
         "Гравитация: " + sampled(fixed(t.gravity_acceleration.length(), 7) + " м/с²"),
-        "Stationkeeping: " + std::string(stationkeeping_name(st.stationkeeping_state))
+        "Коррекция: " + std::string(stationkeeping_name(st.stationkeeping_state))
             + "  a=" + fixed(stationkeeping_acceleration, 6) + " м/с²",
         "Тяга/расход: " + engineering(st.stationkeeping_force.length(), "N")
             + " / " + fixed(st.stationkeeping_mass_flow, 3) + " кг/с",
@@ -486,23 +483,28 @@ void Application::draw_diagnostics() {
 void Application::draw_help() {
     const float scale = ui_scale();
     const float width = 690.0f * scale;
-    const float height = 345.0f * scale;
+    const auto& ship = simulation_state.active_spacecraft();
+    std::vector<std::string> lines{"УПРАВЛЕНИЕ", "Home — полёт, F6 или Tab — наблюдение, F7 — стратегия"};
+    if (!ship.engines.empty()) {
+        lines.emplace_back("W — тяга, S — реверс, A/D — вектор тяги, Q/E — поворот");
+    }
+    if (ship.supports_weapon(sim::WeaponType::StandardMissile)
+        || ship.supports_weapon(sim::WeaponType::HomingMissile)
+        || ship.supports_weapon(sim::WeaponType::Railgun)) {
+        lines.emplace_back("1/2/3 — выбор установленного оружия, Space — огонь");
+        lines.emplace_back("ЛКМ — выбор цели");
+    }
+    if (ship.docked() || simulation_state.docking_solution().has_port)
+        lines.emplace_back("F — стыковка или отстыковка");
+    lines.emplace_back("O — станция, C — свободная камера");
+    lines.emplace_back("ПКМ или стрелки — перемещение, колесо — масштаб");
+    lines.emplace_back("V — карта системы, B — атлас");
+    lines.emplace_back("Запятая и точка — скорость симуляции, P — пауза");
+    lines.emplace_back("F1 — телеметрия, H — закрыть помощь");
+    const float height = (26.f * lines.size() + 24.f) * scale;
     const float x = (window.getSize().x - width) * 0.5f;
     const float y = (window.getSize().y - height) * 0.5f;
-    draw_panel(x, y, width, height, sf::Color(6, 12, 24, 245));
-    const std::array<std::string, 12> lines{{
-        "УПРАВЛЕНИЕ", "W — основные; Q/E — боковые; S — слабый реверс тех же кормовых двигателей",
-        "A/D — отклонение центрального сопла перехватчика или линкора",
-        "1/2/3 — STD/HOMING/RAILGUN; Space — огонь",
-        "ЛКМ — цель; цель можно выбрать непосредственно на РЛС",
-        "Tab — сменить корабль; войдите кормой в коридор и F — мягкий захват",
-        "Home — корабль; O — станция; C — свободная камера",
-        "ПКМ/стрелки — перемещение; колесо — масштаб; Ctrl+колесо — быстрый масштаб",
-        "V — карта системы; B — стратегическая карта; ЛКМ по маяку или системе — варианты",
-        ",/. или Numpad -/+ — warp 0.25x/1x/5x/20x/100x",
-        "K — stationkeeping; P — пауза; R — seed; N — новая сцена",
-        "F1 — телеметрия; H — закрыть помощь"
-    }};
+    draw_panel(x, y, width, height, sf::Color(6, 12, 24));
     for (std::size_t i = 0; i < lines.size(); ++i) {
         draw_text(lines[i], x + 16.0f * scale, y + (10.0f + i * 26.0f) * scale,
                  (i == 0 ? 19.0f : 14.0f) * scale,
@@ -570,7 +572,7 @@ void Application::draw_missile_panel() {
 }
 
 void Application::draw_route_preview_panel() {
-    if (!route_preview_active() || !font_loaded) return;
+    if (!navigation.has_preview() || !font_loaded) return;
 
     const auto bounds = route_preview_panel_bounds();
     const float scale = ui_scale();
@@ -602,16 +604,16 @@ void Application::draw_route_preview_panel() {
     fill(bounds, backplate);
     fill({bounds.left, bounds.top, bounds.width, 1.0f}, sf::Color(110, 115, 107));
     const auto x = bounds.left + 12.0f * scale;
-    auto destination = pending_target_beacon ? beacon_short_name(*pending_target_beacon) : "Цель";
+    auto destination = navigation.destination ? beacon_short_name(*navigation.destination) : "Цель";
     const auto confirm = route_preview_confirm_bounds();
     fit("Маршрут · " + destination, x, bounds.top + 8.0f * scale,
         confirm.left - x - 12.0f * scale, 19.0f, paper);
     fit("Esc · отмена", confirm.left, bounds.top + 11.0f * scale,
         confirm.width, 14.0f, muted);
-    for (std::size_t index = 0; index < pending_routes.size(); ++index) {
+    for (std::size_t index = 0; index < navigation.routes.size(); ++index) {
         auto slot = route_preview_option_bounds(index);
-        const bool selected = index == selected_pending_route;
-        const auto& route = pending_routes[index];
+        const bool selected = index == navigation.selected;
+        const auto& route = navigation.routes[index];
         slot.width = std::max(0.0f, slot.width - 6.0f * scale);
         if (selected) {
             fill(slot, sf::Color(53, 56, 49));

@@ -1,5 +1,7 @@
 # Перенос LR-5
 
+> Исторический документ. [Актуальные границы и проверка миграции](../../docs/research/PROFILE_REMOVAL_RESULTS.md).
+
 > NEXUS · модульная редакция 1.0 (реорганизация, без изменения статусов).
 > [Оглавление](../README.md) · [Карта переноса](../history/MIGRATION_MAP.md) · [ADR](../adr/INDEX.md) · [DOM](../adr/DOMAIN_DECISIONS.md)
 

@@ -1,5 +1,4 @@
 #include "app/view_model.hpp"
-#include "scenarios/lr5_roles.hpp"
 #include "app/application.hpp"
 
 #include <algorithm>
@@ -29,14 +28,14 @@ sf::Vector2f Application::screen_center() const {
 // Переводит мировую координату в экранную
 sf::Vector2f Application::world_to_screen(const sim::Vec2& point) const {
     const auto center = screen_center();
-    const auto mapped = app::MapTransform{camera.position, {center.x, center.y}, zoom}.to_screen(point);
+    const auto mapped = app::MapTransform{camera.position, {center.x, center.y}, camera.zoom}.to_screen(point);
     return {static_cast<float>(mapped.x), static_cast<float>(mapped.y)};
 }
 
 // Переводит координату курсора в мировую
 sim::Vec2 Application::screen_to_world(sf::Vector2i point) const {
     const auto center = screen_center();
-    return app::MapTransform{camera.position, {center.x, center.y}, zoom}.to_world(
+    return app::MapTransform{camera.position, {center.x, center.y}, camera.zoom}.to_world(
         {static_cast<double>(point.x), static_cast<double>(point.y)});
 }
 
@@ -44,7 +43,7 @@ sim::Vec2 Application::screen_to_world(sf::Vector2i point) const {
 double Application::visible_world_radius() const {
     const sf::Vector2u size = window.getSize();
     return 0.5 * std::sqrt(static_cast<double>(size.x) * size.x
-        + static_cast<double>(size.y) * size.y) / zoom;
+        + static_cast<double>(size.y) * size.y) / camera.zoom;
 }
 
 // Показывает, что масштаб уже достаточно дальний для слоя звёздной системы
@@ -76,9 +75,6 @@ const sim::WorldGalaxy* Application::strategic_galaxy() const {
     return nullptr;
 }
 
-bool Application::view_has_decoration() const {
-    return presentation.decorated_system == camera.viewed_system_id;
-}
 
 std::size_t Application::active_system_missile_count() const {
     const std::uint32_t system_id = simulation_state.active_star_system_id_value();
@@ -123,8 +119,8 @@ void Application::follow_ship() {
 
 void Application::return_to_ship() {
     if (strategic_map_visible()) {
-        clear_route_preview();
-        zoom = 1.0;
+        navigation.clear_preview();
+        camera.zoom = 1.0;
     }
 
     follow_ship();
@@ -243,7 +239,7 @@ void Application::open_system_map(std::uint32_t system_id, bool fit_view) {
     );
 
     if (fit_view) {
-        zoom = system_map_zoom(*system);
+        camera.zoom = system_map_zoom(*system);
     }
 }
 
@@ -275,13 +271,15 @@ void Application::enter_local_view_from_system_map() {
     show_status("Локальная область");
 }
 
-void Application::open_strategy_map() {
-    const auto* galaxy = simulation_state.map_galaxy_for_system(simulation_state.active_star_system_id_value());
-    if (!game.frontier() || !galaxy) {
+void Application::open_strategy_map(std::optional<std::uint32_t> galaxy_id) {
+    if (galaxy_id) open_galaxy_map(*galaxy_id);
+    const auto* galaxy = galaxy_id ? strategic_galaxy() :
+        simulation_state.map_galaxy_for_system(simulation_state.active_star_system_id_value());
+    if (!galaxy) {
         open_universe_map();
         return;
     }
-    open_galaxy_map(galaxy->id);
+    if (!galaxy_id) open_galaxy_map(galaxy->id);
     const auto area = strategy_panel_bounds();
     const double height = area.top - 185 * ui_scale();
     if (height <= 0 || area.width <= 0) return;
@@ -289,9 +287,9 @@ void Application::open_strategy_map() {
     // Вписываем порты выбранной галактики в область над панелью приказов.
     std::optional<sim::Vec2> low;
     sim::Vec2 high{};
-    for (const auto& port : game.frontier()->outposts()) {
+    for (const auto& port : game.outposts()) {
         if (simulation_state.map_galaxy_for_system(port.system) != galaxy) continue;
-        const auto point = simulation_state.find_star_system(port.system)->interstellar_position_ly;
+        const auto point = simulation_state.map_system(port.system)->interstellar_position_ly;
         if (!low) {
             high = point;
             low = point;
@@ -304,9 +302,9 @@ void Application::open_strategy_map() {
     if (!low) return;
     const double fit = std::min(area.width * 0.62 / std::max(1.0, high.x - low->x),
                                 height / std::max(1.0, high.y - low->y));
-    zoom = std::max(zoom, std::min({fit, maximum_zoom, 2.8 * zoom}));
+    camera.zoom = std::max(camera.zoom, std::min({fit, camera.maximum_zoom, 2.8 * camera.zoom}));
     camera.position = (*low + high) * 0.5;
-    camera.position.y -= (screen_center().y - area.top / 2) / zoom;
+    camera.position.y -= (screen_center().y - area.top / 2) / camera.zoom;
 }
 
 void Application::open_galaxy_map(std::uint32_t galaxy_id, std::optional<sim::Vec2> forced_center) {
@@ -327,7 +325,7 @@ void Application::open_galaxy_map(std::uint32_t galaxy_id, std::optional<sim::Ve
     strategic_map_level = StrategicMapLevel::Galaxy;
     strategic_galaxy_id = selected->id;
     camera.show_strategic_map(forced_center.value_or(galaxy_map_center(*selected)));
-    zoom = galaxy_map_zoom(*selected);
+    camera.zoom = galaxy_map_zoom(*selected);
 }
 
 void Application::open_universe_map(std::optional<sim::Vec2> forced_center) {
@@ -339,14 +337,19 @@ void Application::open_universe_map(std::optional<sim::Vec2> forced_center) {
 
     strategic_map_level = StrategicMapLevel::Universe;
     camera.show_strategic_map(forced_center.value_or(universe_map_center()));
-    zoom = universe_map_zoom();
+    camera.zoom = universe_map_zoom();
+    if (observer_mode == ObserverMode::Strategy && !forced_center) {
+        const auto top = strategy_panel_bounds().top;
+        camera.zoom *= std::max(0.35, (top - 125 * ui_scale()) / static_cast<double>(window.getSize().y));
+        camera.position.y -= (screen_center().y - top / 2) / camera.zoom;
+    }
 }
 
 // Переключает карту текущей системы
 void Application::toggle_local_system_map() {
     if (strategic_map_visible() && strategic_map_level == StrategicMapLevel::StarSystem) {
-        clear_route_preview();
-        zoom = 1.0;
+        navigation.clear_preview();
+        camera.zoom = 1.0;
         follow_ship();
         show_status("Карта закрыта");
         return;
@@ -358,8 +361,8 @@ void Application::toggle_local_system_map() {
 
 void Application::toggle_interstellar_map() {
     if (strategic_map_visible() && strategic_map_level != StrategicMapLevel::StarSystem) {
-        clear_route_preview();
-        zoom = 1.0;
+        navigation.clear_preview();
+        camera.zoom = 1.0;
         follow_ship();
         show_status("Стратегическая карта закрыта");
         return;
@@ -426,7 +429,7 @@ void Application::update_strategic_map_lod(sf::Vector2i focus_screen_point) {
 
         const double fit_zoom = system_map_zoom(*viewed_system);
 
-        if (zoom <= local_exit_zoom() || zoom <= fit_zoom * 6.0) {
+        if (camera.zoom <= local_exit_zoom() || camera.zoom <= fit_zoom * 6.0) {
             open_system_map(viewed_system->id, false);
         }
 
@@ -448,13 +451,13 @@ void Application::update_strategic_map_lod(sf::Vector2i focus_screen_point) {
         );
 
         if (system->id == active_ship.current_system_id
-            && zoom >= local_entry_zoom()
+            && camera.zoom >= local_entry_zoom()
             && focus_distance <= 180.0f * ui_scale()) {
             enter_local_view_from_system_map();
             return;
         }
 
-        if (zoom < system_map_zoom(*system) * 0.75) {
+        if (camera.zoom < system_map_zoom(*system) * 0.75) {
             open_galaxy_map(strategic_galaxy_id, system->interstellar_position_ly);
         }
 
@@ -470,14 +473,14 @@ void Application::update_strategic_map_lod(sf::Vector2i focus_screen_point) {
 
         const double fit_zoom = galaxy_map_zoom(*galaxy);
 
-        if (zoom < fit_zoom * 0.65 && simulation_state.atlas().size() > 1) {
+        if (camera.zoom < fit_zoom * 0.65 && simulation_state.atlas().size() > 1) {
             open_universe_map(galaxy->universe_position_ly);
             return;
         }
 
-        const double entry_zoom = std::min(fit_zoom * (game.frontier() ? 4.5 : 1.35), maximum_zoom * 0.75);
+        const double entry_zoom = std::min(fit_zoom * 4.5, camera.maximum_zoom * 0.75);
 
-        if (zoom <= entry_zoom) {
+        if (camera.zoom <= entry_zoom) {
             return;
         }
 
@@ -488,7 +491,8 @@ void Application::update_strategic_map_lod(sf::Vector2i focus_screen_point) {
 
         const sim::Vec2 focus_position = screen_to_interstellar(focus_screen_point);
         const sim::WorldSystem* best_system = nullptr;
-        double best_distance = game.frontier() ? 54.0 * ui_scale() / zoom : std::max(180.0 / zoom, 0.35);
+        const double pixels = 54.0 * ui_scale();
+        double best_distance = pixels / camera.zoom;
 
         for (const sim::WorldSystem& system : galaxy->star_systems) {
             const double distance = (system.interstellar_position_ly - focus_position).length();
@@ -510,7 +514,7 @@ void Application::update_strategic_map_lod(sf::Vector2i focus_screen_point) {
         return;
     }
 
-    if (zoom <= universe_map_zoom() * 1.7) {
+    if (camera.zoom <= universe_map_zoom() * 1.7) {
         return;
     }
 
@@ -546,9 +550,9 @@ void Application::update_strategic_map_lod() {
 
 void Application::apply_zoom_at_screen_point(double factor, sf::Vector2i screen_point) {
     const auto center = screen_center();
-    const auto view = app::MapTransform{camera.position, {center.x, center.y}, zoom}.zoom_about(
-        {static_cast<double>(screen_point.x), static_cast<double>(screen_point.y)}, factor, minimum_zoom, maximum_zoom);
-    zoom = view.zoom;
+    const auto view = app::MapTransform{camera.position, {center.x, center.y}, camera.zoom}.zoom_about(
+        {static_cast<double>(screen_point.x), static_cast<double>(screen_point.y)}, factor, camera.minimum_zoom, camera.maximum_zoom);
+    camera.zoom = view.zoom;
     camera.position = view.centre;
 
     if (observer_mode == ObserverMode::Sandbox) return;
@@ -562,11 +566,8 @@ void Application::apply_zoom_at_screen_point(double factor, sf::Vector2i screen_
 
 // Обновляет положение камеры
 void Application::update_camera(double dt) {
-    if (zoom_remaining != 0) {
-        const double step = std::abs(zoom_remaining) < 0.001 ? zoom_remaining
-            : zoom_remaining * -std::expm1(-14.0 * std::min(dt, 0.05));
-        zoom_remaining -= step;
-        apply_zoom_at_screen_point(std::exp(step), zoom_anchor);
+    if (camera.zoom_remaining != 0) {
+        apply_zoom_at_screen_point(camera.consume_zoom(dt), zoom_anchor);
     }
     if (observer_mode == ObserverMode::Sandbox) {
         update_observer_camera();
@@ -615,6 +616,6 @@ void Application::update_camera(double dt) {
     if (sf::Keyboard::isKeyPressed(sf::Keyboard::Up)) direction.y += 1.0;
     if (sf::Keyboard::isKeyPressed(sf::Keyboard::Down)) direction.y -= 1.0;
     if (direction.length_squared() > 0.0) {
-        camera.position += direction.normalized() * (700.0 / zoom) * dt;
+        camera.position += direction.normalized() * (700.0 / camera.zoom) * dt;
     }
 }

@@ -38,18 +38,24 @@ add_test(NAME snake_case_identifiers COMMAND ${CMAKE_COMMAND}
     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckNaming.cmake")
 
 if(TARGET sim_core)
-    nexus_tests(sim_core frontier_tests universe_builder_tests prototype_catalog_tests hierarchical_navigation_tests world_definition_tests
+    add_test(NAME simulation_boundaries COMMAND ${CMAKE_COMMAND}
+        "-DPROJECT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_boundaries.cmake")
+    nexus_tests(nexus_content frontier_tests generated_session_tests warp_storm_tests crew_tests)
+    nexus_tests(sim_core avoidance_tests hull_contact_tests universe_builder_tests prototype_catalog_tests hierarchical_navigation_tests world_definition_tests
         railgun_allocation_tests docking_boundaries_tests world_ecs_tests view_model_tests ecs_orbit_tests)
     target_link_libraries(ecs_orbit_tests PRIVATE ecs_core)
 endif()
 
-if(TARGET nexus_scenarios)
+if(TARGET nexus_test_worlds)
     add_executable(sim_tests tests/physics_tests.cpp)
-    target_link_libraries(sim_tests PRIVATE nexus_scenarios)
+    target_link_libraries(sim_tests PRIVATE nexus_test_worlds)
     nexus_warnings(sim_tests)
-    add_test(NAME physics_tests COMMAND sim_tests)
+    foreach(group orbit stability docking weapons impact systems travel)
+        add_test(NAME physics_${group} COMMAND sim_tests ${group})
+    endforeach()
+    set_tests_properties(physics_stability PROPERTIES LABELS long)
 
-    nexus_tests(nexus_scenarios
+    nexus_tests(nexus_test_worlds
         travel_sim_tests route_diagnostics_tests simulation_clock_tests
         scaling_sim_tests scaling_world_tests navigation_index_tests
         strategy_logistics_tests order_lifecycle_tests agent_route_contract_tests

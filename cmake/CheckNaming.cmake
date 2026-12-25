@@ -12,11 +12,24 @@ set(casefold_paths)
 set(allowed_external_identifiers
     asSeconds
     copyToImage
+    findCharacterPos
     fromUtf8
     toUtf8
+    generateMipmap
+    hasFocus
+    isAvailable
+    loadFromMemory
+    setUniform
+    transformPoint
+    # Встроенные переменные GLSL 1.20.
+    gl_FragCoord
+    gl_FragColor
     getLocalBounds
+    getPixel
+    getPosition
     getPixelsPtr
     getRadius
+    getString
     getSize
     isKeyPressed
     isOpen

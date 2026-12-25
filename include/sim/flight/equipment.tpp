@@ -85,7 +85,7 @@ EngineView<ReadOnly> EngineView<ReadOnly>::project(WorldRegistry::Access<ReadOnl
 template <bool ReadOnly>
 GunTurretView<ReadOnly>::operator GunTurret() const {
     return {
-        local_position, local_angle, desired_local_angle, maximum_turn_rate, aim_error, muzzle_flash_timer,
+        local_position, local_angle, desired_local_angle, muzzle_offset, maximum_turn_rate, aim_error, muzzle_flash_timer,
         reload_timer, has_firing_solution
     };
 }
@@ -97,7 +97,7 @@ GunTurretView<ReadOnly> GunTurretView<ReadOnly>::project(WorldRegistry::Access<R
     auto& turret_aim = owner.template get<TurretAim>(entity);
     auto& turret_cycle = owner.template get<TurretCycle>(entity);
     return {attachment.position,
-        turret_specification.maximum_turn_rate,
+        turret_specification.maximum_turn_rate, turret_specification.muzzle_offset,
         turret_aim.local_angle, turret_aim.desired_local_angle, turret_aim.aim_error,
         turret_aim.has_firing_solution,
         turret_cycle.muzzle_flash_timer, turret_cycle.reload_timer

@@ -9,6 +9,7 @@
 #include "sim/physics/gravity_source.hpp"
 #include "sim/world/orbital_motion.hpp"
 #include "sim/navigation/route_planner.hpp"
+#include "sim/navigation/warp_storm.hpp"
 #include "sim/event_scheduler.hpp"
 #include "sim/simulation_clock.hpp"
 #include "factions/influence.hpp"
@@ -35,6 +36,10 @@ struct WorldData {
     std::uint64_t session_generation_value{};
     std::uint32_t seed_value{42}; // Seed текущей симуляции
     bool replenish_station_fields{};
+    bool warp_disturbances{};
+    std::vector<std::uint32_t> storm_ids;
+    std::optional<travel::Tick> next_storm;
+    std::uint32_t storm_cycle{};
     AgentSimulation* agent_controller{};
     std::map<std::uint32_t, std::uint32_t> asteroid_field_anchors;
     std::map<std::uint32_t, std::mt19937> asteroid_streams;
@@ -87,7 +92,7 @@ struct WorldData {
             double published{};
 
         public:
-            void initialize(const WorldUniverse& universe, const WorldLookup& lookup,
+            void initialize(const WorldLookup& lookup,
                             std::uint32_t active, const std::optional<CircularPairDefinition>& pair);
             WorldSystem& observe(WorldUniverse& universe, const WorldLookup& lookup, SystemPosition position);
             const WorldGalaxy& observe_galaxy(WorldUniverse& universe, const WorldLookup& lookup, std::size_t index);
@@ -142,8 +147,8 @@ struct WorldState : WorldData {
     ObjectCollection<FlightControl, SpacecraftView> spacecraft_list;
     ObjectCollection<StationOrbit, OrbitalStationView> station_list;
     ObjectCollection<DockingPorts, DockingHostView> mobile_hosts;
-    ObjectCollection<Missile, MissileView> missile_list;
-    ObjectCollection<Projectile, ProjectileView> projectile_list;
+    ObjectCollection<MissileSeries, MissileView> missile_list;
+    ObjectCollection<ProjectileSeries, ProjectileView> projectile_list;
     ObjectCollection<Asteroid, AsteroidView> asteroid_list;
 };
 

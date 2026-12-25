@@ -9,8 +9,9 @@ struct FrontierModels {
     PrototypeId depot;
     PrototypeId carrier;
     std::optional<PrototypeId> courier;
+    std::optional<PrototypeId> dock_only{};
+    std::optional<PrototypeId> mine{};
+    std::optional<PrototypeId> miner{};
 };
-
-FrontierModels frontier_models(std::uint32_t capacity, bool pilot);
 
 } // namespace sim

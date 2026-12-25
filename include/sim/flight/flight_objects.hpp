@@ -15,6 +15,7 @@ struct WarpDriveSettings {
     double cooldown_duration;
     double nominal_preparation{};
     double nominal_transit{};
+    double storm_protection{};
 };
 
 struct WarpExecution {
@@ -32,6 +33,9 @@ struct WarpExecution {
     double transit_duration;
     Route route;
     std::size_t current_route_index;
+    travel::Tick delay_ticks{};
+    Vec2 exit_offset{};
+    double entry_storm{};
 };
 
 template <bool ReadOnly>
@@ -164,6 +168,7 @@ struct Sensors {
     double radar_range;
     double target_acquisition_range;
     bool enabled{true};
+    double survey_range{};
 };
 
 // Пределы для кругового обзора. Источники и их состояние остаются на своих Entity.
@@ -173,6 +178,7 @@ struct SensorCoverage {
 
     double radar_range{};
     double target_acquisition_range{};
+    double survey_range{};
 };
 
 void refresh_sensors(WorldRegistry& world, ecs::Entity root);
@@ -187,13 +193,6 @@ struct TargetLock {
 
 struct BallisticMotion {
     using SnapshotStorage = void;
-};
-
-struct Appearance {
-    using StableStorage = void;
-    using SnapshotStorage = void;
-
-    SpacecraftClass style{SpacecraftClass::Unclassified};
 };
 
 struct FlightControlDefinition {};
@@ -231,6 +230,7 @@ struct Maneuver {
     std::optional<DockingReference>& docking_assist;
     ModulesView<Engine, EngineView, false> engines;
     bool& engine_work;
+    Vec2& assisted_throttle;
 
     Vec2 world_point(Vec2 local) const { return body.position + rotated(local - assembly_mass.center, body.angle); }
 };
@@ -317,7 +317,6 @@ FlightWrite flight_state(WorldRegistry& world, ecs::Entity root, const FlightRea
 
 template <bool ReadOnly>
 struct SpacecraftView : FlightState<ReadOnly> {
-    ObjectField<ReadOnly, SpacecraftClass>& spacecraft_class;
     ObjectField<ReadOnly, std::string>& name;
     ObjectField<ReadOnly, double>& width;
     const double& dry_mass;
@@ -339,6 +338,7 @@ struct SpacecraftView : FlightState<ReadOnly> {
     ModulesView<GunTurret, GunTurretView, ReadOnly> turrets;
     const WeaponLoadout& weapon_models;
     ObjectField<ReadOnly, bool>& engine_work;
+    const Vec2& assisted_throttle;
     ObjectField<ReadOnly, WeaponsControl>* weapons_control;
 
     bool supports_weapon(WeaponType type) const { return weapon_models.supports(type, !turrets.empty()); }
@@ -359,7 +359,27 @@ SpacecraftRead ObjectCollection<FlightControl, SpacecraftView>::project<true>(co
 
 struct OrbitControlDefinition {
     double shield_radius{};
+    double maximum_acceleration{0.005};
+    double maximum_angular_acceleration{5e-6};
+    double specific_impulse{3000};
 };
+
+// Дистанционный грузовой интерфейс нужен на обоих концах соединения.
+struct MiningRig {
+    using SnapshotStorage = void;
+    double lots_per_second{};
+    double reach_m{};
+};
+
+void instantiate(WorldRegistry& world, ecs::Entity module, const MiningRig& rig);
+const MiningRig* mining_rig(const WorldRegistry& world, std::uint32_t actor);
+
+struct CargoTerminal {
+    using SnapshotStorage = void;
+    double range_m{};
+};
+
+void instantiate(WorldRegistry& world, ecs::Entity root, const CargoTerminal& terminal);
 
 struct DockingPorts {
     using StableStorage = void;

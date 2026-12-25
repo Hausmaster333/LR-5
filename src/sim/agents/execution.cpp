@@ -21,13 +21,25 @@ bool AgentSimulation::start_segment(std::uint32_t ship, Mission& mission, std::s
         return mission.execution.approach_started &&
             approach_to_beacon(ship, mission, action.route[mission.execution.next_leg].from) == agents::ApproachStatus::Steering;
     }
+    if (now < mission.execution.wait_for_weather) return true;
+    mission.execution.wait_for_weather = 0;
+    std::optional<NavigationView> knowledge;
+    const auto view = [&]() -> const NavigationView& {
+        if (!knowledge) knowledge.emplace(knowledge_graph(*agent, object->fuel_mass > minimum_fuel(*object)));
+        return *knowledge;
+    };
     const auto allowed = [&](const agents::NavigationStep& candidate) {
-        if (!candidate.edge) return true;
+        if (!candidate.edge) {
+            if (mission.knowledge.forecasts.empty()) return true;
+            const auto* from = simulation.map_system_for_beacon(candidate.from);
+            const auto* to = simulation.map_system_for_beacon(candidate.to);
+            return from && to && view().free_passage(from->id, to->id);
+        }
         const auto policy = mission.knowledge.known_edge_policy.find(candidate.edge->value);
         return (policy == mission.knowledge.known_edge_policy.end() || policy->second.first) &&
             (!mission.knowledge.denied_access.contains(candidate.edge->value) &&
             agent->navigation.route_use(*candidate.edge, now, status_lifetime,
-            object->fuel_mass > reserve_fuel) != agents::RouteUse::Excluded);
+            object->fuel_mass > minimum_fuel(*object)) != agents::RouteUse::Excluded);
     };
     mission.execution.deferred_navigation = false;
     const bool feasible = std::all_of(action.route.begin() + mission.execution.next_leg, action.route.end(), allowed);
@@ -41,7 +53,7 @@ bool AgentSimulation::start_segment(std::uint32_t ship, Mission& mission, std::s
             return true;
         }
         const auto attempt = budget;
-        const auto snapshot = knowledge_graph(*agent, object->fuel_mass > reserve_fuel);
+        const auto& snapshot = view();
         const travel::Resources resources{object->fuel_mass, object->warp_energy_j};
         auto explicit_budget = mission.assignment.task.free_warp ? budget / 2 : budget;
         const auto mode = mission.assignment.delivery ? RouteCostMode::EarliestArrival : RouteCostMode::Fast;
@@ -68,6 +80,22 @@ bool AgentSimulation::start_segment(std::uint32_t ship, Mission& mission, std::s
             budget -= alternatives.expanded;
             limited = limited || alternatives.search_status == search::SearchStatus::BudgetExceeded;
         }
+        // Сравниваем остаток принятого маршрута с обходом. Прогноз даёт верхнюю границу ожидания.
+        const auto& first = action.route[mission.execution.next_leg];
+        const auto& reopening_times = mission.knowledge.reopening;
+        const auto notice = first.edge ? reopening_times.find(first.edge->value) : reopening_times.end();
+        const auto reopening = notice == reopening_times.end() ? 0 : notice->second;
+        if (!feasible && reopening > now && !limited) {
+            double direct = double(reopening - now) / travel::ticks_per_second;
+            for (auto i = mission.execution.next_leg; i < action.route.size(); ++i)
+                direct += double(action.route[i].quote.metrics.duration) / travel::ticks_per_second;
+            if (alternatives.routes.empty() || direct <= alternatives.routes.front().total_estimated_time) {
+                mission.progress.refusal = WarpIssue::Storm;
+                mission.execution.deferred_navigation = true;
+                mission.execution.wait_for_weather = std::min<travel::Tick>(reopening, now + 3 * status_period);
+                return true;
+            }
+        }
         if (alternatives.routes.empty() || alternatives.routes.front().legs.empty()) {
             if (limited && !feasible) {
                 mission.execution.route_repair_attempt = {attempt, mission.progress.revision};
@@ -78,6 +106,7 @@ bool AgentSimulation::start_segment(std::uint32_t ship, Mission& mission, std::s
             if (!feasible) return false;
         } else {
             const auto& path = alternatives.routes.front();
+            mission.execution.weather_detour = reopening > now;
             action.route.clear();
             for (std::size_t index = 0; index < path.legs.size(); ++index) {
                 const auto& leg = path.legs[index];
@@ -116,7 +145,10 @@ bool AgentSimulation::start_segment(std::uint32_t ship, Mission& mission, std::s
     const auto start = simulation.start_warp_route_for_ship(ship, segment, false);
     if (!start.success) {
         learn_refusal(ship, mission, start.issue);
-        return false;
+        if (start.issue != WarpIssue::Storm) return false;
+        mission.execution.deferred_navigation = true;
+        mission.execution.wait_for_weather = now + status_period;
+        return true;
     }
     mission.progress.refusal = WarpIssue::None;
     mission.execution.leg_destination = selected.to;
@@ -151,21 +183,21 @@ agents::ApproachStatus AgentSimulation::approach_to_beacon(std::uint32_t ship, M
             mission.execution.last_progress = now;
         }
         const agents::ApproachLimits limits{beacon->activation_radius, beacon->activation_radius + 2000.0,
-            35, 3, arrival_speed, reserve_fuel, 120 * 180, 120 * 15};
+            35, 3, arrival_speed, minimum_fuel(*object), 120 * 180, 120 * 15};
         const auto decision = agents::civilian_approach({{offset.x, offset.y},
             {relative_velocity.x, relative_velocity.y}, object->fuel_mass,
             now - *mission.execution.approach_started, now - mission.execution.last_progress, true,
             scene->id == object->current_system_id}, limits);
         if (decision.status == agents::ApproachStatus::Rejected) return agents::ApproachStatus::Rejected;
         if (decision.status == agents::ApproachStatus::Steering)
-            return simulation.queue_civilian_acceleration(ship, {decision.acceleration.x, decision.acceleration.y}, reserve_fuel)
+            return simulation.queue_civilian_acceleration(ship, {decision.acceleration.x, decision.acceleration.y}, minimum_fuel(*object))
                 ? agents::ApproachStatus::Steering : agents::ApproachStatus::Rejected;
         mission.execution.approach_started.reset();
     }
     return agents::ApproachStatus::Arrived;
 }
 
-bool AgentSimulation::request_service(const FlightRead& ship, Mission& mission,
+bool AgentSimulation::request_service(const SpacecraftRead& ship, Mission& mission,
     std::uint32_t station, agents::ServiceKind kind) {
     auto* service = find_service(station);
     if (!service || mission.execution.service_ticket ||
@@ -178,11 +210,21 @@ bool AgentSimulation::request_service(const FlightRead& ship, Mission& mission,
         }
         return false;
     }
+    // Стоимость подлёта проверяем до резервирования услуги. При недостатке
+    // топлива сохраняем орбиту, не разгоняемся до исчерпания баков.
+    if (!ship.docked()) {
+        const auto solution = simulation.docking_solution_for(ship, station);
+        if (solution.has_port && !solution.can_dock) {
+            const double speed = std::min(harbor_speed, solution.distance * .22);
+            const double delta_v = 2 * speed + solution.relative_speed;
+            if (ship.fuel_mass < maneuver_fuel(ship, delta_v)) return false;
+        }
+    }
     const auto is_fuel = kind == agents::ServiceKind::Refuel;
     const auto current = is_fuel ? ship.fuel_mass : ship.hit_points;
     const auto maximum = is_fuel ? ship.maximum_fuel_mass : ship.maximum_hit_points;
     const auto desired = whole(maximum - current);
-    const auto safe = is_fuel ? reserve_fuel : maximum * 0.2;
+    const auto safe = is_fuel ? minimum_fuel(ship) : maximum * 0.2;
     const auto minimum = std::max<std::uint64_t>(1, whole(std::ceil(safe - current)));
     if (!desired || desired < minimum) return false;
     const auto ticket = ++next_service_ticket;
@@ -192,7 +234,18 @@ bool AgentSimulation::request_service(const FlightRead& ship, Mission& mission,
     if (!service->enqueue({ticket, ship.id, kind, minimum, desired, deadline})) return false;
     mission.execution.service_ticket = ticket;
     mission.execution.reserved_station = station;
+    mission.execution.reserved_kind = kind;
     return true;
+}
+
+void AgentSimulation::release_service(Mission& mission) {
+    auto& execution = mission.execution;
+    if (!execution.service_ticket) return;
+    auto& service = station_service(execution.reserved_station);
+    service.cancel(execution.service_ticket);
+    service.acknowledge(execution.service_ticket);
+    execution.service_ticket = 0;
+    execution.reserved_station = 0;
 }
 
 bool AgentSimulation::cancel_service(std::uint32_t ship) {
@@ -204,8 +257,7 @@ bool AgentSimulation::cancel_service(std::uint32_t ship) {
     if (success) {
         simulation.cancel_docking_assist(ship);
         if (mission.execution.pending) report(ship, mission, agents::ActionOutcome::Cancelled);
-        mission.execution.service_ticket = 0;
-        mission.execution.reserved_station = 0;
+        release_service(mission);
         ++mission.progress.revision;
     }
     return success;
@@ -213,17 +265,32 @@ bool AgentSimulation::cancel_service(std::uint32_t ship) {
 
 void AgentSimulation::report(std::uint32_t ship, Mission& mission, agents::ActionOutcome result) {
     if (!mission.execution.pending) return;
+    const auto kind = mission.execution.pending->action.kind;
+    if (kind == agents::ActionKind::Load || kind == agents::ActionKind::Deliver) {
+        if (result != agents::ActionOutcome::Succeeded) {
+            simulation.cancel_docking_assist(ship);
+            const auto* actor = simulation.find_spacecraft(ship);
+            const auto agent = runtime.agents().find(ship);
+            if (actor && actor->docking && agent && agent->control.permit().owner == agents::Controller::Agent &&
+                (mission.execution.cargo_phase == CargoPhase::Docked ||
+                 mission.execution.cargo_phase == CargoPhase::Docking))
+                simulation.try_toggle_docking_for_ship(ship, actor->docking->station_id);
+        }
+        mission.execution.cargo_phase = CargoPhase::None;
+        mission.execution.contact_ticks = 0;
+    }
+    if (kind == agents::ActionKind::Dock) mission.execution.cargo_phase = CargoPhase::None;
     runtime.confirm(ship, mission.execution.pending->token, result);
+    auto& log = mission.execution.log;
+    if (!log.empty() && !log.back().outcome) log.back().outcome = result;
     const bool retain_ticket = mission.execution.pending->action.kind == agents::ActionKind::Dock &&
         result == agents::ActionOutcome::Succeeded;
+    mission.execution.wait_for_weather = 0;
+    mission.execution.weather_detour = false;
     mission.execution.pending.reset();
-    mission.execution.service_permit.reset();
+    mission.execution.action_permit.reset();
     mission.execution.retired_travel.reset();
-    if (!retain_ticket && mission.execution.service_ticket) {
-        station_service(mission.execution.reserved_station).cancel(mission.execution.service_ticket);
-        mission.execution.service_ticket = 0;
-        mission.execution.reserved_station = 0;
-    }
+    if (!retain_ticket) release_service(mission);
     mission.execution.next_leg = 0;
     mission.execution.leg_destination = 0;
     mission.execution.approach_started.reset();
@@ -252,10 +319,29 @@ void AgentSimulation::apply_pending(std::uint32_t ship, Mission& mission) {
         return;
     }
     switch (action) {
+        case ActionKind::Load:
+        case ActionKind::Deliver: {
+            const auto agent = runtime.agents().find(ship);
+            if (!agent || !mission.execution.action_permit ||
+                !agent->control.allows(*mission.execution.action_permit)) {
+                report(ship, mission, ActionOutcome::Cancelled);
+                return;
+            }
+            if (auto result = transfer_order(*object, mission, mission.execution.pending->action))
+                report(ship, mission, *result);
+            return;
+        }
         case ActionKind::Approach:
             return; // Продолжается после наблюдений в continue_accepted.
         case ActionKind::Travel:
             if (object->warp_drive.active() || mission.execution.approach_started || mission.execution.deferred_navigation) return;
+            if (object->warp_drive.execution.issue == WarpIssue::Storm && mission.execution.leg_destination) {
+                learn_refusal(ship, mission, WarpIssue::Storm);
+                mission.execution.leg_destination = 0;
+                mission.execution.deferred_navigation = true;
+                mission.execution.wait_for_weather = now + status_period;
+                return;
+            }
             if (object->warp_drive.execution.issue != WarpIssue::None || !mission.execution.leg_destination) {
                 learn_refusal(ship, mission, object->warp_drive.execution.issue);
                 report(ship, mission, ActionOutcome::Rejected);
@@ -273,6 +359,12 @@ void AgentSimulation::apply_pending(std::uint32_t ship, Mission& mission) {
             }
             return;
         case ActionKind::Dock: {
+            const auto agent = runtime.agents().find(ship);
+            if (!agent || !mission.execution.action_permit || !agent->control.allows(*mission.execution.action_permit)) {
+                simulation.cancel_docking_assist(ship);
+                report(ship, mission, ActionOutcome::Cancelled);
+                return;
+            }
             if (!simulation.station_access_for_ship(ship, target) &&
                 (!object->docking || object->docking->station_id != target)) {
                 station_service(target).cancel(mission.execution.service_ticket);
@@ -289,9 +381,12 @@ void AgentSimulation::apply_pending(std::uint32_t ship, Mission& mission) {
                 report(ship, mission, ActionOutcome::Succeeded);
             } else if (outcome->status == agents::ServiceStatus::Reserved && !object->docking_assist &&
                        simulation.suitable_port_free(ship, target)) {
-                const auto attempt = simulation.try_toggle_docking_for_ship(ship, target, true);
-                if (!attempt.success) report(ship, mission, ActionOutcome::Rejected);
-                else if (object->docked()) report(ship, mission, ActionOutcome::Succeeded);
+                const auto* station = simulation.find_docking_host(target);
+                if (!station || !station->operational()) {
+                    report(ship, mission, ActionOutcome::Rejected);
+                } else if (approach_to_station(*object, mission, target, 0, 0) == agents::ApproachStatus::Rejected) {
+                    report(ship, mission, ActionOutcome::Rejected);
+                }
             }
             return;
         }
@@ -306,6 +401,7 @@ void AgentSimulation::apply_pending(std::uint32_t ship, Mission& mission) {
 
 void AgentSimulation::continue_accepted(std::size_t& remaining) {
     for (const auto ship : work_ids) {
+        if (collision_alerts.contains(ship)) continue;
         const auto found = missions.find(ship);
         if (!found) continue;
         auto mission = *found;
@@ -325,26 +421,46 @@ void AgentSimulation::continue_accepted(std::size_t& remaining) {
 }
 
 std::optional<agents::ActionOutcome> AgentSimulation::execute(const agents::AgentCommand& command) {
-    using agents::ActionKind;
     using agents::ActionOutcome;
     const auto agent = runtime.agents().find(command.ship);
     if (!agent || !agent->control.allows(command.permit)) return ActionOutcome::Rejected;
     auto mission = missions.at(command.ship);
     const auto& action = command.issued.action;
-    if (mission.execution.pending || !supports_action(command.ship, action.kind)) return ActionOutcome::Rejected;
+    if (mission.execution.pending) return ActionOutcome::Rejected;
+    // Мгновенные действия успевают завершиться до публикации состояния на границе тика.
+    const auto result = apply_action(command, mission, agent->goal);
+    if (schedule.record_history) {
+        auto& log = mission.execution.log;
+        constexpr std::size_t limit = 8;
+        if (log.size() == limit) log.erase(log.begin());
+        log.push_back({now, action.target, action.kind, result});
+    }
+    return result;
+}
+
+std::optional<agents::ActionOutcome> AgentSimulation::apply_action(const agents::AgentCommand& command,
+        Mission& mission, std::optional<std::uint32_t> goal) {
+    using agents::ActionKind;
+    using agents::ActionOutcome;
+    const auto& action = command.issued.action;
+    if (!supports_action(command.ship, action.kind)) return ActionOutcome::Rejected;
     if (mission.assignment.task.service) {
         const auto& task = *mission.assignment.task.service;
         const auto* client = simulation.find_spacecraft(task.client);
         if (action.target != task.client || action.kind != service_action(task.kind) ||
             !client || !service_client_ready(command.ship, task) ||
             !request_service(*client, mission, command.ship, task.kind)) return ActionOutcome::Rejected;
-        mission.execution.service_permit = command.permit;
+        mission.execution.action_permit = command.permit;
         mission.execution.pending = command.issued;
         return std::nullopt;
     }
     const auto* ship = simulation.find_spacecraft(command.ship);
     if (!ship || !ship->alive() || ship->warp_drive.active()) return ActionOutcome::Rejected;
     switch (action.kind) {
+        case ActionKind::RequestSupply:
+        case ActionKind::CommissionMining:
+        case ActionKind::OfferCargo:
+            return ActionOutcome::Rejected;
         case ActionKind::Approach: {
             mission.execution.pending = command.issued;
             const auto result = approach_to_beacon(command.ship, mission, action.target);
@@ -371,8 +487,8 @@ std::optional<agents::ActionOutcome> AgentSimulation::execute(const agents::Agen
                 !in_beacon_zone(*ship, point->second) ||
                 station->current_system_id != ship->current_system_id ||
                 !simulation.suitable_port_exists(command.ship, action.target) ||
-                (station->body.position - ship->body.position).length() > station->shield_radius + 1200.0 ||
                 !request_service(*ship, mission, action.target, kind)) return ActionOutcome::Rejected;
+            mission.execution.action_permit = command.permit;
             mission.execution.pending = command.issued;
             return std::nullopt;
         }
@@ -385,8 +501,10 @@ std::optional<agents::ActionOutcome> AgentSimulation::execute(const agents::Agen
             if (!ship->docking || ship->docking->station_id != action.target) return ActionOutcome::Rejected;
             const auto kind = action.kind == ActionKind::Refuel ? agents::ServiceKind::Refuel
                 : agents::ServiceKind::Repair;
-            if (mission.execution.service_ticket ? mission.execution.reserved_station != action.target
-                : !request_service(*ship, mission, action.target, kind)) return ActionOutcome::Rejected;
+            if (mission.execution.service_ticket && (mission.execution.reserved_station != action.target ||
+                mission.execution.reserved_kind != kind)) release_service(mission);
+            if (!mission.execution.service_ticket && !request_service(*ship, mission, action.target, kind))
+                return ActionOutcome::Rejected;
             mission.execution.pending = command.issued;
             return std::nullopt;
         }
@@ -394,7 +512,7 @@ std::optional<agents::ActionOutcome> AgentSimulation::execute(const agents::Agen
         case ActionKind::Deliver:
         case ActionKind::Arrive:
         case ActionKind::Survey: {
-            const auto work = agent->goal ? work_effect(mission.assignment.task, *agent->goal, delivery_loaded(command.ship, mission)) : std::nullopt;
+            const auto work = goal ? work_effect(mission.assignment.task, *goal, delivery_loaded(command.ship, mission)) : std::nullopt;
             if (mission.progress.work_retired || !work || work->action != action.kind || work->point != action.target ||
                 !at_work_point(*ship, mission, action.target)) return ActionOutcome::Rejected;
             if (action.kind == ActionKind::Survey &&
@@ -410,38 +528,25 @@ std::optional<agents::ActionOutcome> AgentSimulation::execute(const agents::Agen
                 ++mission.progress.revision;
                 return ActionOutcome::Succeeded;
             }
-            const bool ordered = mission.assignment.delivery.has_value();
+            if (mission.assignment.delivery) {
+                auto outcome = transfer_order(*ship, mission, action);
+                if (!outcome) {
+                    mission.execution.action_permit = command.permit;
+                    mission.execution.pending = command.issued;
+                } else if (*outcome == ActionOutcome::Succeeded) ++mission.progress.revision;
+                return outcome;
+            }
             auto& world = simulation.world_entities();
             const auto entity = world.resolve(command.ship);
-            auto* manifest = world.try_get<CargoManifest>(entity);
-            if (!manifest) return ActionOutcome::Rejected;
-            auto& hold = *manifest;
-            const auto& cargo = world.get<AssemblyResources>(entity).totals;
-            if (ordered) {
-                const auto& order = *logistics.get(*mission.assignment.delivery);
-                if (!at_depot(*ship, action.target) || !depot_available(ship->id, action.target))
-                    return ActionOutcome::Rejected;
-                if (action.kind == ActionKind::Load) {
-                    if (hold.cargo_order || cargo.cargo_lots || order.amount > cargo.cargo_capacity ||
-                        !logistics.load(*mission.assignment.delivery, ship->id, action.target)) return ActionOutcome::Rejected;
-                    simulation.assign_cargo_amount(ship->id, order.amount);
-                    hold.cargo_order = order.id;
-                } else if (hold.cargo_order != order.id || cargo.cargo_lots != order.amount ||
-                    !logistics.deliver(*mission.assignment.delivery, ship->id, action.target)) {
-                    return ActionOutcome::Rejected;
-                }
-            }
+            auto* hold = world.try_get<CargoManifest>(entity);
+            if (!hold) return ActionOutcome::Rejected;
             if (action.kind == ActionKind::Load) {
-                if (!ordered) {
-                    if (hold.cargo_task || cargo.cargo_lots || !simulation.assign_cargo_amount(ship->id, 1)) {
-                        return ActionOutcome::Rejected;
-                    }
-                    hold.cargo_task = mission.assignment.task.id;
-                }
+                if (hold->cargo_task || world.get<AssemblyResources>(entity).totals.cargo_lots ||
+                    !simulation.assign_cargo_amount(ship->id, 1)) return ActionOutcome::Rejected;
+                hold->cargo_task = mission.assignment.task.id;
             } else {
                 mission.progress.visited.push_back(action.target);
-                if (ordered) finish_delivery_mission(ship->id, true);
-                else clear_cargo(ship->id);
+                clear_cargo(ship->id);
             }
             ++mission.progress.revision;
             return ActionOutcome::Succeeded;
@@ -461,6 +566,10 @@ bool AgentSimulation::supports_action(std::uint32_t actor, agents::ActionKind ac
     const auto* resources = world.try_get<AssemblyResources>(entity);
     const bool fueled = resources && !resources->tanks.empty();
     switch (action) {
+        case ActionKind::RequestSupply:
+        case ActionKind::CommissionMining:
+        case ActionKind::OfferCargo:
+            return false;
         case ActionKind::Travel:
             return world.try_get<ModuleIndex<WarpDriveSettings>>(entity) && fueled;
         case ActionKind::Approach:
@@ -507,7 +616,7 @@ void AgentSimulation::apply_service_action(std::uint32_t actor, std::uint32_t cl
         return;
     }
     const auto agent = runtime.agents().find(actor);
-    if (mission.execution.service_permit && (!agent || !agent->control.allows(*mission.execution.service_permit))) {
+    if (mission.execution.action_permit && (!agent || !agent->control.allows(*mission.execution.action_permit))) {
         report(actor, mission, ActionOutcome::Rejected);
         return;
     }

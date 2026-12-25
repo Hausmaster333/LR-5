@@ -1,5 +1,7 @@
 #include "sim/agents/agent_simulation.hpp"
 
+#include <algorithm>
+
 namespace sim {
 
 std::optional<AgentSimulation::Mission> AgentSimulation::Missions::find(std::uint32_t actor) const {
@@ -8,7 +10,7 @@ std::optional<AgentSimulation::Mission> AgentSimulation::Missions::find(std::uin
     auto& world = simulation.world_entities();
     const auto entity = found->second;
     return Mission{
-        world.get<WorkAssignment>(entity), world.get<WorkKnowledge>(entity),
+        world.get<WorkAssignment>(entity), world.get<AgentMemory>(entity),
         world.get<WorkProgress>(entity), world.get<WorkExecution>(entity)
     };
 }
@@ -23,7 +25,7 @@ void AgentSimulation::Missions::emplace(std::uint32_t actor, WorkAssignment data
     if (!actors.emplace(actor, entity).second) throw std::logic_error("actor already has a task");
     try {
         world.emplace<WorkAssignment>(entity, std::move(data));
-        world.emplace<WorkKnowledge>(entity, WorkKnowledge{});
+        world.emplace<AgentMemory>(entity, AgentMemory{});
         world.emplace<WorkProgress>(entity, WorkProgress{});
         world.emplace<WorkExecution>(entity, WorkExecution{});
     } catch (...) {
@@ -37,12 +39,18 @@ void AgentSimulation::Missions::replace(std::uint32_t actor, WorkAssignment data
     const auto entity = actors.at(actor);
     static_assert(std::is_nothrow_move_assignable_v<WorkAssignment>);
     world.get<WorkAssignment>(entity) = std::move(data);
-    static_assert(std::is_nothrow_move_assignable_v<WorkKnowledge>);
-    world.get<WorkKnowledge>(entity) = WorkKnowledge{};
+    // Оценка готовности и препятствия относятся к старым целям. Карта, услуги и прогнозы остаются.
+    auto& memory = world.get<AgentMemory>(entity);
+    memory.readiness.reset();
+    memory.blocked_objectives.clear();
+    memory.published_topology.reset();
     static_assert(std::is_nothrow_move_assignable_v<WorkProgress>);
     world.get<WorkProgress>(entity) = WorkProgress{};
     static_assert(std::is_nothrow_move_assignable_v<WorkExecution>);
-    world.get<WorkExecution>(entity) = WorkExecution{};
+    auto& execution = world.get<WorkExecution>(entity);
+    auto log = std::move(execution.log);
+    execution = WorkExecution{};
+    execution.log = std::move(log);
 }
 
 void AgentSimulation::Missions::erase(std::uint32_t actor) {
@@ -51,7 +59,7 @@ void AgentSimulation::Missions::erase(std::uint32_t actor) {
     auto& world = simulation.world_entities();
     const auto entity = found->second;
     world.remove<WorkAssignment>(entity);
-    world.remove<WorkKnowledge>(entity);
+    world.remove<AgentMemory>(entity);
     world.remove<WorkProgress>(entity);
     world.remove<WorkExecution>(entity);
     actors.erase(found);
@@ -66,8 +74,9 @@ AgentSimulation::AgentSimulation(Simulation& world, CivilianSchedule settings)
 
 void AgentSimulation::clear_snapshot(Simulation& world) {
     if (!world.agent_controller) return;
+    world.civilian_acceleration.clear();
     auto& entities = world.world_entities();
-    entities.remove_all<WorkKnowledge>();
+    entities.remove_all<AgentMemory>();
     entities.remove_all<WorkProgress>();
     entities.remove_all<WorkExecution>();
     entities.remove_all<StationServices>();
@@ -84,10 +93,27 @@ void AgentSimulation::clear_snapshot(Simulation& world) {
     world.agent_controller = nullptr;
 }
 
+void AgentSimulation::remove_controller(std::uint32_t id) {
+    if (!missions.contains(id)) return;
+    runtime.agents().erase(id);
+    missions.erase(id);
+    wake_index.erase(id);
+    collision_alerts.erase(id);
+    last_logged.erase(id);
+}
+
 bool AgentSimulation::references_model(std::uint32_t id) const {
-    if (missions.contains(id) || service_beacons.contains(id) || logistics.busy(id)) return true;
-    for (const auto& [beacon, facility] : depot_stations) {
-        if (facility == id) return true;
+    if (service_beacons.contains(id) || logistics.busy(id)) return true;
+    if (const auto permit = strategy_permit(id); permit && permit->owner != agents::Controller::Agent) return true;
+    if (std::ranges::any_of(strategy_queue, [&](const auto& intent) {
+            const auto* order = delivery_order(intent.id);
+            return order && order->ship == id;
+        })) return true;
+    if (const auto mission = missions.find(id); mission &&
+        (mission->assignment.task.role != agents::Role::Idle || mission->execution.pending ||
+         mission->execution.service_ticket || player_commands.contains(id))) return true;
+    for (const auto& [key, depot] : depots()) {
+        if (depot.station == id) return true;
     }
     for (const auto& [actor, entity] : missions.index()) {
         const auto work = missions.at(actor);
@@ -98,6 +124,7 @@ bool AgentSimulation::references_model(std::uint32_t id) const {
 
 AgentSimulation::~AgentSimulation() {
     if (!current_session()) return;
+    simulation.civilian_acceleration.clear();
     while (!missions.index().empty()) {
         const auto actor = missions.index().begin()->first;
         const auto mission = missions.at(actor);

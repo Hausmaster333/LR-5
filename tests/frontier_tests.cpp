@@ -1,3 +1,5 @@
+#include "scenarios/frontier_models.hpp"
+#include "support/fleet_setup.hpp"
 #include <sim/world/frontier.hpp>
 #include "graph_test_support.hpp"
 #include "world_geometry_fixture.hpp"
@@ -24,26 +26,132 @@ sim::UniversePlan map_plan() {
     return plan;
 }
 
+void check_session_boundary() {
+    sim::SettlementPlan settings;
+    settings.settlements = 2;
+    settings.fleet = 4;
+    settings.models = scenarios::frontier_models(8, false);
+    sim::Frontier scene(map_plan(), settings);
+    auto& world = scene.world();
+    expect_throws<std::logic_error>([&] { world.step(sim::constants::fixed_time_step, {}); }, "owned step");
+    expect_throws<std::logic_error>([&] { world.reset({}, 123); }, "owned reset");
+    expect(!world.tick(), "failed clock operations leave tick unchanged");
+    const auto dormant = world.deferred_system_count();
+    const auto remote = world.atlas().back().star_systems.front().id;
+    expect(world.map_system(remote) && world.map_galaxy_for_system(remote) &&
+        world.deferred_system_count() == dormant, "map reads leave orbits asleep");
+    expect_throws<std::invalid_argument>([&] {
+        world.spawn_model({settings.models.carrier, 0, remote, {}, {}, 0, 0, -1.0});
+    }, "negative starting fuel");
+    expect(world.deferred_system_count() == dormant, "rejected spawn does not activate orbits");
+    sim::Simulation independent(world);
+    independent.step(sim::constants::fixed_time_step, {});
+    expect(!world.tick() && independent.tick() == 1, "snapshot clock is independent");
+    scene.step();
+    expect(world.tick() == 1, "session still advances");
+}
+
+void check_capabilities_and_authority() {
+    sim::SettlementPlan settings;
+    settings.settlements = 2;
+    settings.fleet = 4;
+    settings.models = scenarios::frontier_models(8, false);
+    auto& models = settings.models;
+    const auto carrier = models.carrier;
+    auto catalog = models.catalog->snapshot();
+    auto blind = catalog->clone(carrier, "Blind");
+    blind.remove<sim::Sensors>();
+    models.carrier = catalog->publish(std::move(blind));
+    models.catalog = catalog;
+    sim::Frontier parked(map_plan(), settings);
+    const auto id = parked.outposts().front().ships.front();
+    expect(parked.survey(id).empty() && parked.known_deposits(id).empty(), "survey needs a radar");
+    settings.start = sim::FleetStart::Autonomous;
+    expect_throws<std::invalid_argument>([&] { sim::Frontier invalid(map_plan(), settings); }, "blind mining fleet");
+    auto immobile = catalog->clone(carrier, "Immobile");
+    immobile.unmount("main");
+    models.carrier = catalog->publish(std::move(immobile));
+    expect_throws<std::invalid_argument>([&] { sim::Frontier invalid(map_plan(), settings); }, "immobile fleet");
+
+    models.carrier = carrier;
+    settings.fleet = 8; // После потерь квота разведки превышает размер оставшегося флота.
+    sim::Frontier scene(map_plan(), settings);
+    auto& world = scene.world();
+    auto& agents = scene.civilians();
+    const auto& home = scene.outposts().front();
+    const auto& transport = *world.find_spacecraft(home.ships.front());
+    const auto position = transport.body.position;
+    const auto velocity = transport.body.velocity;
+    for (const auto& port : scene.outposts())
+        for (auto ship : port.ships) expect(world.remove_model(ship), "remove initial free transport");
+    const auto fresh = world.spawn_model({carrier, 0, home.system, position, velocity, 0, 0, {}});
+    world.set_ship_faction(fresh, settings.owner);
+    agents.configure_strategy(2);
+    expect(!agents.can_dispatch(fresh), "foreign player cannot dispatch");
+    scene.step();
+    const auto* order = agents.delivery_order(1);
+    expect(scene.stats().mined && order && order->ship == fresh && order->authority == settings.owner &&
+        order->status == sim::DeliveryStatus::Reserved, "independent supply with newly built carrier");
+    std::uint64_t last{};
+    for (unsigned i = 0; i < 3000; ++i) last = agents.cancel_delivery(1);
+    scene.step();
+    expect(agents.cancellation_receipt(1) && agents.cancellation_receipt(last) &&
+        agents.cancellation_receipt(last)->status ==
+        sim::CancellationStatus::Denied, "cancellations survive processing tick");
+    scene.step();
+    expect(!agents.cancellation_receipt(1) && agents.cancellation_receipt(last), "bounded cancellation history");
+    expect(!agents.can_cancel_delivery(1), "foreign player cannot cancel supply");
+}
+
+void check_history_lifetime() {
+    sim::LogisticsLedger ledger;
+    expect(ledger.add(1, 10, 10, 0) && ledger.add(2, 0, 10, 10), "history depots");
+    const auto pending = ledger.submit(1, 1, 2, 3, 1);
+    const auto reserved = ledger.submit(2, 1, 2, 2, 1);
+    const auto loaded = ledger.submit(3, 1, 2, 4, 1);
+    expect(ledger.reserve(reserved) && ledger.reserve(loaded) && ledger.load(loaded, 3, 1), "history setup");
+    for (unsigned i = 0; i < 5000; ++i) {
+        ledger.deny(ledger.submit(4, 1, 2, 1, 1), "rejected");
+        ledger.trim_history();
+    }
+    expect(!ledger.get(4) && ledger.get(5003) && ledger.get(pending) &&
+        ledger.abort(reserved) && ledger.deliver(loaded, 3, 2), "only terminal receipts expire");
+    expect(ledger.depots().at(2).stock == 4 && !ledger.depots().at(1).reserved_out, "history has no cargo");
+}
+
 void check_custom_models() {
     sim::SettlementPlan settings;
     settings.settlements = 2;
     settings.pilot = true;
     settings.fleet = 4;
-    settings.models = sim::frontier_models(13, true);
-    settings.cargo_capacity = 0;
-    auto& models = *settings.models;
+    settings.models = scenarios::frontier_models(13, true);
+    auto& models = settings.models;
     sim::Frontier scene(map_plan(), settings);
     const auto id = scene.outposts().front().ships.at(1);
     expect(scene.world().model_of(id) == models.carrier
         && scene.world().find_spacecraft(id)->cargo_capacity_lots == 13
         && scene.world().model_of(scene.world().active_spacecraft_id_value()) == models.courier, "custom fleet");
     auto catalog = models.catalog->snapshot();
+    auto invalid_depot = catalog->clone(models.depot, "Invalid engine");
+    invalid_depot.replace<sim::OrbitControlDefinition>(sim::OrbitControlDefinition{1, .01, 1e-6, 0});
+    expect_throws<std::invalid_argument>([&] { catalog->publish(std::move(invalid_depot)); },
+        "zero specific impulse accepted");
+    auto wide = catalog->clone(models.carrier, "Wide");
+    wide.replace<sim::Hull>(sim::Hull{"Wide", 400, 180, 200});
+    wide.replace<sim::CollisionShape>(std::vector{sim::CircleCollider{{}, 200}});
+    models.carrier = catalog->publish(std::move(wide));
+    models.catalog = catalog;
+    sim::Frontier spaced(map_plan(), settings);
+    const auto& workers = spaced.outposts().back().ships;
+    expect((spaced.world().find_spacecraft(workers.at(0))->body.position -
+            spaced.world().find_spacecraft(workers.at(1))->body.position).length() >= 400,
+        "oversized models overlap at spawn");
     auto local = catalog->clone(models.carrier, "Local");
     local.unmount("warp");
     models.carrier = catalog->publish(std::move(local));
     models.catalog = catalog;
     expect_throws<std::invalid_argument>([&] { sim::Frontier bad(map_plan(), settings); }, "carrier lacks warp");
-    models.carrier = sim::frontier_models(8, false).carrier;
+    models.carrier = scenarios::frontier_models(8, false).carrier;
     expect_throws<std::invalid_argument>([&] { sim::Frontier bad(map_plan(), settings); }, "foreign carrier");
 }
 
@@ -52,11 +160,12 @@ void check_supply_conflict() {
     plan.galaxies.resize(1);
     plan.authored.resize(2);
     sim::SettlementPlan settings;
+    settings.models = scenarios::frontier_models(8, false);
     settings.settlements = 2;
     settings.fleet = 4;
     sim::Frontier scene(plan, settings);
     const auto& ships = scene.outposts()[0].ships;
-    const auto target = scene.outposts()[1].beacon;
+    const auto target = scene.outposts()[1].depot;
     expect(scene.extract(ships[0], scene.survey(ships[0]).at(0), 16), "supply stock");
     expect(scene.stats().mined == 16, "manual mining counted once");
     const auto first = scene.request_supply(ships[0], target);
@@ -67,13 +176,14 @@ void check_supply_conflict() {
     const auto& depot = agents.depots().at(target);
     expect(depot.reserved_in + depot.stock == depot.desired &&
         agents.delivery_order(second)->status == sim::DeliveryStatus::Denied, "recheck shortage");
-    for (unsigned i = 0; i < 90 * travel::ticks_per_second; ++i) scene.step();
+    for (unsigned i = 0; i < 150 * travel::ticks_per_second; ++i) scene.step();
     expect(agents.delivery_order(first)->status == sim::DeliveryStatus::Delivered &&
         depot.stock == depot.desired, "one fulfilled demand");
 }
 
 void check_mining_relief() {
     sim::SettlementPlan settings;
+    settings.models = scenarios::frontier_models(8, false);
     settings.settlements = 3;
     settings.fleet = 3;
     settings.exporters = 1;
@@ -93,6 +203,7 @@ void check_small_fleets() {
         auto plan = map_plan();
         plan.seed = count == 1 ? 124 : count == 2 ? 122 : 120;
         sim::SettlementPlan settings;
+        settings.models = scenarios::frontier_models(8, false);
         settings.settlements = 3;
         settings.fleet = count;
         settings.exporters = count == 2 ? 2 : 1;
@@ -100,9 +211,9 @@ void check_small_fleets() {
         settings.replenishment_seconds = 20;
         sim::Frontier scene(plan, settings);
         const auto& home = scene.outposts().front();
-        for (unsigned i = 0; i < 180 * travel::ticks_per_second; ++i) {
+        for (unsigned i = 0; i < 300 * travel::ticks_per_second; ++i) {
             if (count == 18 && i % travel::ticks_per_second == 0)
-                scene.civilians().submit_delivery(home.ships.front(), home.beacon, scene.outposts()[1].beacon, 0);
+                scene.civilians().submit_delivery(home.ships.front(), home.depot, scene.outposts()[1].depot, 0);
             scene.step();
         }
         expect(scene.stats().delivered >= 2, "repeat delivery despite small fleet or invalid queue");
@@ -111,21 +222,24 @@ void check_small_fleets() {
 
 void check_autonomy() {
     sim::SettlementPlan settings;
+    settings.models = scenarios::frontier_models(8, false);
     settings.settlements = 3;
     settings.fleet = 18;
     settings.start = sim::FleetStart::Autonomous;
     settings.replenishment_seconds = 20;
     settings.pilot = true;
+    settings.models = scenarios::frontier_models(8, true);
     sim::Frontier scene(map_plan(), settings);
     const auto pilot = scene.world().active_spacecraft_id_value();
     expect(pilot && !scene.civilians().can_dispatch(pilot), "pilot excluded");
-    expect(scene.initial_orders().empty(), "no scripted order");
+    expect(scene.stats().active_orders == 0 && scene.world().tick() == 0, "no scripted order");
     expect_throws<std::logic_error>([&] { scene.civilians().tick(0); }, "session owns agent phase");
     scene.step();
     const auto first = scene.stats().mined;
     scene.step();
     expect(first && scene.stats().mined == first, "no repeat before production interval");
-    for (unsigned second = 0; second < 180; ++second) {
+    // Несколько полных рейсов с физическим подходом к обоим складам.
+    for (unsigned second = 0; second < 300; ++second) {
         for (travel::Tick i = 0; i < travel::ticks_per_second; ++i) scene.step();
         const auto& stats = scene.stats();
         auto balance = stats.in_cargo + stats.consumed + scene.civilians().cargo_lost();
@@ -146,10 +260,11 @@ void check_autonomy() {
 
 void check_large_flight_batch() {
     sim::SettlementPlan settings;
+    settings.models = scenarios::frontier_models(8, false);
     settings.settlements = 2;
     settings.fleet = 10003;
     sim::Frontier scene(map_plan(), settings);
-    auto& world = scene.world();
+    sim::Simulation world(scene.world());
     for (unsigned tick = 0; tick < 4; ++tick) {
         const auto dt = sim::constants::fixed_time_step;
         std::vector<sim::RigidBody2D> expected;
@@ -171,14 +286,15 @@ void check_large_flight_batch() {
 void check_physics_frame() {
     using Fixture = sim::WorldGeometryFixture;
     sim::SettlementPlan settings;
+    settings.models = scenarios::frontier_models(8, false);
     settings.settlements = 2;
     settings.fleet = 6;
     sim::Frontier scene(map_plan(), settings);
-    auto& world = scene.world();
+    sim::Simulation world(scene.world());
     const auto& home = scene.outposts().front();
     const auto& star = world.find_star_system(home.system)->celestial_bodies.front();
     for (unsigned step = 0; step < 32; ++step) {
-        if (step == 7 || step == 21) world.toggle_gravity_source(star.id);
+        if (step == 7 || step == 21) world.toggle_gravity_source(home.system, star.id);
         const auto dt = sim::constants::fixed_time_step * (step % 2 ? 0.5 : 1.0);
         std::vector<sim::RigidBody2D> expected;
         for (const auto& port : scene.outposts())
@@ -217,6 +333,7 @@ void check_physics_frame() {
 void check_idle_scout() {
     for (bool sleep : {false, true}) {
         sim::SettlementPlan settings;
+        settings.models = scenarios::frontier_models(8, false);
         settings.fleet = 1;
         settings.idle_scout_sleep = sleep;
         sim::Frontier scene(map_plan(), settings);
@@ -290,10 +407,24 @@ void check_sparse_chart() {
 
 void check_orbits() {
     auto built = sim::build_universe(map_plan());
+    auto& remote = built.definition.universe.galaxies.back().star_systems.back();
+    sim::NavigationBeacon marker;
+    marker.id = 900001;
+    marker.name = "Remote";
+    marker.parent_body_id = remote.celestial_bodies.front().id;
+    marker.orbit.semi_major_axis = 5 * remote.celestial_bodies.front().radius;
+    marker.activation_radius = 5000;
+    marker.safe_exit_radius = 2000;
+    remote.navigation_beacons.push_back(marker);
+    const auto remote_id = remote.id;
     auto direct = built.definition;
     direct.defer_unobserved_orbits = false;
     sim::Simulation world(std::move(built.definition));
     sim::Simulation reference(std::move(direct));
+    expect(world.map_beacon(marker.id) && world.map_beacon(marker.id)->name == marker.name &&
+        world.map_system_for_beacon(marker.id) == world.map_system(remote_id) &&
+        world.map_galaxy_for_beacon(marker.id) == world.map_galaxy_for_system(remote_id),
+        "remote beacon metadata");
     expect(world.deferred_system_count() == 11, "only observer awake");
     const auto id = built.origins.at(2).system_id;
     for (double seconds : {1.0, 75.0, 35000.0}) {
@@ -315,10 +446,18 @@ void check_orbits() {
     sim::Simulation copy(world);
     copy.universe();
     expect(copy.deferred_system_count() == 0 && world.deferred_system_count() == 10, "independent reads");
+    const auto* actual = world.find_beacon(marker.id);
+    const auto* expected = reference.find_beacon(marker.id);
+    expect(actual && expected && world.deferred_system_count() == 9 &&
+        (actual->body.position - expected->body.position).length() < 1e-6 &&
+        (actual->previous_position - expected->previous_position).length() < 1e-6 &&
+        (actual->body.velocity - expected->body.velocity).length() < 1e-9, "live beacon boundaries");
 }
 
 void check_expedition() {
-    sim::Frontier scene(map_plan(), {});
+    sim::SettlementPlan settings;
+    settings.models = scenarios::frontier_models(8, false);
+    sim::Frontier scene(map_plan(), settings);
     auto& world = scene.world();
     const auto source = scene.outposts().front().system;
     const auto ship = scene.outposts().front().ships.at(0);
@@ -358,6 +497,7 @@ void check_expedition() {
 
 void check_shared_exit() {
     sim::SettlementPlan settings;
+    settings.models = scenarios::frontier_models(8, false);
     settings.fleet = 2;
     sim::Frontier scene(map_plan(), settings);
     auto& world = scene.world();
@@ -378,6 +518,7 @@ void check_shared_exit() {
 
 void check_settlements() {
     sim::SettlementPlan settings;
+    settings.models = scenarios::frontier_models(8, false);
     settings.reach_ly = 5;
     sim::Frontier young(map_plan(), settings);
     settings.settlements = 2;
@@ -408,6 +549,7 @@ void check_settlements() {
 
 void check_conditions() {
     sim::SettlementPlan settings;
+    settings.models = scenarios::frontier_models(8, false);
     settings.settlements = 2;
     settings.reach_ly = 5;
     sim::Frontier scene(map_plan(), settings);
@@ -440,41 +582,42 @@ void check_conditions() {
     expect(world.set_gate_integrity(forward.departure_gate_id, 1) && world.passage_open(reverse), "repair gate");
 
     settings.build_gates = false;
-    settings.start = sim::FleetStart::Delivery;
     sim::Frontier corridor(map_plan(), settings);
+    const auto corridor_id = fleet_setup::delivery(corridor, settings.demand);
     const auto& route = corridor.world().route_graph().edges().front();
     expect(!route.departure_gate_id && route.type == sim::RouteEdgeType::Interstellar &&
         !corridor.world().set_gate_integrity(route.departure_gate_id, 0.5), "corridor has no gate");
-    const auto* order = corridor.civilians().delivery_order(corridor.initial_orders().front());
-    for (int i = 0; i < 6000 && order->status != sim::DeliveryStatus::Delivered; ++i) corridor.step();
+    const auto* order = corridor.civilians().delivery_order(corridor_id);
+    for (travel::Tick i = 0; i < 120 * travel::ticks_per_second && order->status != sim::DeliveryStatus::Delivered; ++i) corridor.step();
     expect(order->status == sim::DeliveryStatus::Delivered, "interstellar delivery without gates");
 }
 
 void check_start_modes() {
     sim::SettlementPlan settings;
+    settings.models = scenarios::frontier_models(8, false);
     settings.settlements = 2;
     settings.fleet = 2;
     settings.reach_ly = 5;
-    settings.start = sim::FleetStart::Delivery;
     sim::Frontier closed(map_plan(), settings);
+    const auto closed_id = fleet_setup::delivery(closed, settings.demand);
     const auto& edge = closed.world().route_graph().edges().front();
     expect(closed.world().set_warp_edge_status(edge.id, false, false), "close only outgoing gate");
     closed.step();
-    const auto& source = closed.civilians().depots().at(closed.outposts().front().beacon);
-    expect(closed.civilians().delivery_order(closed.initial_orders().front())->status == sim::DeliveryStatus::Denied
+    const auto& source = closed.civilians().depots().at(closed.outposts().front().depot);
+    expect(closed.civilians().delivery_order(closed_id)->status == sim::DeliveryStatus::Denied
         && source.stock == 8 && source.reserved_out == 0, "no reservation for impossible delivery");
-    settings.start = sim::FleetStart::InTransit;
     sim::Frontier moving(map_plan(), settings);
+    const auto moving_id = fleet_setup::delivery(moving, settings.demand, true);
     const auto& port = moving.outposts().front();
     const auto* actor = moving.world().find_spacecraft(port.ships.front());
-    const auto* order = moving.civilians().delivery_order(moving.initial_orders().front());
+    const auto* order = moving.civilians().delivery_order(moving_id);
     expect(!actor->physically_present() && order->status == sim::DeliveryStatus::InCargo,
         "warm start after loading");
-    for (int i = 0; i < 2500 && order->status != sim::DeliveryStatus::Delivered; ++i) moving.step();
+    for (travel::Tick i = 0; i < 120 * travel::ticks_per_second && order->status != sim::DeliveryStatus::Delivered; ++i) moving.step();
     expect(order->status == sim::DeliveryStatus::Delivered &&
-        moving.civilians().depots().at(moving.outposts().back().beacon).stock == 8, "warm delivery");
-    settings.start = sim::FleetStart::Survey;
+        moving.civilians().depots().at(moving.outposts().back().depot).stock == 8, "warm delivery");
     sim::Frontier active(map_plan(), settings);
+    fleet_setup::survey(active);
     for (const auto& base : active.outposts())
         expect(active.civilians().inspect(base.ships.front()).has_value(), "scout assigned");
     const auto scout = active.outposts().front().ships.front();
@@ -486,6 +629,7 @@ void check_start_modes() {
 
 void check_delivery() {
     sim::SettlementPlan settings;
+    settings.models = scenarios::frontier_models(8, false);
     settings.settlements = 2;
     settings.fleet = 2;
     settings.controller = 2;
@@ -509,10 +653,10 @@ void check_delivery() {
     expect(scene.extract(ship, id, 8), "production");
     scene.survey(ship);
     expect(scene.observation(ship, id)->remaining == before.remaining - 8, "resurvey conserves stock");
-    const auto order = scene.request_supply(ship, destination.beacon);
+    const auto order = scene.request_supply(ship, destination.depot);
     auto& agents = scene.civilians();
     bool loaded = false;
-    for (unsigned i = 0; i < 6000; ++i) {
+    for (unsigned i = 0; i < 120 * travel::ticks_per_second; ++i) {
         scene.step();
         const auto* current = agents.delivery_order(order);
         if (current->status == sim::DeliveryStatus::Denied) throw std::runtime_error(current->reason);
@@ -521,8 +665,8 @@ void check_delivery() {
     }
     expect(loaded && agents.delivery_order(order)->status == sim::DeliveryStatus::Delivered, "delivery complete");
     for (int i = 0; i < 8; ++i) scene.step();
-    expect(agents.depots().at(home.beacon).stock == 0 && agents.depots().at(destination.beacon).stock == 8
-        && agents.depots().at(destination.beacon).reserved_in == 0, "single delivery");
+    expect(agents.depots().at(home.depot).stock == 0 && agents.depots().at(destination.depot).stock == 8
+        && agents.depots().at(destination.depot).reserved_in == 0, "single delivery");
     settings.isolated_keys.insert(1);
     expect_throws<std::invalid_argument>([&] { sim::Frontier impossible(map_plan(), settings); }, "isolation");
 }
@@ -533,6 +677,9 @@ int main() {
     return graph_tests::run([] {
         check_mining_relief();
         check_small_fleets();
+        check_capabilities_and_authority();
+        check_history_lifetime();
+        check_session_boundary();
         check_custom_models();
         check_supply_conflict();
         check_autonomy();

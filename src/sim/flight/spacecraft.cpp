@@ -46,6 +46,7 @@ void Simulation::update_spacecrafts(double time_step, const ControlState& contro
         const auto* local = std::get_if<InSystem>(&location.value);
         auto body = WorldRegistry::body<false>(motion, mass);
         previous.angle = motion.angle;
+        equipment.assisted_throttle = {};
         const bool transit = std::holds_alternative<InTransit>(location.value);
         if (transit || std::holds_alternative<Docked>(location.value)) {
             // Положение задаёт переход или порт. Для остановки тяги не нужен весь манёвр.
@@ -77,7 +78,7 @@ void Simulation::update_spacecrafts(double time_step, const ControlState& contro
                 identity.id, {location, world}, body, previous.position, world.get<Health>(entity),
                 world.get<Hull>(entity), world.get<AssemblyMass>(entity), world.get<AssemblyResources>(entity).totals.fuel,
                 {world, entity}, warp ? warp->state : WarpState::Idle, control.docking_assist,
-                {world, equipment.engines}, equipment.engine_work
+                {world, equipment.engines}, equipment.engine_work, equipment.assisted_throttle
             };
             update_spacecraft(ship, time_step, controls);
         }
@@ -128,7 +129,11 @@ void Simulation::update_spacecraft(
             const auto force = limited(assist->second.first * ship.body.mass, thrust);
             const auto requested = flow * (force.length() / thrust) * time_step;
             burned = std::min(requested, std::max(0.0, ship.fuel_mass - assist->second.second));
-            if (requested > 0.0) ship.body.apply_force(force * (burned / requested));
+            if (requested > 0.0) {
+                const auto applied = force * (burned / requested);
+                ship.body.apply_force(applied);
+                ship.assisted_throttle = applied / thrust;
+            }
         }
     }
 
@@ -183,6 +188,7 @@ void Simulation::configure_engine_controls(
             && controls.retro_engine
             && engine.reverse_capable;
         engine.active = controlled && (engine.reversing || forward_command);
+        if (!engine.active) engine.actual_thrust = 0.0;
         ship.engine_work |= engine.active;
 
         if (engine.maximum_gimbal <= 0.0) {

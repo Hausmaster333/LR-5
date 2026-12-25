@@ -1,3 +1,4 @@
+#include "sim/flight/targeting.hpp"
 #include "sim/simulation.hpp"
 
 #include <algorithm>
@@ -57,15 +58,15 @@ static std::optional<double> intercept_time(
 }
 
 // Вычисляет прицел одной башни с учётом точки крепления.
-void Simulation::update_turret(double time_step, const WeaponPlatform& ship, const AsteroidRead* target,
+void Simulation::update_turret(double time_step, const WeaponPlatform& ship, const Kinematics* target,
     GunTurret& turret) const {
     turret.has_firing_solution = false;
 
     if (target) {
         const auto turret_point = ship.world_point(turret.local_position);
         const sim::Vec2 turret_velocity = point_velocity(ship.body, turret_point);
-        const sim::Vec2 relative_position = target->body.position - turret_point;
-        const sim::Vec2 relative_velocity = target->body.velocity - turret_velocity;
+        const sim::Vec2 relative_position = target->position - turret_point;
+        const sim::Vec2 relative_velocity = target->velocity - turret_velocity;
         const std::optional<double> flight_time = intercept_time(
             relative_position,
             relative_velocity,
@@ -99,11 +100,10 @@ void Simulation::update_turret(double time_step, const WeaponPlatform& ship, con
 }
 
 void Simulation::update_turrets(double time_step, WeaponPlatform& ship) {
-    const AsteroidRead* target = ship.selected_target ? find_asteroid(*ship.selected_target) : nullptr;
-    if (target && target->current_system_id != ship.current_system_id) target = nullptr;
+    const auto target = track_target(world_entities(), ship.id, ship.current_system_id, ship.selected_target);
     for (auto turret : ship.turrets) {
         auto aim = static_cast<GunTurret>(turret);
-        update_turret(time_step, ship, target, aim);
+        update_turret(time_step, ship, target ? &target->motion : nullptr, aim);
         turret.apply_aim(aim);
     }
 }
@@ -197,19 +197,14 @@ double Simulation::guidance_throttle(
     }
 
     // Потерянная или далекая цель повторно не захватывается
-    const AsteroidRead* target = missile.target
-        ? find_asteroid(*missile.target)
-        : nullptr;
-
-    if (!target
-        || target->current_system_id != missile.current_system_id
-        || !missile.can_track(target->body.position)) {
+    const auto target = track_target(world_entities(), missile.owner_ship_id, missile.current_system_id, missile.target);
+    if (!target || !missile.can_track(target->motion.position)) {
         missile.target.reset();
         missile.guidance_state = GuidanceState::Lost;
         return 0.0;
     }
 
-    const sim::Vec2 relative_position = target->body.position - missile.body.position;
+    const sim::Vec2 relative_position = target->motion.position - missile.body.position;
     const double distance = relative_position.length();
 
     if (distance <= 1e-6) {
@@ -217,7 +212,7 @@ double Simulation::guidance_throttle(
     }
 
     // Оцениваем оставшееся время до встречи
-    const sim::Vec2 relative_velocity = target->body.velocity - missile.body.velocity;
+    const sim::Vec2 relative_velocity = target->motion.velocity - missile.body.velocity;
     const double closing_speed = std::max(
         0.0,
         -dot(relative_velocity, relative_position / distance)
@@ -237,10 +232,10 @@ double Simulation::guidance_throttle(
     const sim::Vec2 intercept_acceleration = 2.0 * (
         relative_position + relative_velocity * time_to_go
     ) / (time_to_go * time_to_go);
-    const sim::Vec2 target_acceleration = target->motion == AsteroidMotion::Gravitating
+    const sim::Vec2 target_acceleration = target->gravitating
         ? gravity_acceleration_for_system_at_time(
-            target->current_system_id,
-            target->body.position,
+            missile.current_system_id,
+            target->motion.position,
             clock.time()
         )
         : sim::Vec2{};
@@ -391,15 +386,12 @@ FireResult Simulation::fire_missile(WeaponPlatform& ship, MissileType type) {
             return {false, {}, {}, "Нет самонаводящихся ракет"};
         }
 
-        const AsteroidRead* target = ship.selected_target
-            ? find_asteroid(*ship.selected_target)
-            : nullptr;
-
-        if (!target || target->current_system_id != ship.current_system_id) {
+        const auto target = track_target(world_entities(), ship.id, ship.current_system_id, ship.selected_target);
+        if (!target) {
             return {false, {}, {}, "Сначала выберите цель"};
         }
 
-        if ((target->body.position - ship.body.position).length()
+        if ((target->motion.position - ship.body.position).length()
             > ship.target_acquisition_range) {
             return {false, {}, {}, "Цель вне дальности запуска"};
         }
@@ -436,13 +428,8 @@ FireResult Simulation::fire_railgun(WeaponPlatform& ship) {
         return {false, {}, {}, "Нет снарядов"};
     }
 
-    const AsteroidRead* target = ship.selected_target
-        ? find_asteroid(*ship.selected_target)
-        : nullptr;
-
-    if (!target
-        || target->current_system_id != ship.current_system_id
-        || ship.turrets.empty()) {
+    const auto target = track_target(world_entities(), ship.id, ship.current_system_id, ship.selected_target);
+    if (!target || ship.turrets.empty()) {
         return {false, {}, {}, "Нет выбранной цели"};
     }
 
@@ -452,7 +439,7 @@ FireResult Simulation::fire_railgun(WeaponPlatform& ship) {
     for (std::size_t offset = 0; offset < ship.turrets.size(); ++offset) {
         const std::size_t index = (ship.controls.next_turret + offset) % ship.turrets.size();
         auto turret = static_cast<GunTurret>(ship.turrets[index]);
-        update_turret(0.0, ship, target, turret);
+        update_turret(0.0, ship, &target->motion, turret);
         if (turret.has_firing_solution && turret.reload_timer <= 0.0 &&
             turret.aim_error <= 2.0 * constants::pi / 180.0) {
             selected_index = index;
@@ -469,7 +456,7 @@ FireResult Simulation::fire_railgun(WeaponPlatform& ship) {
     // Выпускаем снаряд вдоль фактического направления башни
     const double world_angle = ship.body.angle + selected_turret->local_angle;
     const sim::Vec2 direction = sim::rotated({1.0, 0.0}, world_angle);
-    const auto position = ship.world_point(selected_turret->local_position) + direction * 12.0;
+    const auto position = ship.world_point(selected_turret->local_position) + direction * selected_turret->muzzle_offset;
     const RigidBody2D before = ship.body;
     const auto id = spawn_model(ModelPlacement{*ship.weapon_models.railgun_series, 0, ship.current_system_id,
         position, point_velocity(before, position) + direction * ship.weapon_models.railgun.muzzle_velocity,

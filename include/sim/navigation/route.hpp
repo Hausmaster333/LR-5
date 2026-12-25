@@ -23,6 +23,8 @@ struct Expedition {
     std::uint32_t destination;
     Vec2 exit;
     worldgen::FreeWarpProfile profile;
+    // Относительная точка выхода следует за выбранным телом или маяком.
+    std::optional<std::uint32_t> anchor{};
 };
 
 struct Route {

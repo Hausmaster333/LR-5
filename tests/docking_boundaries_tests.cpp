@@ -27,7 +27,7 @@ sim::WorldDefinition profile(bool occupied = false, bool powered = true, bool im
         vessel.emplace<sim::CollisionShape>(geometry);
     }
     const auto model = catalog->publish(std::move(vessel));
-    const auto depot = model_fixture::station(*catalog, sim::constants::station_shield_radius, !impact, geometry);
+    const auto depot = model_fixture::station(*catalog, 1800.0, !impact, geometry);
     d.active_ship = 10;
     d.models.push_back({model, 10, 2, {}, {}, 0, 0, {}});
     d.models.push_back(model_fixture::orbit(depot, 12, {1e7, 0}));
@@ -64,7 +64,27 @@ void check_off_center_contact() {
         "equal contact arms transfer equal and opposite angular impulses");
 }
 
+static void check_orbit_models() {
+    auto scene = profile();
+    auto catalog = scene.catalog->snapshot();
+    auto variant = catalog->clone(scene.models[1].model, "Efficient depot");
+    variant.replace<sim::OrbitControlDefinition>(sim::OrbitControlDefinition{0, .005, 5e-6, 6000});
+    scene.models[2].model = catalog->publish(std::move(variant));
+    scene.catalog = catalog;
+    scene.models[0].position = {2e7, 0};
+    scene.models[1].angle = scene.models[2].angle = .5;
+    sim::Simulation world(std::move(scene));
+    world.step(sim::constants::fixed_time_step, {});
+    const auto& a = world.find_station(12)->telemetry;
+    const auto& b = world.find_station(14)->telemetry;
+    check(a.attitude_control_mass_flow > 0 && a.attitude_control_torque == b.attitude_control_torque,
+          "both stations should correct the same angular error");
+    check(std::abs(a.attitude_control_mass_flow - 2 * b.attitude_control_mass_flow) < 1e-8,
+          "specific impulse is local to the station model");
+}
+
 int main() {
+    check_orbit_models();
     check_off_center_contact();
     struct Case { const char* name; double d,v,a,w; bool direct,assisted; };
     for (const auto& test : {

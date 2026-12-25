@@ -1,0 +1,10 @@
+60 s, mined=768 stock=472 consumed=0 surveyed=23 delivered=11 rejected=0 active=37 cargo=296 lost=0 elapsed=2.03369
+120 s, mined=856 stock=680 consumed=88 surveyed=51 delivered=48 rejected=0 active=11 cargo=88 lost=0 elapsed=4.30289
+180 s, mined=1152 stock=584 consumed=384 surveyed=77 delivered=73 rejected=0 active=23 cargo=184 lost=0 elapsed=7.33492
+240 s, mined=1352 stock=640 consumed=584 surveyed=107 delivered=105 rejected=0 active=16 cargo=128 lost=0 elapsed=11.0755
+300 s, mined=1608 stock=600 consumed=840 surveyed=135 delivered=132 rejected=0 active=21 cargo=168 lost=0 elapsed=15.1211
+360 s, mined=1824 stock=600 consumed=1056 surveyed=161 delivered=159 rejected=0 active=21 cargo=168 lost=0 elapsed=19.5806
+420 s, mined=2040 stock=536 consumed=1272 surveyed=185 delivered=178 rejected=0 active=29 cargo=232 lost=0 elapsed=24.4937
+480 s, mined=2192 stock=640 consumed=1424 surveyed=211 delivered=210 rejected=0 active=16 cargo=128 lost=0 elapsed=29.4291
+540 s, mined=2448 stock=552 consumed=1680 surveyed=235 delivered=231 rejected=0 active=27 cargo=216 lost=0 elapsed=34.706
+600 s, mined=2616 stock=592 consumed=1848 surveyed=262 delivered=257 rejected=0 active=22 cargo=176 lost=0 elapsed=40.3665

@@ -24,7 +24,10 @@ enum class ActionKind {
     Deliver,
     Survey,
     Approach,
-    Arrive
+    Arrive,
+    RequestSupply,
+    CommissionMining,
+    OfferCargo
 };
 
 struct NavigationStep {

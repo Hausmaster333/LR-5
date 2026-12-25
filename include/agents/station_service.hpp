@@ -58,6 +58,10 @@ class StationService {
         }
 
     public:
+        std::uint64_t remaining(ServiceKind kind) const noexcept {
+            return kind == ServiceKind::Refuel ? fuel : repairs;
+        }
+
         bool service_available(ServiceKind kind) const noexcept {
             return kind == ServiceKind::Refuel ? fuel_enabled && fuel > 0 : repair_enabled && repairs > 0;
         }
@@ -170,6 +174,16 @@ class StationService {
             ticket.result = {ServiceStatus::Completed, amount};
             dock.reset();
             return amount;
+        }
+
+        // Клиент подтвердил терминальный результат. Активную бронь удалять нельзя.
+        bool acknowledge(std::uint64_t id) {
+            const auto found = tickets.find(id);
+            if (found == tickets.end() || found->second.result.status == ServiceStatus::Queued ||
+                found->second.result.status == ServiceStatus::Reserved) return false;
+            if (found->second.result.status == ServiceStatus::Cancelled) std::erase(queue, id);
+            tickets.erase(found);
+            return true;
         }
 
         std::optional<ServiceResult> result(std::uint64_t id) const {

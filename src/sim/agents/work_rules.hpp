@@ -25,10 +25,51 @@ inline constexpr std::uint64_t status_period = 120U;
 inline constexpr std::uint64_t status_lifetime = 3U * status_period;
 inline constexpr double reserve_fuel = 30.0;
 
-inline bool needs_maintenance(double fuel, double integrity, double maximum) noexcept {
-    return fuel < 2.0 * reserve_fuel || integrity < maximum * 0.5;
+inline double minimum_fuel(const FlightRead& ship) noexcept {
+    return std::min(reserve_fuel, ship.maximum_fuel_mass * .5);
 }
 
+inline constexpr double harbor_speed = 90.;
+
+// Оценка по той же тяге и расходу, что использует физика. Текущая масса даёт
+// запас по сравнению с уменьшающейся при разгоне массой.
+inline double maneuver_fuel(const SpacecraftRead& ship, double delta_v) noexcept {
+    double thrust = 0;
+    double flow = 0;
+    for (auto engine : ship.engines) {
+        thrust += engine.maximum_thrust;
+        flow += engine.mass_flow_at_full_thrust();
+    }
+    return thrust > 0 ? ship.body.mass * delta_v * flow / thrust : 0.;
+}
+
+inline double service_reserve(const SpacecraftRead& ship) noexcept {
+    // Вне дока закладываем разгон, торможение и манёвр у причала.
+    return std::min(ship.maximum_fuel_mass * .5,
+        minimum_fuel(ship) + maneuver_fuel(ship, 3 * harbor_speed));
+}
+
+struct NeedAssessment {
+    CrewNeed kind{};
+    bool mandatory{};
+};
+
+// Оцениваем остаток независимо от профессии. При равной срочности спасаем корпус.
+inline NeedAssessment assess_needs(const SpacecraftRead& ship, bool service_pending = false) noexcept {
+    const bool tank = ship.maximum_fuel_mass > 0;
+    if (ship.hit_points < ship.maximum_hit_points * .2) return {CrewNeed::Repair, true};
+    // Сам захват причалом не удовлетворяет потребность. Сохраняем порог
+    // захода, пока заявка не исполнена или не снята.
+    const auto reserve = ship.docked() && !service_pending ? minimum_fuel(ship) : service_reserve(ship);
+    if (tank && ship.fuel_mass < reserve)
+        return {CrewNeed::Fuel, true};
+    if (ship.hit_points < ship.maximum_hit_points * .5) return {CrewNeed::Repair, false};
+    if (tank && ship.fuel_mass < std::min(2 * reserve, ship.maximum_fuel_mass * .75))
+        return {CrewNeed::Fuel, false};
+    // Отсутствие заряда исключает переходы, но не запрещает местную работу.
+    if (ship.energy && ship.warp_energy_j <= 0) return {CrewNeed::WarpEnergy, false};
+    return {};
+}
 
 inline std::uint64_t whole(double value) {
     constexpr auto safe_maximum = static_cast<double>(std::numeric_limits<std::uint64_t>::max()) / 2.0;

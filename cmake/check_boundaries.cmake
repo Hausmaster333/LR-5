@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.20)
+
+file(GLOB_RECURSE sources RELATIVE "${PROJECT_ROOT}"
+    "${PROJECT_ROOT}/src/*.cpp" "${PROJECT_ROOT}/include/*.hpp" "${PROJECT_ROOT}/include/*.tpp")
+foreach(path IN LISTS sources)
+    file(READ "${PROJECT_ROOT}/${path}" code)
+    if(code MATCHES "(SpacecraftClass|heavy_sprite|lr5_|make_lr5|scenarios/lr5|presentation_profile|app/game_session|NEXUS_BUILD_SCENARIOS)")
+        message(FATAL_ERROR "${path} depends on a retired profile")
+    endif()
+    if(code MATCHES "#[ \t]*include[ \t]*[<\"]([^>\"]*/)?(tests|support)/")
+        message(FATAL_ERROR "${path} includes a test fixture")
+    endif()
+    if(path MATCHES "^(src|include)/sim/" AND code MATCHES "#[ \t]*include[ \t]*[<\"]([^>\"]*/)?(scenarios|app|SFML)/")
+        message(FATAL_ERROR "${path} depends on content or presentation")
+    endif()
+endforeach()

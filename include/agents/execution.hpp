@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -48,12 +49,13 @@ class PlanExecution {
             return state;
         }
 
-        // Не копируем маршруты при отображении плана выбранного агента.
-        std::optional<ActionKind> remaining_action(std::size_t offset) const noexcept {
-            if ((state != PlanProgress::Ready && state != PlanProgress::AwaitingResult) ||
-                (replan_at_boundary && offset) || offset >= path.size() - next_index) return {};
-            return path[next_index + offset].kind;
+        // При отложенном перепланировании известны только пройденные шаги и текущий.
+        std::span<const PlannedAction> steps() const noexcept {
+            if (state == PlanProgress::Replan) return {};
+            return {path.data(), replan_at_boundary ? next_index + 1 : path.size()};
         }
+
+        std::size_t cursor() const noexcept { return next_index; }
 
         bool replan_requested() const noexcept {
             return replan_at_boundary;

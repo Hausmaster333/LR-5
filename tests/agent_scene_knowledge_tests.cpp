@@ -1,7 +1,7 @@
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include <iostream>
-#include <scenarios/strategy.hpp>
+#include <support/strategy.hpp>
 #include <stdexcept>
 
 namespace sim {
@@ -25,11 +25,11 @@ void require(bool condition, const char *message) {
 int main() {
     for (int i = 0; i < 3; ++i) {
         bool remote = i != 0;
-        auto restricted = scenarios::make_lr5_simulation(871);
+        auto restricted = fixtures::network_simulation(871);
         sim::AgentSimulation controller(restricted);
-        const auto &beacons = scenarios::require_lr5_solar_system(restricted).navigation_beacons;
-        const auto origin = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-        const auto end = std::ranges::find(beacons, "Mars: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        const auto &beacons = fixtures::require_home_system(restricted).navigation_beacons;
+        const auto origin = std::ranges::find(beacons, "Source: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        const auto end = std::ranges::find(beacons, "Via: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
         require(origin != beacons.end() && end != beacons.end(), "station fixture points");
         const auto npc = restricted.spacecrafts().at(1).id;
         auto *carrier = sim::WorldGeometryFixture::find_ship_for_setup(restricted, npc);

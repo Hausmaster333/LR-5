@@ -49,7 +49,7 @@ void Application::update_effects(double dt) {
                 spawn_burst(event, 38, sf::Color(175, 225, 255, 230),
                            80.0, 1.1, 3.0);
                 if (event.entity_id == simulation_state.active_spacecraft_id_value()) {
-                    show_status("Корабль уничтожен. Tab — другой корабль, R — перезапуск");
+                    show_status("Корабль уничтожен. Tab — наблюдение");
                 }
                 break;
             case sim::SimulationEventType::CelestialImpact:

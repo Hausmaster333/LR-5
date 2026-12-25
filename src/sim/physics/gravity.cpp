@@ -38,15 +38,6 @@ sim::Vec2 Simulation::predicted_position(
         + (gravity_before + constant_acceleration) * (0.5 * time_step * time_step);
 }
 
-// Возвращает расход топлива ракеты
-double Missile::mass_flow_at_full_thrust() const {
-    if (specific_impulse <= 0.0) {
-        return 0.0;
-    }
-
-    return maximum_thrust / (specific_impulse * constants::standard_gravity);
-}
-
 namespace {
 
 // Для центра пары берём невозмущённую орбиту. Вызов физической выборки
@@ -131,7 +122,6 @@ sim::Vec2 Simulation::gravity_acceleration_from_body_at_time(
     const CelestialRead* body = find_celestial_body(*system, body_id);
 
     if (!body
-        || body->type == CelestialBodyType::AsteroidBelt
         || body->mass <= 0.0) {
         return {};
     }
@@ -190,7 +180,7 @@ sim::Vec2 Simulation::gravity_acceleration_for_system_at_time(
     for (const CelestialRead& body : system->celestial_bodies) {
         const auto body_position = positions ? (*positions)[index] : body.body.position;
         ++index;
-        if (body.type == CelestialBodyType::AsteroidBelt || body.mass <= 0.0 ||
+        if (body.mass <= 0.0 ||
             disabled_gravity_sources.contains(body.id)) continue;
 
         acceleration += GravityFrame::contribution(body_position - position,
@@ -215,7 +205,7 @@ const CelestialRead* Simulation::dominant_celestial_body_at(
     double maximum_acceleration = 0.0;
 
     for (const CelestialRead& body : system->celestial_bodies) {
-        if (body.type == CelestialBodyType::AsteroidBelt || body.mass <= 0.0) {
+        if (body.mass <= 0.0) {
             continue;
         }
 
@@ -248,8 +238,8 @@ const CelestialRead* Simulation::dominant_celestial_body_at(
     return dominant;
 }
 
-Vec2 Simulation::gravity_acceleration_at(const Vec2& position) const {
-    return gravity_acceleration_for_system_at_time(active_star_system_id, position, clock.time());
+Vec2 Simulation::gravity_acceleration_at(std::uint32_t system_id, const Vec2& position) const {
+    return gravity_acceleration_for_system_at_time(system_id, position, clock.time());
 }
 
 std::optional<Vec2> Simulation::gravity_contribution_at(std::uint32_t system, std::uint32_t source,
@@ -301,10 +291,6 @@ sim::Vec2 Simulation::circular_orbit_velocity_for_system_at(
 }
 
 // Возвращает скорость круговой орбиты
-sim::Vec2 Simulation::circular_orbit_velocity_at(const sim::Vec2& position) const {
-    return circular_orbit_velocity_for_system_at(active_star_system_id, position);
-}
-
 sim::Vec2 Simulation::circular_orbit_velocity_at(
     std::uint32_t system_id,
     const sim::Vec2& position
@@ -385,8 +371,8 @@ OrbitalElements Simulation::orbital_elements_relative_to(
 }
 
 // Вычисляет элементы орбиты в активной системе
-OrbitalElements Simulation::orbital_elements(const RigidBody2D& body) const {
-    return orbital_elements_for_system(body, active_star_system_id);
+OrbitalElements Simulation::orbital_elements(std::uint32_t system_id, const RigidBody2D& body) const {
+    return orbital_elements_for_system(body, system_id);
 }
 
 // Обновляет движение астероидов

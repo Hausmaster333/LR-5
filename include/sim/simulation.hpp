@@ -79,22 +79,21 @@ class Simulation : private WorldState {
         }
 
         void clear_target();
-        bool toggle_gravity_source(std::uint32_t body_id);
+        bool toggle_gravity_source(std::uint32_t system_id, std::uint32_t body_id);
         bool toggle_stationkeeping(std::uint32_t station_id);
         void cycle_active_spacecraft();
 
         // Вычисляет гравитационное ускорение в точке в текущее время
-        Vec2 gravity_acceleration_at(const Vec2& position) const;
+        Vec2 gravity_acceleration_at(std::uint32_t system_id, const Vec2& position) const;
         std::optional<Vec2> gravity_contribution_at(std::uint32_t system, std::uint32_t source,
             const Vec2& position) const;
 
         // Возвращает вектор локальной круговой орбитальной скорости
-        Vec2 circular_orbit_velocity_at(const Vec2& position) const;
         Vec2 circular_orbit_velocity_at(
             std::uint32_t system_id,
             const Vec2& position
         ) const;
-        OrbitalElements orbital_elements(const RigidBody2D& body) const;
+        OrbitalElements orbital_elements(std::uint32_t system_id, const RigidBody2D& body) const;
 
         const auto& spacecrafts() const { return spacecraft_list; }
 
@@ -143,14 +142,19 @@ class Simulation : private WorldState {
         double selected_target_distance() const; // Возвращает расстояние до выбранной цели, м
         bool selected_target_in_range() const;
 
+        // Актуализирует все орбиты. Для карты используйте atlas и map_system.
         const WorldUniverse& universe() const;
         // География без пробуждения орбит. Для положения тел нужен find_star_system.
         const auto& atlas() const noexcept { return universe_state.galaxies; }
+        const WorldSystem* map_system(std::uint32_t system_id) const;
+        const WorldSystem* map_system_for_beacon(std::uint32_t beacon_id) const;
+        // Имя и доступность маяка. Для актуального положения нужен find_beacon.
+        const BeaconRead* map_beacon(std::uint32_t beacon_id) const;
         const WorldGalaxy* map_galaxy_for_system(std::uint32_t system_id) const;
         const WorldGalaxy* map_galaxy_for_beacon(std::uint32_t beacon_id) const;
         std::size_t deferred_system_count() const noexcept { return orbits.pending(); }
         WarpCommandResult start_expedition(std::uint32_t ship, std::uint32_t destination,
-            Vec2 exit, worldgen::FreeWarpProfile profile);
+            Vec2 exit, worldgen::FreeWarpProfile profile, std::optional<std::uint32_t> anchor = {});
         std::vector<std::uint32_t> nearby_systems(std::uint32_t source, double range_ly) const;
         const WorldSystem& active_star_system() const;
         std::uint32_t active_star_system_id_value() const { return active_star_system_id; }
@@ -167,7 +171,14 @@ class Simulation : private WorldState {
         NavigationView live_navigation_for_ship(std::uint32_t ship) const &;
         NavigationView live_navigation_for_ship(std::uint32_t ship) const && = delete;
         bool set_gate_integrity(std::uint32_t gate, double integrity);
-        bool passage_open(const RouteEdge& edge) const;
+        bool passage_open(const RouteEdge& edge, std::uint32_t ship = 0) const;
+        std::uint32_t add_storm(const WarpStorm& storm);
+        bool remove_storm(std::uint32_t id);
+        void automatic_storms(bool enabled);
+        const auto& storms() const { return storm_ids; }
+        const WarpStorm* storm_by_id(std::uint32_t id) const;
+        WarpWeather warp_weather(const RouteEdge& edge, std::uint32_t ship = 0) const;
+        WarpWeather regional_weather(std::uint32_t from, std::uint32_t to, std::uint32_t ship = 0) const;
         bool set_warp_conditions(graph::EdgeId id, WarpConditions conditions);
         bool set_warp_edge_status(graph::EdgeId id, bool open, bool allowed);
         bool cancel_warp_route();
@@ -176,8 +187,6 @@ class Simulation : private WorldState {
         const BeaconRead* find_beacon(std::uint32_t beacon_id) const;
         const WorldSystem* find_star_system(std::uint32_t system_id) const;
         const WorldSystem* find_star_system_for_beacon(std::uint32_t beacon_id) const;
-        const WorldGalaxy* find_galaxy_for_system(std::uint32_t system_id) const;
-        const WorldGalaxy* find_galaxy_for_beacon(std::uint32_t beacon_id) const;
         const BeaconRead* find_nearest_beacon(const Vec2& position, double radius) const;
         RoutePreviewResult preview_warp_routes_to_beacon(
             std::uint32_t target_beacon_id,
@@ -222,6 +231,16 @@ class Simulation : private WorldState {
         friend struct ::SimulationTravelTestAccess;
         friend struct AgentRouteTestAccess;
         friend struct WorldGeometryFixture;
+        friend class Frontier;
+        void require_independent_clock() const;
+        void advance_physics(double time_step, const ControlState& controls);
+
+        struct LocalParticipant {
+            std::uint32_t system;
+            const SpacecraftRead* ship{};
+        };
+        std::vector<LocalParticipant> local_participants() const;
+
         friend class AgentSimulation;
         friend class WorldAgentStore;
 
@@ -282,8 +301,10 @@ class Simulation : private WorldState {
 
         void update_universe();
         void defer_empty_systems();
-        const WorldGalaxy* beacon_galaxy(std::uint32_t beacon) const;
         void update_warp_drives(SimTick target_tick);
+        void update_storms();
+        WarpWeather assess_weather(const RouteEdge* edge, std::uint32_t from, std::uint32_t to,
+                                   std::uint32_t ship) const;
         struct PendingWarp {
             const FlightRead* ship;
             WarpExecution* execution;
@@ -321,7 +342,7 @@ class Simulation : private WorldState {
         void update_active_telemetry(Maneuver& ship, const Vec2& gravity_before);
         void update_turret_timers(WeaponPlatform& ship, double time_step);
         void update_turrets(double time_step, WeaponPlatform& ship);
-        void update_turret(double time_step, const WeaponPlatform& ship, const AsteroidRead* target,
+        void update_turret(double time_step, const WeaponPlatform& ship, const Kinematics* target,
             GunTurret& turret) const;
         void update_missiles(double time_step);
         void update_missile(MissileWrite& missile, double time_step);
@@ -372,12 +393,8 @@ class Simulation : private WorldState {
         FireResult fire_missile(WeaponPlatform& ship, MissileType type);
         FireResult fire_railgun(WeaponPlatform& ship);
 
-        bool target_exists(std::uint32_t id) const;
-
         const AsteroidRead* find_asteroid(std::uint32_t id) const;
 
-        DockClass required_dock_class(const FlightRead& ship) const;
-        bool fits_port(const FlightRead& ship, const DockingPort& port) const;
         DockingSolution docking_solution_for(const FlightRead& ship,
             std::optional<std::uint32_t> station_id = {}) const;
 
@@ -415,12 +432,20 @@ class Simulation : private WorldState {
         std::optional<worldgen::FreeWarpLeg> free_warp_quote(
             const FlightRead& ship, std::uint32_t from, std::uint32_t to, worldgen::FreeWarpProfile profile,
             std::optional<travel::Resources> available = {}) const;
-        double adjusted_risk(std::uint32_t ship, const RouteEdge& edge, double integrity) const;
+        struct PassageState {
+            WarpWeather weather;
+            double integrity;
+            bool available;
+            bool open() const { return available && integrity > 0 && !weather.blocked; }
+        };
+        PassageState passage_state(const RouteEdge& edge, std::uint32_t ship) const;
+        double adjusted_risk(std::uint32_t ship, const RouteEdge& edge, const PassageState& state) const;
         bool route_beacons_available(const RouteEdge& edge) const;
         void validate_world() const;
         struct WarpAdmission {
             WarpIssue issue{WarpIssue::None};
             std::optional<travel::Quote> quote;
+            double storm{};
         };
         WarpAdmission check_warp_admission(const FlightRead& ship, const Route& route, std::size_t leg,
             bool departure_only = false) const;

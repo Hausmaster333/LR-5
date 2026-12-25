@@ -2,6 +2,8 @@
 
 #include "sim/physics/vec2.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 
@@ -19,6 +21,23 @@ struct CameraController {
     std::uint32_t viewed_system_id{0};
     std::optional<std::uint32_t> followed_missile;
     std::optional<std::uint32_t> followed_station;
+
+    static constexpr double minimum_zoom = 5.0e-11;
+    static constexpr double maximum_zoom = 60.0;
+    double zoom{1.0};
+    double zoom_remaining{};
+
+    void request_zoom(double impulse) {
+        if (impulse * zoom_remaining < 0) zoom_remaining = 0;
+        zoom_remaining = std::clamp(zoom_remaining + impulse, -8.0, 8.0);
+    }
+
+    double consume_zoom(double dt) {
+        const double step = std::abs(zoom_remaining) < 0.001 ? zoom_remaining
+            : zoom_remaining * -std::expm1(-14.0 * std::clamp(dt, 0.0, 0.05));
+        zoom_remaining -= step;
+        return std::exp(step);
+    }
 
     void follow_ship(
         std::uint32_t system_id,

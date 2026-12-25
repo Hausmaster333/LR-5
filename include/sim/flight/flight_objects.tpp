@@ -22,6 +22,9 @@ void WarpView<ReadOnly>::operator=(WarpDrive value) requires (!ReadOnly) {
     target.transit_duration = value.transit_duration;
     target.route = std::move(value.route);
     target.current_route_index = value.current_route_index;
+    target.entry_storm = 0;
+    target.delay_ticks = 0;
+    target.exit_offset = {};
 }
 
 template <bool ReadOnly>

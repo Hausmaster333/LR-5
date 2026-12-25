@@ -1,0 +1,427 @@
+path,bytes,lines,stage,review_group,first_matches,sha256
+.agents/AGENTS.md,4532,40,8,check-doc,lr5@1,3d8e2dcbf874325daee3a060e81b718ccec7c7d7381d97da8541c795f4cf7185
+.agents/search_task.md,15326,70,8,check-doc,lr5@3,21e942037c64a17fb976033e4f43ddfc8efc184cd666039cf1a733a9f9af279c
+.gitattributes,157,4,0,repository,,96ac44d9a6d855b43d3cdf4fa542cc7bc98bf2511cd8954011b0a72e8f8ab7a7
+.github/workflows/ubuntu-build.yml,1784,50,1/5/7,build-ci,scenarios@47,b13bc4ff6a08a3823e2094ed3285008ff13f68b4d711cab492392abd058b7783
+.gitignore,525,27,0,repository,,c13b7723fa72a82583b3a851ff536d2194563fdda553585456eb1482947a4167
+AGENTS.md,186,3,8,check-doc,lr5@1,e4f6b31e49afcc8412c8692a8581c2431b1735a99d50cfdf25f241ad32e17cda
+assets/andromeda_bastion.png,1894252,,7,packaging,,571bf3e78d362f697d65c5dfa404bb916b6a3b53e46f367f641965e59a5a7423
+assets/andromeda_bastion_prompt.txt,1520,10,7,packaging,names@4,7c8b9889290f1812ad1d8ff4e305681581f52ab550d9f7a96e9a0e82c0d06041
+assets/GolosText-OFL.txt,4486,93,7,packaging,,c297dc35f0589d211d1c5ca02e0c0309a8dff1b433a606a0e281593b172e2fa1
+assets/GolosText.ttf,180364,,7,packaging,,7beaf350d662e9304e61f0781d90ff340ed013c04b2e56607a160db444be2a4c
+assets/heavy_battleship.png,1547056,,7,packaging,,3ee69f40ddaad3cf83c347f72b153622d8b6cfef322e9462098b1e25cc682c33
+assets/heavy_battleship_prompt.txt,1416,6,7,packaging,names@4,42fb408f1f142d6053143179067dd39c406bcfcabc55c0fad5eb4f4716eddcfc
+assets/heavy_cruiser.png,1932557,,7,packaging,,d3691487336f823630e684bd6d2fe27e8a1a2d91017eba29c71074a29099ee93
+assets/heavy_cruiser_prompt.txt,1249,11,7,packaging,style@5,816410d6d660d209afb12524486d622e5baec4ca0e44e6dc033c0138fa2b1e53
+assets/heavy_homing_missile.png,562710,,7,packaging,,cc2ac7abc7e3f011ce52b61de3308fc5d6bd4511dccfb397e3c9425e8f4dc90d
+assets/heavy_homing_missile_prompt.txt,975,6,7,packaging,names@4,624d19dc5ea6f5612c2e8c4fc516cd28f1445264b60d17b0a4d2d9968808702e
+assets/heavy_standard_missile.png,586832,,7,packaging,,c4a177f80c6e5e35e6ee4871e697e9251b52023ba9993c95c03c72b7780a9795
+assets/heavy_standard_missile_prompt.txt,886,6,7,packaging,names@4,d3bcabc12345e25a69388cfe41c6e393c50a7e904c4a5dbdda40e4ae10901c71
+assets/homing_missile.png,341915,,7,packaging,,adb6a2668e05c902bd3e4f9c7954494a060ad15a8f7648f0b3185553afce02dd
+assets/homing_missile_prompt.txt,1897,22,7,packaging,names@4,92579b4bad463f55593c16fe99ea73113abe7268f971dfc6a04c458f4e459513
+assets/README.md,1657,18,7,packaging,names@7,94a32e1163872d5273bf4f22f2e8720aefd741790f42c6e3f1f052cd6892d2aa
+assets/ship.png,1411885,,7,packaging,,0bb7211035190f27f496078fb2b803ad52587e7f44f01a22518eac43135bcea4
+assets/ship_prompt.txt,1930,22,7,packaging,names@4,573bea575f08808d2238140e7a534e8981fe699018f12418e31051395496c5ef
+assets/standard_missile.png,375101,,7,packaging,,e147a3aabeeced61be1af035115fa8b2ec0f6faab036332660b2a0c0d09d4de6
+assets/standard_missile_prompt.txt,2017,22,7,packaging,names@4,5383f8f2238cf27815a9c922092dd187bd1d61f5e4a7e823fd5b7c3b985021bb
+assets/station.png,1996552,,7,packaging,,02aafb46907c801ab18f332d228be52f9f6c968b3376e1e7c7acfc04556c3c63
+assets/station_prompt.txt,1915,15,7,packaging,names@5,6c7daa5d3108abe9186dbe4e47ef42a71e03bfaa7ad54a18e6653d7e828ac83e
+assets/trappist_research_station.png,1368643,,7,packaging,,7be593675d06edc6e22086737ad7d63de79038b97cc3e330b8ae0b59fb97a2f8
+assets/trappist_research_station_prompt.txt,1518,10,7,packaging,names@4,9ea5346410397043fc468e50d883c17fbd84a082a82bde9cc95d406e39074122
+benchmarks/autonomy_benchmark.cpp,1852,35,1,relink,scenarios@1,d1b8bca34a23ed10573751be8b5744e496fd2ea27cc7101a3eb0bac7a7dd181b
+benchmarks/ecs_benchmark.cpp,4495,143,0,keep-benchmark,,cec54cac58e966035be794aded6cf4b798334f33a4a00a2c59a5c6f86962554d
+benchmarks/frontier_benchmark.cpp,12711,262,3,explicit-start,setup@132,0f6ae33dd29f5085d8a154e43135729251652dfc023e92ea272624c9e1c15dae
+benchmarks/hierarchical_navigation_benchmark.cpp,8077,179,0,keep-benchmark,,cae81a98ac7dcdf976f1234f16d42af113d4ff5d7d3813dbdc34fa03d3e47ec1
+benchmarks/mixed_world_benchmark.cpp,10628,198,2,migrate-load,lr5@1 setup@53 scenarios@1,9afb9644f8a13fcd385aebc373d152d36f8024bc3ece4214b52bdb1829674a90
+benchmarks/navigation_adapter_benchmark.cpp,10612,210,2,migrate-load,lr5@1 scenarios@1,a00190f0617d2ae15bac725a880285e95f0a32257160ee5bedd6e38f148430d3
+benchmarks/populated_world_benchmark.cpp,4879,108,2,migrate-load,lr5@1 scenarios@1,3d5f0560895a322c64af6111c7d8ef271f9a934c021f9a6d5b2d66ceb3c15719
+benchmarks/search_lab.cpp,10978,207,0,keep-benchmark,,dcd25718cbf2f1dabf7b3785db75e86d73dbcd1c04fc18de61389ecf04db85c3
+benchmarks/search_queue_probe.cpp,6949,207,0,keep-benchmark,,c7b2884c64bade972e5dbe89b94c59b3d8fdcff54853432fe72e9be43698ffc0
+benchmarks/search_records_probe.cpp,6052,170,0,keep-benchmark,,4e8368df59829c9dc671e57bc06971e53f5b24f3822b00cb9e334cfdd939c510
+benchmarks/search_route_benchmark.cpp,17664,454,0,keep-benchmark,,c4a4e1d8cd5dc638806239404a6952701700c00134ff12ed0b97d41d651ec391
+benchmarks/simulation_scale_benchmark.cpp,7555,178,0,keep-benchmark,,64e021bdfb5181ec5b6dd828b7b4ab5bd4e12613f341614db60e2d58b8601ee2
+benchmarks/world_lab.cpp,2457,52,0,keep-benchmark,,5a5a384ce443cbdad1f28fbafec8820622829cb841c60ac8de07efd6ff36d046
+build.cmake,2310,59,1/5/7,build-ci,scenarios@30,b2a1cb6183cfbf2904397de293d8f23236b5bb8c96ca17579ce6f8bef1dd8953
+cmake/benchmarks.cmake,936,27,1/5/7,build-ci,scenarios@23,84a31393e1504d30dcbdcddbc942597efadbfa1a381ff423bd5e49dcb3206bb5
+cmake/check_naming_fixtures.cmake,1455,26,1/5/7,build-ci,,8c6c440ddbd191f6b8bb8adbc05f265a6d3dd35c8aa9b52a51ef7eb28767ef22
+cmake/CheckNaming.cmake,2857,98,1/5/7,build-ci,,0e2fbf3d77142d0ccf59fe3cacc8eab71820741886499e79d57ab553031f9dd2
+cmake/desktop.cmake,2588,76,1/5/7,build-ci,scenarios@1,b239e1f5a7701a1f0496e871811153a848a46ba785a2b9acfa1310b28190df9c
+cmake/libraries.cmake,428,11,1/5/7,build-ci,,2d613e5ac6bb254ab43976dda489091e6022f5821c4b96aea38833978e341710
+cmake/simulation.cmake,2085,60,1/5/7,build-ci,lr5@54 scenarios@51,457572c05e09db654481c28a73f4e1345ecd4d9f898c9d050cce5097eadbc7a4
+cmake/tests.cmake,3498,69,1/5/7,build-ci,scenarios@46,c2eed9eea77f5cfb95906f55099e9d05db13c5ab066a95d270388d7c531ae393
+CMakeLists.txt,1576,44,1/5/7,build-ci,lr5@13 scenarios@15 names@2,0fa7cbe324eada535423cfebde85a9fdbab8eed59cc3f06569edadc27d926e24
+data/m4_catalog.csv,83,4,7,packaging,,da7cfb48db701ebee2256d6acbc421ab69a7ec28ce6db7c880cae34cbb3b4b03
+docs/adr/DOMAIN_DECISIONS.md,6680,67,8,check-doc,lr5@36,ea938d8e55543bc0ee10cc49e22bf28fd7783c3d654d74020c972c0ff773b01b
+docs/adr/INDEX.md,18995,164,8,check-doc,lr5@33,bbb1bc13a11a989580b35d69dc46121ca68bbf88ce4aafb92bda6f6a2dcf1175
+docs/algorithms/DATA_STRUCTURES.md,22458,184,8,check-doc,,96862887c2f9b13cca62dbd28d2ea8355db9719b52443cd8980632a6553efdd4
+docs/algorithms/GOAP.md,7694,74,8,check-doc,,c0369fdecae3656057aeb6697e78f447d8ee6996f32bd3ec85c748ca1f56a06d
+docs/algorithms/GRAPH_CORE.md,82366,744,8,check-doc,,3e8ad7bfa386391cfdd3edb0eddfead2a6e6060aca03ebe12865ae5c60734ce3
+docs/algorithms/NAVIGATION.md,20434,209,8,check-doc,,fac02babd87fd5773f09f140a4ecee4ad1d24eabba3d1aae184ab72ef8a3fc28
+docs/algorithms/SPATIAL_SEARCH.md,6196,52,8,check-doc,,917c6fa2de3de56765d4ee3a465f3c84633395d8e0c8dac8ea133093e962b6de
+docs/algorithms/UTILITY_AI.md,5962,56,8,check-doc,,a3fd6020353c9c141b072cc95a6add74e0c7d160101b3568b717cdaa9921a2d5
+docs/algorithms/WORLD_GENERATION.md,21038,121,8,check-doc,lr5@92 names@110,c641be4516d61ba003cebacded9a08db5aae58d338699820d9e3c47bdb13146e
+docs/architecture/AGENTS.md,15214,137,8,check-doc,,21af9f986e881e998b7d1759a8ae490532b84fa21a3b4eeb2920d5c455f35dbe
+docs/architecture/COMMANDS_AND_EVENTS.md,5945,85,8,check-doc,,cc12d715758d7dca77315684bf8c476b3c05afa3ce4ffcbb740a44b1bb37cc26
+docs/architecture/COMPOSITE_BODIES.md,9384,58,8,check-doc,lr5@5 names@52,33263a8ead17ec66f532847326457662c3a0c07f870eaa0afc9e2a7685a289f8
+docs/architecture/DATA_AND_PERSISTENCE.md,4449,69,8,check-doc,scenarios@38 names@32,890c83decab878fc7e0f9bfeef62f335b61b08df00e6301b4a80d8f8a2f0eba2
+docs/architecture/ECS.md,33588,237,8,check-doc,lr5@224,09376f025c8aef905baec49262306fbb229846c1cda53f3515a032d5a6f864ed
+docs/architecture/INTERFACE.md,7914,85,8,check-doc,lr5@25,ae59cf3c34dceb1ad094f4390529e102fc539841b4ecfc2a23a7bc40b58b027d
+docs/architecture/LR5_BOUNDARIES.md,8053,72,8,check-doc,lr5@4 scenarios@5,c500c680db01e9971e0c722694ae324e7cd6e2df0348ef8d7fa78b8cce7695eb
+docs/architecture/PROTOTYPES.md,33358,179,8,check-doc,lr5@74 style@83 setup@135,bb2ec9c36143e090e3a8e0ae6974bb99df988111eedaedf7768be1e06ac67f96
+docs/architecture/SIMULATION_LOD.md,6933,78,8,check-doc,,94c35ff6c3abbb1008d654cd2d3823b581e7ed5bad77eb60b033986c4b770f7e
+docs/architecture/SIMULATION_LOOP.md,8628,83,8,check-doc,lr5@6,6aebb850c58fa31a890b65ce69ba73a8e6bcb8acfe5e1f7407cf1d5afcad89ad
+docs/architecture/STARTUP_VALIDATION.md,15557,113,8,check-doc,lr5@3,a4f0d1f3e66e9f73b9479122ef561262200522865bdd722d3bc716b449e6106e
+docs/architecture/STATE_WRITERS.md,11435,44,8,check-doc,,3541f0c02d6f3c56fb016238593dc7d89ef91480680040c62ee0c778ea143ce7
+docs/architecture/WORLD_STATE.md,44717,403,8,check-doc,lr5@107 names@154,6f1a7a8d9e765f9ea8f0ab39e02176a1941758f2dac6623f543de8bc0088a150
+docs/DESIGN.pdf,111835,,8,check-doc,,48a40c000aacb3baaeb4620aaff94926f23f990074f7240e1b3d2a58dc21b934
+docs/domain/ENVIRONMENT.md,7210,86,8,check-doc,lr5@6,13814d7ceb421412bcff360f3d6fbf98bfe93f127f91742e8cf75162b56405da
+docs/domain/FACTIONS.md,12801,124,8,check-doc,,f5affd2868e8fb65f9156a7170a6bfb49a3872f6a1ffb8d7f8bb29150361d890
+docs/domain/INTERACTIONS.md,6238,75,8,check-doc,lr5@70,4e3429e61593ca3a9e26bcbc246c3145e113e5d82dbcb6dc9f55499fd40a6d9e
+docs/domain/RESOURCES.md,8638,96,8,check-doc,,79139a722b344fda1ad8a6a94fbafe31ebf8982303cd1c0bd90bf5f8dba4fb13
+docs/domain/SPACECRAFT.md,10522,101,8,check-doc,lr5@6 names@29,263d3cbb95137b98ef0824a599c917046698724557e13b81c40b768bf062cb75
+docs/domain/STATIONS.md,6516,80,8,check-doc,,acb5b6f8dcb87d02df0093f0c3166486bc2bc340d600f4608a30fa2fc929191a
+docs/domain/TRAVEL.md,43728,336,8,check-doc,lr5@82 names@115,3b72db25a0386011957aa39bb184a0691753479e434301797e2e87bc7384c0c9
+docs/DOMAIN_DESIGN.md,6561,68,8,check-doc,lr5@35 names@8,8452ef894167e079beac3aabdf8e1a4a79d7464027e30af8b8bc0270b119a47f
+docs/history/ARCHIVE.md,3659,24,8,history,,8d7a55d9eda68727a5cdb67dec647e69f1fe7a68c4762011cbccf01390ab19d9
+docs/history/CHANGELOG.md,24296,184,8,history,lr5@15,aae2a6d0a31a76e380b36961ab9dc6a97734f3314e42c3681f439425a8ad6bc8
+docs/history/LEGACY_TOC.md,4221,58,8,history,lr5@25,361754ae78889012d9aad322619915be9654a13d4a5a2f228abc2fe2ebdd910f
+docs/history/migration_manifest.json,25889,788,8,history,lr5@56,8e7672d5349315b15302e1ee741aa2dd3b67d2361f31dc73ad650871f743494d
+docs/history/MIGRATION_MAP.md,11669,91,8,history,lr5@16,f508d80782b9ae08300d2dd4116fe1697774c85d76411d9460adb251d1ff6d64
+docs/history/originals/DESIGN (1).pdf,147855,,8,history,,0dd0df319ded900d0f88251548655bb8e53541c8d912f0f7a2c9644c6da0b605
+docs/history/originals/NEXUS_DESIGN.pdf,111431,,8,history,,d5a4771b7a4fa9df7774cf99d353804d5070a2c42c8d2a46b3f4d61e1a45e5cd
+docs/history/originals/NEXUS_DESIGN_v0.2.pdf,111835,,8,history,,48a40c000aacb3baaeb4620aaff94926f23f990074f7240e1b3d2a58dc21b934
+docs/history/originals/NEXUS_Domain_Simulation_Design_v0.1.md,36940,304,8,history,lr5@9 names@57,28f8efd05cecad1bfe6b152e19cacced4d34375ba6a8a3667f2a91592af385c4
+docs/history/originals/NEXUS_Domain_Simulation_Design_v0.2.md,43745,340,8,history,lr5@23 names@80,f321f688a7888f2178afa333eaac3ebd17d77d36e937c85de2d7109b2b5b38ee
+docs/history/originals/NEXUS_Domain_Simulation_Design_v0.3.md,43811,340,8,history,lr5@23 names@80,16ea339c4fa914ccbcf7dd165c17f2b96db5acb012f9e643ec07ad4d3651efdc
+docs/history/originals/NEXUS_Domain_Simulation_Design_v0.4.md,49483,369,8,history,lr5@20 names@90,632d39b38b32074c235299bf3ab046b857299d3d5b0d6cb2d72986e8038260de
+docs/history/originals/NEXUS_Domain_Simulation_Design_v0.5.md,51234,374,8,history,lr5@20 names@94,73a320ebbdad6e7acebf1519283b5cd4f66a13d040365615d1c7178ab39b9727
+docs/history/originals/NEXUS_Domain_Simulation_Design_v0.6.md,53690,382,8,history,lr5@20 names@98,e7503eff933fc6b4cafc95ed052c73fb003fa3b88660312961df3380b3ac4752
+docs/history/originals/NEXUS_Technical_Design_v0.1.md,130541,1331,8,history,lr5@4 scenarios@1000 names@376,7e5398c903ffcef9d6a46e0991f73e7dc7b58f11114ef6387b086546987dd0ac
+docs/history/originals/NEXUS_Technical_Design_v0.2.md,154732,1453,8,history,lr5@4 scenarios@1098 names@474,eaa96f1fff996cb8d704ffcab3a2e28ec6660cf5fa3ba462427f63d05e5e3dc7
+docs/history/originals/NEXUS_Technical_Design_v0.3.md,162789,1482,8,history,lr5@4 scenarios@1123 names@497,76b0bdb025c7fc824f1735526561e09f64fa3a211c85279ba5a8211dda6db94a
+docs/history/originals/NEXUS_Technical_Design_v0.4.md,163807,1486,8,history,lr5@4 scenarios@1127 names@501,219a494c253731f6d2b4755e7261e30aa435f65f3d4ebc3f895c104460d0dfeb
+docs/history/originals/NEXUS_Technical_Design_v0.5.md,170988,1512,8,history,lr5@4 scenarios@1152 names@524,8d22ca5c4e76311f5eade4d79138decc05f1f95dcbecbc27dc36c797a1259104
+docs/history/originals/NEXUS_Technical_Design_v0.6.md,175596,1511,8,history,lr5@4 scenarios@1151 names@528,04e3955ff66edaca10ef6f29ab498889d3f55203b78d4b8ea8a76091e4c2d5a7
+docs/history/originals/NEXUS_Technical_Design_v0.7.md,190313,1615,8,history,lr5@4 scenarios@1242 names@619,3652aefe74be4edc41cec3afed5aeafd6fd6bf0dab9dda2296d93646446bb745
+docs/history/SPACECRAFT_DISCUSSION.md,5695,41,8,history,lr5@5 names@13,8e05d8103f01714cef77f25e09936c39b49cfebc65531002959390853f9ee899
+docs/history/VERIFICATION.md,2121,27,8,history,,fa974c8a2332646f9a5b9f104e0438ef8e847ba91d818577c4849ed220a74faf
+docs/history/verify_migration.py,2820,52,8,history,,d26b6c6520b29fbc10cb8fee0a31e5503b4047924d851af1d3ea3b20a506807a
+docs/planning/ARCHITECTURE_CLEANUP.md,3809,18,8,check-doc,,8826e32b13b79b319f9a3841a542e88fce23d392825a2c7d4581a90419541f7b
+docs/planning/COMPOSITION_MIGRATION.md,8314,52,8,check-doc,,7445dde91a586a5257f73bc1f9b471eed3c15bfc84d467465ecec5193dd3476d
+docs/planning/DEMONSTRATION.md,4398,51,8,check-doc,lr5@28 names@28,c05263062626a10fa6b20f51ae22bb0d8fcb3c5ee5cf7d27d1d172b804dab9f6
+docs/planning/ECS_MIGRATION.md,12885,56,8,check-doc,lr5@9,83c402b21f883619b8daa65ec9e98877ba6114322fb306221835fea8c1d9d68a
+docs/planning/fleet_scale.csv,4452,25,8,check-doc,,9cfcf802ede0fce1564b94da1a27d2bb106a1b19c8a76927cee5ade76bad9498
+docs/planning/FLEET_SCALE.md,13470,126,8,check-doc,,a9085e5cff6bab10043339098d995542e3634d8a55af349c8e0c1b285e52047f
+docs/planning/living_frontier.csv,2499,61,8,check-doc,,0937f64e9f772e895e8a55abc8bb58dcb13338dcb672f37e515dbc50b4cbbdc3
+docs/planning/LIVING_FRONTIER.md,20277,66,8,check-doc,scenarios@27,639f1bbcdd34c5c30f4c0329de3b4cd9124c3486eaf8be4d6d1d2e6bc70bc48a
+docs/planning/lod_agents.csv,2645,37,8,check-doc,,eb73d78ff72c98926d35b8ba8f1579db9525e27d04a35ce16fc439c6525dc86b
+docs/planning/lod_mixed.csv,4445,37,8,check-doc,,10bc5f43fff168942d471dea8cc17dc6baa65e9bac9806af03a37c63f84859f7
+docs/planning/lod_motion.csv,2640,37,8,check-doc,,1d483ca2947ef8deb6e3ba42e774e02980b25b52b368ee3d240d615cff18c7a4
+docs/planning/M2_M8_HARDENING.md,10066,28,8,check-doc,names@13,a468b73b667eed8ac0f425a9b8596473ba59e4c74c4ac7760d9483fe65540efd
+docs/planning/M3_M4_ACCEPTANCE.md,8431,74,8,check-doc,lr5@49 scenarios@49,aecd1290c2fe8bb24fc4f94af8d854c8c0865602deed2ecb3fb440a0e9c6c074
+docs/planning/M5_ACCEPTANCE.md,9315,74,8,check-doc,scenarios@73,34420dd09f35c6ea6554bc7f952d41db74f4872fa3c4103488846599a14c4bde
+docs/planning/M5_COMPLETION.md,7318,58,8,check-doc,scenarios@42,e89d8dde0b90745a46c083d43b354169b67b1b48605ae59c5d031c9d49b3dcbe
+docs/planning/M6_ACCEPTANCE.md,7681,59,8,check-doc,scenarios@50,c184ba58026987340d5de9461f0336a1457c64545d08751484878d63ba646c1d
+docs/planning/M7_SCALING.md,14678,59,8,check-doc,scenarios@26,2466cffedc8393551703a2e266f291ec9ae0603ff3de89b19a3364a2733e5227
+docs/planning/M8_INTEGRATION.md,10720,37,8,check-doc,scenarios@35,0536b2450e7b81bb370d6ea77f5ee6a8d11104a2f8bc88384a2e5683b2f1156b
+docs/planning/MIGRATION_LR5.md,6046,62,8,check-doc,lr5@1,586fdc3fb2789b53228acb11f0a7b486ce5e8da8e370683bd0eb15d921c9ee04
+docs/planning/MODEL_CREATION_MIGRATION.md,39654,133,8,check-doc,lr5@17 style@92 scenarios@17 names@91,1447a3660d811b8418a1f289eba843b197bdd84391e5469e180f9c3275c8846a
+docs/planning/OPEN_QUESTIONS.md,13435,107,8,check-doc,lr5@58,28c38846c7d835ceb049b764baac7b25130896f6a0b282f0dd643141c61994a0
+docs/planning/physics_scale.csv,4498,25,8,check-doc,,6fd9293cd0a1bd876e1be3544bcd3c22c135112b4147cfa1a2ef024d0ac1de43
+docs/planning/PHYSICS_SCALE.md,18162,159,8,check-doc,,c82ee652f3e111285c61e90fe5ca3e08d11428413acb2f28294f2fd9bdaa0867
+docs/planning/PROTOTYPE_MIGRATION.md,9434,37,8,check-doc,lr5@7,2bba4ce3dfe89ffc2e0e64747ac0f3925d0d0711ca10de7f4a8e6ec91d2a52cd
+docs/planning/ROADMAP.md,13842,110,8,check-doc,lr5@44 names@99,2fa656475b3566d67e19879288318246f4e8ec83fbc0fcc9c75f9621a19ad548
+docs/planning/UI_REDESIGN.md,2351,19,8,check-doc,,9f98775ef7a6729cd6464e98513dcc1f049bb5432617040f6d94d3b160c3900b
+docs/planning/UNIVERSE_GENERATION.md,43131,233,8,check-doc,lr5@3 belt@47 setup@76,2d5da5c86024451885a66c16d9ef76eb7ac7d8613928d4c623a3d1ae55be8bce
+docs/PROJECT_SCOPE.md,7183,82,8,check-doc,lr5@45,bda8e03c73aed228c27d9bb933267b36a128ffbec7c12607df8b7e3bef173958
+docs/README.md,15966,108,8,check-doc,lr5@27,e3db22cb7910369a4a72e7b561991a69bd9b01fd89c80cdd72eb93e06225853b
+docs/research/architecture_cleanup/base_session.txt,1211,10,8,history,,545259e2c83ce8d667129ceab78af48c56d8653654dd9136a5aa779e93b7d6c7
+docs/research/architecture_cleanup/current_session.txt,1212,10,8,history,,831d5c797b9b0c0d37c5234a0027170493eaa456dc7b6146c1d9f55fc36335a4
+docs/research/architecture_cleanup/longer.csv,7150,37,8,history,,487a3c86685b73768bbcb9c4e3846ccf4837981dd431531d3cb9a7c462216e7b
+docs/research/architecture_cleanup/paired.csv,7960,41,8,history,,3c04b602e4762b5d1d7b1a19528d09cbf9283b22a9a3d99d64e776950b6af3da
+docs/research/architecture_cleanup/repeat.csv,2737,13,8,history,,6848851a17984844bdb0e191a63b4c20b9c20110fd2795aee9ee74fb1e50b910
+docs/research/architecture_cleanup/trace.csv,1504,7,8,history,,bb7fba8ae0aebe4729137c19e085911fd9a625932bbb86698d1698c0223ea04c
+docs/research/ARCHITECTURE_CLEANUP.md,16838,89,8,history,,19b595eaff5878941ea62e7822c6e701b597e036266cf4c1dc5ed392044da738
+docs/research/BENCHMARKS.md,25324,150,8,history,,a7830c40c296e5488001db126d14d36c8dd5301adc726f228de227cf216f7296
+docs/research/model_creation/autonomy.csv,496,9,8,history,,9b0448e2f62ad3470e3667b2601013ec91a9b9e8b1667f10300a6b8a3d493e21
+docs/research/model_creation/frontier.csv,9469,49,8,history,,34abdf9193579a8acf7748757246961b94ba050a851a63f7cf610a10aa4e423e
+docs/research/model_creation/mixed_world.csv,9036,73,8,history,,3cc7aca4fe2334016c191d655a2046464aa8adf596b2bf79cc280a0e9863b149
+docs/research/model_creation/models.csv,732,11,8,history,,699ce7bf88e5f95e47bc342ffbede3f08a933b01eb139b169e5de39bde2750f9
+docs/research/model_creation/navigation_adapter.csv,26631,625,8,history,,8dbf0867933c668e961e94e421514d5782f3c279a26a42ffdc7a357f1740091d
+docs/research/model_creation/repeat_10000.csv,1942,9,8,history,,c668b8a11cdf9d998381e094eccb0c761e5846768cc479e92e8487d61b9e0a99
+docs/research/MODEL_CREATION_MIGRATION.md,17095,79,8,history,lr5@13 scenarios@73,c28eca460767c5a1b094a0ebc7b42fbabc5ed66667a77075795bdb58931c3155
+docs/research/navigation_fleet.csv,5962,49,8,history,,7a72386f53887b8963376b334b433f53959fc0a7b580e55fb83932b80514fb93
+docs/research/NAVIGATION_MIGRATION.md,10223,59,8,history,lr5@50,7498ed0660e4fcdc986db2b279cee42d7250e6ae56b4779663f157b37991c862
+docs/research/navigation_routes.csv,2128,57,8,history,,3174282c5971d2d3ba1d0577c0642359bf12a05b8f8bfdb5a0974ea314ba8588
+docs/research/REFERENCES.md,2965,41,8,history,,598c42f6571d4baabf9ca7da5b846eae5fc6f664c9903612d376c1a01a9e26af
+docs/research/TESTING.md,42477,314,8,history,lr5@208 scenarios@275 names@268,a2de76a50a1bb8110345eac76c0b07624449ce0a1cf130cab9576c1f63c10323
+docs/TECHNICAL_DESIGN.md,15849,193,8,check-doc,lr5@125,f2c3dfe38e58feb4d1d7ab741fcec882e41a218a80cf2958c7d1de875b3c5f20
+include/agents/approach.hpp,2894,57,0,keep-library,,af09bf768c0b78f38883ab2c771a25784675f8733605b71842abae3baf1f7ea5
+include/agents/control.hpp,1460,57,0,keep-library,,7c47f6c3752bea75873b1668f6aad0b452e07be7b7cb1cbaf7ed2e2bbdc9bda1
+include/agents/decision.hpp,3041,101,0,keep-library,,7de6bb3504065e2483d4dd9f699453784fba981ec60a2d85cce4869ffe909e3a
+include/agents/execution.hpp,3275,117,0,keep-library,,23469ddcc98b94ce0d3a12c23eb39b5d785d74e300751e2da8f77596f032710b
+include/agents/goap.hpp,4179,149,0,keep-library,,959496c4b6f9d19a3426c033f7b0e7d9aa19381fbea1c12fcced8f93a56ca289
+include/agents/knowledge.hpp,2842,91,0,keep-library,,06ae17b6615c038caede3d4ee4d82695ec8130fdfcc921b624ea2f4d14267045
+include/agents/observations.hpp,5488,145,0,keep-library,,eafa6be85f485cadae65087941ac874087889aae1385e08fed789bf7686e224a
+include/agents/roster.hpp,3858,113,0,keep-library,,4e7359d39696b0b6b90779b1283e6b649f55314c5a08b6abcb10c0f40848d822
+include/agents/roster.tpp,3442,108,0,keep-library,,fd754166fdfe5d8ec234018455c806847ef36bb2bab9b4c45e249dcd6aad1fcf
+include/agents/runtime.hpp,2830,86,0,keep-library,,8795313aa2a6d15ccd3c933307b1ce9668c3501ab8f71328bfcd3a594383af24
+include/agents/runtime.tpp,6522,156,0,keep-library,,22e9a90075237f7f9d13e8a2dfb912ebe946349be1baa6932675672f7f006be3
+include/agents/station_service.hpp,6595,191,0,keep-library,,cc68833d2d9d6b1dd16d84edf56f32151297d7c33b786debc6b23b03733c9e3a
+include/app/application.hpp,13959,376,5,session,style@76 names@325,5cc87e47373236b43a905bd4b1f12cbf1592f523684872a0bfeda89427e688db
+include/app/camera_controller.hpp,3203,111,5,check-ui,,6e924c0e97de322cbd6aded8d36abbd49a425afc18ce0edcc01991ab9b1f3ba1
+include/app/game_session.hpp,1790,51,5,session,,fab08da961c0ade1b155198d20cb71b9dfc4fc125b6ec19035e4ab72debcb12d
+include/app/interaction.hpp,1570,66,5,check-ui,,d3ed3b9d1c37d9f2213244558f86ef58c0ee5a8169df2f853da06ac51c0285ec
+include/app/presentation_profile.hpp,997,35,5,session,lr5@24 belt@18 scenarios@24,96d2a6a85f729d855bcf24733234ec73d508de03054e4b7e9d24194993f2bde4
+include/app/view_model.hpp,4388,123,5,check-ui,,4ab49e21537900c49220bfee48df7b4c3300a202c2c94bb6574c85dd27a42a28
+include/containers/binary_heap.hpp,1099,40,0,keep-library,,6ae75ff13eba5bfce1ec7cd3e9952618fcb1213697888ff540e509b4a2d693a2
+include/containers/binary_heap.tpp,3011,89,0,keep-library,,1bcb6ce759dfc907470ba41b0b345476db194309fedee0bb3fc6d31b319f26f2
+include/containers/dense_storage.hpp,2583,87,0,keep-library,,73890d82a3ddbdfa47f2e28c0921e16b5f2734f4cd78d43b2ad051b69a86ab35
+include/containers/dense_storage.tpp,3693,128,0,keep-library,,9714aa1d243526101c33b472353567fd65f637a0c993e7b7e138e58e3a0685c3
+include/containers/disjoint_set.hpp,1231,44,0,keep-library,,e9c145948fcc1a2087f1386024943a14b606260e3dc890e94cda4fccf1ec2d8c
+include/ecs/component_pool.hpp,3626,94,0,keep-library,,de657a8c41d0a1a7366fad8f238463f2746fb07254522d80dae7fecf2a4f6aa8
+include/ecs/component_pool.tpp,3380,113,0,keep-library,,3f6e10a011ff1cd8878749d876929fb4d951e8bd06e458ff3225e2c39270a509
+include/ecs/ecs.hpp,109,5,0,keep-library,,25d49f620072b5bda2d63f233a91e3eda5d01bd809c595533c8327b27566d83a
+include/ecs/entity.hpp,488,20,0,keep-library,,4dbc2eff9ae9e8fa7aa79ae88351f7dc0c61056d5d3ca885dd9ac75e47fba433
+include/ecs/entity_command_buffer.hpp,5623,143,0,keep-library,,3831b828c13d61f4e4294dce9f0d67c69842ba41ea162f36402cb1e4c641a0ce
+include/ecs/entity_command_buffer.tpp,3096,87,0,keep-library,,9f1c0df0bafbd8a13714602e909642baeb8788fb28b1f763ac791fa0eb8ecaa2
+include/ecs/entity_slots.hpp,932,35,0,keep-library,,c97b257d5874f33e8369d70ebeb7d8e83cd775811fc942dbb5721e0aa4cdf35a
+include/ecs/entity_slots.tpp,1718,51,0,keep-library,,f95005ed0c4cd81d229dc9c567f4486aca646aa9e2eebf2136ec056080cacd24
+include/ecs/exceptions.hpp,705,28,0,keep-library,,6071f3804222b2bfc2538e51e71138466b1bbdfa8cc1a82f69c3a3dc25975da0
+include/ecs/registry.hpp,5626,168,0,keep-library,,43039a6f41259e25b911c903db8b88ad9461063acdfe9e9f13a38215bedb0ca1
+include/ecs/registry.tpp,2888,105,0,keep-library,,d5474fa17ae7b4b8496577c4788eddeffc8e0001308d2a06f7f27cc1ecab0eb6
+include/ecs/view.hpp,2430,77,0,keep-library,,8dcf436480acbcdc8620d7cb03f367c43841f8d6dda2231725dba37643ee437b
+include/ecs/view.tpp,3958,122,0,keep-library,,ea6a28381221c5e38c8f38210470e130b99e526de3002248083e4150a2bfd208
+include/factions/influence.hpp,5807,158,0,keep-library,,0423db5419c4a599d7159fa85ec48187bd8d47b62228d5ee7f91706f8e99da3f
+include/factions/model.hpp,4507,135,0,keep-library,,7316b265d8dbd597d0075c7312216306e5ae2d6ed3f843b34ce7e5e4737348f0
+include/graph/concepts.hpp,1539,39,0,keep-library,,88557df9442b2659be56fb1e181bd4fc53d15175087c7a4e656f1442f6858bab
+include/graph/directed_graph.hpp,4334,127,0,keep-library,,0be2151b0f689ec202e0a6bc61e28b910b0486ca42dbf57580f8cd7724556bb9
+include/graph/directed_graph.tpp,9456,224,0,keep-library,,5b90fd86eb21ccdbb33c52dcaa9f7d87c55a107d2cefab942ae3ece924c171dc
+include/graph/graph.hpp,145,6,0,keep-library,,82c93c43718dbad3942df510b508e17d40225b9901889229fe7f67ffb22f14b9
+include/graph/traversal.hpp,677,34,0,keep-library,,d09a060961520cf17bd3a3de2b1cd6ac4bcbae1e1c6876c46b53a5e0dbde50a9
+include/graph/traversal.tpp,948,30,0,keep-library,,800836885308d99a441be9d1f6c2cd9ae218b6497f5a1cca1385ddfc3cfd382e
+include/graph/types.hpp,682,45,0,keep-library,,682f5aac9c0d6a311bca4155893f84dbd8f4547b412646df6deee40078b3a65d
+include/graph/undirected_graph.hpp,3245,112,0,keep-library,,0a961e5d856c1487c8f1136c60329ee5d1f0905ab51640f10fd32db9b50c8aaf
+include/graph/undirected_graph.tpp,9434,228,0,keep-library,,128b5000a447ddb68b7a8cefc3e925b7a4646663fb58d813ff85f1db5dc07c91
+include/scenarios/generated_session.hpp,218,12,1/3,keep-entry,,4ac4f066e21ffdc758c100ee055e1ba9f1539d0e14d6b4d7a0122b2a18204792
+include/scenarios/lr5.hpp,1608,49,2/7,replace-then-retire,lr5@4 scenarios@4 names@38,a2f3ed680c0ae82ed34ba647d588b290f16e0f0078002b226014ecd181564425
+include/scenarios/lr5_parameters.hpp,672,18,2/7,replace-then-retire,lr5@3 names@10,06b382ecb3a437c91a3fb2ce4cc0bb2256966d98e7e8a411ff9355db0024b4a0
+include/scenarios/lr5_roles.hpp,1125,26,2/7,replace-then-retire,lr5@7,cb1868b59ec9823694b827119427d53d0e5a592565462b51795d876e13eb682e
+include/scenarios/scaling.hpp,571,17,2/7,replace-then-retire,lr5@3 scenarios@3,17cbbf42b01b0d6c8a4837684b38c86a5c29804f88b70a68b8a51f3165f534dc
+include/scenarios/strategy.hpp,496,23,2/7,replace-then-retire,lr5@3 scenarios@3,06a0b94f75fb35c05aa1f9d5f447d0da0691e4c792e5c9f15fd1ae8c21a18500
+include/search/algorithms.hpp,2954,84,0,keep-library,,d68af1013ab7c64b69781f013c68cc2d32ed6ca9e7f43d8ac0869f776d1f8a63
+include/search/algorithms.tpp,11976,274,0,keep-library,,8ac84a03482d686e74d1f55aa3786d383c4db9eb656d88aa56df5f1539965e99
+include/search/concepts.hpp,971,26,0,keep-library,,d2cc13e909811c2ef49e8f3baa84f1f60bcf6e2ff96a98e7fb31af2a2f6a5c2e
+include/search/csr_problem.hpp,3539,103,0,keep-library,,8f44ccfecb8c99733cb297212283bb811c16744afcedb0ace8a355bc2e9d7d04
+include/search/graph_search.hpp,1834,53,0,keep-library,,70bc9d62401daa0d667adcc4db5575e64c4e220f7deb673cd478c6d3f687f7eb
+include/search/graph_search.tpp,1981,50,0,keep-library,,d0893f72b8081b101d4a53fa56dae07f16c74d8139837fb63b855391335e24d2
+include/search/graph_traversal.hpp,443,19,0,keep-library,,d76d597242545bd7e8b60309af69011f319fa7e9b455973c0445bdbc9c33484d
+include/search/graph_traversal.tpp,3149,86,0,keep-library,,cfe5c7d7e3766ea1188b2e25ec8488670cd6a5610a622c3d89a043ec158111fb
+include/search/relaxed_potential.hpp,1886,51,0,keep-library,,273a5fc41e58426c82076dc546de1014c3e6e782d9f15901d3f2b6eac06080f5
+include/search/search.hpp,223,8,0,keep-library,,ce176372f7a31e4f5ed32d3770663590db55c214ca03aab6f8c925116e132200
+include/search/search_solver.hpp,2306,66,0,keep-library,,ed536c25253b29e37f113796b505b62cec81bbec31da943121b1b4839a463327
+include/search/search_solver.tpp,9263,191,0,keep-library,,1b3bf993b2e7f99e5f567d4202761b7000d56f1eef37301491b22213b1912417
+include/search/types.hpp,1985,96,0,keep-library,,364605829535897807009758a4e68ecd04ae40038aeeb8c52f53aff8e82b5a40
+include/search/types.tpp,216,10,0,keep-library,,e56e22935eb1b9153ebc38d0fddeb7c3392caa0a8a8607290046f679216ed1e7
+include/sim/agents/agent_simulation.hpp,18002,408,0,keep-domain,,4d6363296bb709fb36973f6bf45be6e6ffe70650140bd71e84c8792c8865e413
+include/sim/agents/logistics.hpp,8132,221,0,keep-domain,,fa1652a55cbae653f221601e4306ef74f5dd51d961f2cbca0699879f54353a0e
+include/sim/agents/logistics.tpp,1440,31,0,keep-domain,,ca8d8dd0c07c74aeed7eca27ee38ad64cffffc68a21292f000056630ea9cb264
+include/sim/agents/wake_index.hpp,2484,72,0,keep-domain,,fe01fcc2251b1ded8daa1b8d865a1b2f9fb7020539ef6dfa881ddfc76a7960cc
+include/sim/agents/world_agent_store.hpp,701,26,0,keep-domain,,b8681d95a19fc3d55db9dfcc7ba55d6f3332dff1dd2086b19cfe2eea5e75f56e
+include/sim/event_scheduler.hpp,3452,102,0,keep-domain,,5f9c9587a3723b397046d6788ab593c4a377dc826df1965e84792f55dde281f2
+include/sim/events.hpp,943,28,0,keep-domain,,89e41829b6d0e1da355e4a7de6f624590577c74e6a5147571a06d50735dc20f1
+include/sim/fixed_step_driver.hpp,1480,42,0,keep-domain,,281bd990e9fd32a28b9928f9e25968c1cadb8a92c68950fbf1e8bb4eaa741ef3
+include/sim/flight/docking.hpp,1277,49,0,keep-domain,,8296c3a4137f9eb59bbc38672bb20eefb8ae6ce7c7b7dc656ee23060f74b5c0d
+include/sim/flight/equipment.hpp,6552,209,0,keep-domain,,934ccb6c8d4b25eb79d89331ba53be5c0af140f0e10f29b743053c753975fe22
+include/sim/flight/equipment.tpp,5107,119,0,keep-domain,,a1a849e86a9e2c62f60b25ed9ab4dffa3bd50ea2159a65eab00c8dc34bc93347
+include/sim/flight/flight_objects.hpp,15410,476,4,decouple-style,style@192,db1561e6af5ea672b42fc61fbabf49feb2dff8ae577f886c80b450808f2d5fbc
+include/sim/flight/flight_objects.tpp,2229,57,0,keep-domain,,c92d94c221ede37fe077669a3d7c30df8545ad67d12e4663382bb0a70b9470ed
+include/sim/flight/spacecraft.hpp,2285,59,4,decouple-style,style@15 names@16,ad98050fbb31dd2d12328063b7a7f5c4668e83d9c123c96532746afe729c1c4c
+include/sim/flight/station.hpp,1866,47,0,keep-domain,,a4023fbd2e865a955f55a1b2a9c6a381b5b5b0f79b6156f06a69ee5cad2f021d
+include/sim/flight/targeting.hpp,494,20,0,keep-domain,,412b624a967e42e6f1f53ef28373380842a376657ee0c5b4535d5747450be914
+include/sim/flight/telemetry.hpp,1398,32,0,keep-domain,,b74549509b37f35d9719a9bd37484e85fdeb32553b13864e09aec1cd6143ceb9
+include/sim/flight/weapons.hpp,5941,128,4,decouple-style,style@70,4692e71f58a3b5f589571a06d3e51db8835946fe5afc426322dcc53a81fd5f0a
+include/sim/models/assembly.hpp,2507,103,0,keep-domain,,c7f04d25b0b45a82174bc1008688fadab9728bec0fe67df26d0b1cae176cf21e
+include/sim/models/construction.hpp,874,21,0,keep-domain,,cbc1bfc3b9883760c2f4da533b3668dcfeff0cb8a885660537fd0a606aaa6198
+include/sim/models/construction.tpp,437,14,0,keep-domain,,f7f61044823c7052929df7deb5fb58bfef1c77e841d5e94a66713a12662cc8b1
+include/sim/models/frontier_models.hpp,333,16,3,model-policy,setup@14,cc86c45ad55b0c2a687c3c60ccfb6eb367b260b1e260f1ce4fca7d3c6490a54c
+include/sim/models/prototype_catalog.hpp,6531,230,4,decouple-style,style@61,a838a05e208e56cf0c91032902f09f9f5337e75fc480b800e852d00c7c73e07f
+include/sim/models/prototype_catalog.tpp,2614,75,0,keep-domain,,edbc27b0d306af5e0fa544e6f085a79a38effaf844f3d9432cab2e2a87871b1c
+include/sim/navigation/hierarchical_navigation.hpp,1655,66,0,keep-domain,,1dcaf3f77b5e076b5fa535ac2bc012b92a2117afa7181cf86d55c341c9dabc9a
+include/sim/navigation/navigation_network.hpp,5298,143,0,keep-domain,,458f5e2d11713f81a3271f5ad3f5a5f4a7be1c02a00bfe68cbf678e5ca3dda30
+include/sim/navigation/route.hpp,1222,48,0,keep-domain,,120a99bbb705de6aac3ca55d5e48ddbfc397b3ed56a17c34c5f20068edc0e0cb
+include/sim/navigation/route_planner.hpp,1967,73,0,keep-domain,,213269eada54d53c4945d09d8ade5a9b22ac923de6954704b94de352ca6dee90
+include/sim/navigation/warp_drive.hpp,2148,80,0,keep-domain,,0daf51fc94c1fc23b95466e0c6635a18b720fa92d183eaae1a46e6fe0b2e2c1e
+include/sim/physics/body_components.hpp,1734,62,0,keep-domain,,695b1a8498842ac67b06cb1cbfd7c447b1f68033752d1cd399364e03d285e56d
+include/sim/physics/body_components.tpp,2968,74,0,keep-domain,,07465f41d0dfab7c1e07e078237c8706fbfc19d51df9efaf0447a1867f7a1de5
+include/sim/physics/collision_geometry.hpp,568,19,0,keep-domain,,5c6545e49aa1e2e5deac314eb7a81433ce3b8efc86c9c75d7225604f566e74db
+include/sim/physics/constants.hpp,962,27,3,model-policy,,72692c6c1679661c17186a29b83f4f2313bece046dd5081faa3d2ef92c5900f5
+include/sim/physics/gravity_source.hpp,473,20,0,keep-domain,,a71db062d6444ffc422186c54f3e3b6375ee082c4cecaca043d7f727d45d4415
+include/sim/physics/rigid_body.hpp,1901,34,0,keep-domain,,3a8a87f274429fb66499fde7dba06e292199f085e252525eadc9090991c47539
+include/sim/physics/vec2.hpp,2526,92,0,keep-domain,,21e116df75e6abd7ec5f8fb610ded2cee5f0dd391cb43fa77908586e03a4321b
+include/sim/simulation.hpp,24424,468,5,check-pilot,,4cbf95a0e6503e55fadddca456494540c5b730e4518d81548793deb0f6a353fe
+include/sim/simulation_clock.hpp,1537,42,0,keep-domain,,e4f060b20e22ef3a066c6ad53906b26483a1003a9a51325f8e725635f98bb659
+include/sim/world/asteroid.hpp,1466,35,0,keep-domain,,3eb0b8f91cf3a45e1ff1002acd4409bf7d6e2124588264befea0b99a1ff830fa
+include/sim/world/celestial_objects.hpp,4104,139,6,spatial,belt@95,aba3e53f934d935cd133cf7be58767605764d84a23990353fc07863791a8d156
+include/sim/world/circular_pair.hpp,383,20,0,keep-domain,,9ecf1cd19daa27f36082f4e720893d81087e6e894da828020e7286cf448d96c7
+include/sim/world/definition.hpp,1501,46,6,spatial,setup@35,ddd9c2c4257a0a5a3015543783495c7a97d622350f48062ec6d315a63c874a71
+include/sim/world/dynamic_objects.hpp,5769,224,4,decouple-style,style@133,dd5f125308db1601d8e30ca8b9074a18350e4a144f278cef5ec88337eae09447
+include/sim/world/dynamic_objects.tpp,485,19,4/6,check-projections,,40d6094b5b119097662ec07dd0c78974ad311b0de8c54835b6ea513985c9d1d8
+include/sim/world/frontier.hpp,4257,134,3,model-policy,,033e0182b9b5daabe38ba13f9d3769017bd5130b0aa4b9d3836a4d74b05d8b6b
+include/sim/world/orbit.hpp,247,14,0,keep-domain,,de2b8cb043d131d1c98979e008e424bab02501bedbbc7fdbd51eb33c0cc08965
+include/sim/world/orbital_elements.hpp,548,15,0,keep-domain,,9a74ff52b153107a78e860542d0fb173eeb4539bf7c4cf0d3b925bb33ba653df
+include/sim/world/orbital_motion.hpp,1452,56,0,keep-domain,,73e2cc093837b98c09e460247b56203a4848458774711c1319e59a9af592daa8
+include/sim/world/region.hpp,787,33,6,spatial,,8b5abec58d09b2757c3e5d10a4ee3e0b969433fb02f0aec5a47a66b8a0f10e30
+include/sim/world/star_system.hpp,3034,122,6,spatial,belt@24,4cb48a4ba54c385efccaa01efb092daac9d0322d6dedb50d534f0ecdf65fbe82
+include/sim/world/state.hpp,6125,150,4/6,check-projections,,737413d23431c1254be1156884784c3586fa102bdad937ede12d40dad891849f
+include/sim/world/universe.hpp,430,23,0,keep-domain,,8e929825e3f85aefd13c872b4f96f7ff309766e378c083c9048ab9b7eb556ce0
+include/sim/world/universe_builder.hpp,1588,73,0,keep-domain,,77e00074754ad5430f293bd875fa612cfe775fc9c2b0534e46c417bee7d49fcb
+include/sim/world/world_registry.hpp,7593,196,4/6,check-projections,,c8f52324b1153d2a00252cb1c0a6cb15a644038c1298256cffb6270a88279dad
+include/sim/world/world_registry.tpp,6767,188,4/6,check-projections,,f14da766abf48c86800e61a4d6c9dda13e241866419451b332b9be5fbae6532e
+include/spatial/index.hpp,9130,227,0,keep-library,,d1036d07b23eee48228e9a25efa32e1f7be5f1f787fa0118be43e12d19887756
+include/spatial/index.tpp,692,20,0,keep-library,,da7de5d9eefbd5bf69689332a4b7d30072ac5500a47251d8ffba6433fadd762f
+include/spatial/types.hpp,234,12,0,keep-library,,783cc574cc4bbaebd78d5398204b0c5216a9613f67f78afdfb347b1b22d9c498
+include/travel/executor.hpp,5054,135,0,keep-library,,2ac05dc38308af97704ffb20f3d9a6c19d91cf89b2e4647877e8d0c48e4b779b
+include/travel/model.hpp,3198,110,0,keep-library,,15c9184ee7aee529eeb11a2e7bc038bd024a7e43a9d8f092813f14cf77c56adb
+include/travel/planner.hpp,3663,105,0,keep-library,,61dac8b207c300211261837eb456990f07f361083cbed91eac044ed37534cd67
+include/travel/tick.hpp,161,10,0,keep-library,,1c46e63f6312b0e7b6fb03fc3b4bef5d6068d37500c115cce393373f67544632
+include/worldgen/connectivity.hpp,3111,80,0,keep-library,,3a189f901329fa3f103b9a603dffaa0e73641ab78a047590f2325f56bd809461
+include/worldgen/free_warp.hpp,3539,81,0,keep-library,,0e0ae952e535c35f4dfe5f99f840faa493e0845bd5dace695767d110fc270325
+include/worldgen/hybrid_search.hpp,6800,143,0,keep-library,,618552c2bc91d0e2233ec63c3dfb7281209f46ecdd84d09d5c0581527017d1fc
+include/worldgen/warp_types.hpp,571,33,0,keep-library,,395123b363940db128cc399973dabc8a815daa6800c8509e462e20df8478b0e9
+include/worldgen/world.hpp,6604,158,0,keep-library,,983d8a6132ebac8f244f9724d9f62ad33fd1094cf78598c6a9b9513607a8f16a
+plan.md,3740,33,8,history,names@11,157e7f33fb67cb91e28a00337d02d2152bb8593c77b124c5efd6bba73639c92f
+README.md,61038,647,8,check-doc,lr5@42 scenarios@549 names@64,768c24ed8a75e81c0667ad177a12f27175ecbd32a505b6727b9dea17a80702db
+review/cleanup_evidence.zip,35638,,8,history,,6e83b8b1e468afdf4427ab301c8c9a5976d2ea5749ef515b3fb16f316350b4c5
+review/cleanup_plan.md,1914,13,8,history,,55329c234f5980025f6bfdfad3a0b5e1750fab5e6ba1d2660b7a1a5e4008150c
+review/cleanup_review.md,18543,65,8,history,lr5@24 scenarios@24,2d01ee0fb5aae96ff131e08cb24deaf2f5eef1f3abfbc69890a65d4ec7d75458
+review/lr5_probe.cpp,2475,64,8,archive-probe,lr5@1,37f6a2357aec8125c1ead65d484f7e6a8aa3ecfc0eb5d221198bc910cf3af4e0
+review/nexus_architecture_evidence.zip,21584,,8,history,,4221d46e24db82499384fab899b4392199ba3afefc7115cbd4f13a68bb175d5a
+review/nexus_architecture_review.md,42388,152,8,history,lr5@7 style@72 scenarios@121,23c9a8856aa354503c0cab1c2ba5a92a6b39d86a3ca193ad43719070d6229b29
+review/NEXUS_AUDIT.md,151090,540,8,history,lr5@3 names@376,50fd19a175d11143f87c87fcc55f75585a871ec0a3fc6084823e4342f58f4402
+src/app/application.cpp,7417,162,5,session,lr5@2 scenarios@2,08f7424c3dfcad401cd592651fb349dec2a7f385f521c9cd44838304c8fb8ac1
+src/app/camera.cpp,20860,618,5,session,lr5@2 scenarios@2,18f3f9c7c6741a63798c5bc4d8aebacb30a4ab8f720a0726343c880d896daf97
+src/app/demos/agents.cpp,3920,79,2/5,move-contracts,lr5@1 scenarios@1,51f5c39d602c8870aaa255c4b7e951a87beff22a3a329d31bbf0455c2a5720ef
+src/app/demos/factions.cpp,6279,121,2/5,move-contracts,lr5@2 scenarios@2,d475ebd3039d079f255e2fe6a429fd232909ccee6896c97dd0f8d5311385ca18
+src/app/demos/travel.cpp,2988,61,2/5,move-contracts,lr5@2 scenarios@2,24e631820d377eae1545dc5fecc6cf420281b0adf3e7c29c5904eebf5f1a808f
+src/app/demos/world.cpp,4016,74,2/5,move-contracts,lr5@1 scenarios@1,23734b748b1be3049830256434a9d04f248d3bf8d859e0854f52e0c8ae9a5dee
+src/app/input.cpp,25572,611,5,session,lr5@2 style@353 scenarios@2,5a6a4c377974264719546ba15c6cf3f730441b3632495054554f74cae2206e59
+src/app/map/render.cpp,34407,955,4/5/6,render,lr5@2 belt@280 scenarios@2,666adb71e150269a95da1a39321d2f7ecf066392e59957833f3a814a26dc70bf
+src/app/presentation_profile.cpp,1374,34,5,session,lr5@2 belt@11 scenarios@2 names@25,2c1b9f451d570542f3f65daa1d75eeade4fbef31c9687ddf0ee4206ba419c040
+src/app/render/assets.cpp,3035,72,4/5,ui-model,names@40,c0692329c6f7b30931eab3f181ee805c3041fbd5f81a282d49bed1fc907001a2
+src/app/render/effects.cpp,3330,71,5,check-ui,,58edc38233ea9e862fe8ff92702c0e71c37355db7f66d54499aef26cd43dfb13
+src/app/render/scene.cpp,47159,1085,4/5/6,render,lr5@2 style@808 belt@160 scenarios@2 names@145,9f9c126981d545d7b81e62c560d24311713a846a9862b93521761ab3c15045f1
+src/app/strategy.cpp,6695,134,2/5,move-contracts,lr5@4 scenarios@3,b0cd94781864e0811dba8049db8244fb57100f5d3540248cbd31c2ba7e5a796c
+src/app/ui/format.cpp,4311,107,4/5,ui-model,style@35 names@36,92d8454ae38a1ea4f10b948f7aebc4a4a7888e2591bb7b996ff33e3a700f2a0b
+src/app/ui/hud.cpp,32025,633,4/5,ui-model,lr5@1 style@256 scenarios@1 names@495,26857643b44f78f4a67ae1e7d56d1914f4dcd9f5a1a6602c5e022f00d4ac8264
+src/app/ui/navigation.cpp,17304,338,5,check-ui,,20fc17454ed07dcc77eb825dcdd60b4345a7f7b556583c3ff231b7af1d07f458
+src/app/ui/observer.cpp,7490,169,5,check-ui,,315165a1f1c0508d39cb84c22e1a02d1081224a2cbe0e73262525ab7a3e9271f
+src/app/ui/observer_panels.cpp,12450,240,5,check-ui,,77e35dd55b010156d664ee63c0843e872ee7bf923b5dd432dfc6282e408c6797
+src/app/ui/pilot.cpp,9776,168,4/5,ui-model,style@104,12d566222694dc0bf6056638eb1dcaa8240ba066c0a256df9d15552017a5721c
+src/app/ui/session.cpp,4495,94,5,check-ui,,e482c2104bf759e3e8225b6a086375a97ee0384e225b04ad397052b986df8411
+src/app/ui/strategy_orders.cpp,15893,307,5,check-ui,,cace274620013e61880ee25275166a399f72b22822253ad69f1e778ccd201ada
+src/main.cpp,2490,48,5,cli,lr5@28 scenarios@1,f34080d24b8ec0a139a2cf92af796635c6f913b5818401d7bf1b4781b08069b4
+src/scenarios/generated_session.cpp,759,18,1/3,keep-entry,scenarios@1,d490acc95d2a0c37b08a7e34195dd8d6c931fcfcc0fb15fb41de270eb3f67705
+src/scenarios/lr5.cpp,43321,966,2/7,replace-then-retire,lr5@2 style@757 belt@217 setup@897 scenarios@2 names@35,116c6c4bfa8351da7548ef7ce501a378702ea06f388896d41d9c7ca523d66f49
+src/scenarios/scaling.cpp,1977,44,2/7,replace-then-retire,lr5@2 scenarios@1,fde5ff9167d60dfc56c1ee7fb655a8b8c74afe1a3fec08721d6c4bd159c25212
+src/scenarios/strategy.cpp,3368,63,2/7,replace-then-retire,lr5@2 scenarios@1,b5888b8438ddfc1f40cff42cf30a259112f95bbafbf68bc25ce37394e02311af
+src/sim/agents/agent_simulation.cpp,21318,426,5,check-pilot,,f785f04639d918f1f157b485432dafb45abb4e2ba7a6d95d2910e5cf34c0ce2d
+src/sim/agents/dispatch.cpp,17250,375,5,check-pilot,,33046be947802845cc7b000a2b62e91dc0e91c274a98d846fef1d3375f6af5e6
+src/sim/agents/execution.cpp,31665,562,0,keep-domain,,a247d9eb725481dae1f453c6dac750c8e249e8598d3c5ada70b4e36bd0935f22
+src/sim/agents/mission_state.cpp,5490,133,0,keep-domain,,5d4ed9bd23e558b0ff1e98a0d09ac98c5308c8da6b8ca4ef77c5e9dbdc87ac73
+src/sim/agents/observation.cpp,15683,284,0,keep-domain,,7e8f255b3fcdc4a42b765ab29b2eb44da3ab40af3b8efa7a6386cf4ba3a4ffe0
+src/sim/agents/planning.cpp,18025,298,0,keep-domain,,2f974e7290789d6080b040137f9824e721e50e190eb5a7e8ac173c1a2ef00de8
+src/sim/agents/work_rules.hpp,2438,67,0,keep-domain,,0d0e15e40e57743cc4369734bc70dc254a2188ee5f21528578cbadf4ea3ca764
+src/sim/agents/world_agent_store.cpp,3644,105,0,keep-domain,,a82e1c03b3c9aefca36a7ef8544012dd7aa6d19422472fe746d3b8b2a0eae84d
+src/sim/factions.cpp,6506,139,0,keep-domain,,ab4edbb8aded8872e9a08bd1f8140226e7dac8ba044aaf4f6dc886c04b98dfaf
+src/sim/flight/coasting.cpp,5379,104,5,check-pilot,,777ccf5f8ccf6e82900a4b29a9318fc872b0dfac2a9f51cbaad72601b006f221
+src/sim/flight/docking.cpp,26236,610,3/5,check-policy,,58fdf04092586bae35f49244e54a43cbea76a418f508928d3dbfeeedfa1aae38
+src/sim/flight/flight_objects.cpp,9975,211,4,decouple-style,style@138,e4d0bb54bb4bde7b68080b38c77fe062e5cc7c181f06d92bb5234d33767e17b4
+src/sim/flight/spacecraft.cpp,13032,307,5,check-pilot,,747c5ee544537971ac5e084132f5619b19fc7d62c9e6266f5e7a91765d751576
+src/sim/flight/spacecraft_mass.cpp,957,34,4/6,check-projections,,bf350e6fb18a2e784dbd2a9c5d9454ac2bdde5d5323134d3bc579d3f4bd451c2
+src/sim/flight/station.cpp,11088,275,3/5,check-policy,,b71db45244039df346ba5fd3110ca4fac06050562e6981df2c5f13ef4d23fd92
+src/sim/flight/targeting.cpp,4393,93,5,check-pilot,,2a73f1bb4580f168c22c4d51497c5b2a16d34d62fb1ad551275cb70b84fcf90b
+src/sim/flight/weapons.cpp,19427,474,5,check-pilot,,b4be5bf628c40896495b69f69935952d2947b52a2fefb7d04bbc2ab5e9468c2c
+src/sim/models/assembly.cpp,29533,569,4,decouple-style,style@419,d6ce647e38674e59a8e9edfefa93c195346fc9e6bd38e43460ad4cb4186abaa3
+src/sim/models/construction.cpp,4472,107,4/6,check-projections,,dc30e2aa8e4205fd1a85dd9260a13306f3b8bea421f2687cd87d691d6a570879
+src/sim/models/frontier_models.cpp,3480,70,3,model-policy,setup@8,11146552ce3705a0d4173176f4fd45a5d9a9f25e8953120c32c6f8181625876f
+src/sim/models/prototype_catalog.cpp,5100,129,0,keep-domain,,dc5a8341dfdd6059c5c1f15cde0a20c07acf7784860372933a6b793daf95a6e2
+src/sim/navigation/hierarchical_navigation.cpp,8136,195,0,keep-domain,,f2e650f48b53d816e9089b4d0055c1c4a4db6b90c7706c70e91efdd58fc7efe5
+src/sim/navigation/hierarchical_preview.cpp,6466,125,0,keep-domain,,4278d4ac2ebd7c3ad5e1e390b8de07f1899adf2e2783660b8c8a450e6ee692af
+src/sim/navigation/hybrid_routes.cpp,11208,190,5,check-pilot,,fc1a78fe921ca5f07ecb364b48cc806d20d930d8483ba83b9101e28650622a58
+src/sim/navigation/navigation_network.cpp,6912,175,0,keep-domain,,5077a2919d93e7b564aec1e041bb9f73bb585c5c6860facdbb9e2e565fbcc18e
+src/sim/navigation/route_planner.cpp,8122,188,0,keep-domain,,a8ae7f5faecf24b3b83ad1080501c079ba30e1be9e185b25d2146ed01fcdad63
+src/sim/navigation/warp.cpp,29628,590,5,check-pilot,,76d2e5aeacdc75bc9c3f80d2db07e61272eda57cbe48dab9e7dd7252d9911985
+src/sim/physics/collision_geometry.cpp,1994,73,0,keep-domain,,fa8893ba73683f067eaf1850a7689a8939703b2feddc12c934489a4eb5f02eb6
+src/sim/physics/collisions.cpp,38670,838,6,spatial,belt@113,6a7635185555dec2e6255c9470809191e0a973fc7d823c40f8414923b09a6634
+src/sim/physics/gravity.cpp,14827,402,4/6,check-projections,belt@134,e95b4ae19ecaf0d1f2a4eab86586585d3e26ca2f2c6f68cf33e3435104569c05
+src/sim/physics/gravity_frame.hpp,7371,177,6,spatial,belt@106,36401e596847878566485156601c49b64cc95e38aba96f9b974f92bef614cdf6
+src/sim/physics/rigid_body.cpp,1410,37,0,keep-domain,,9d0aceb750baea0a0433df722abff29dd7d3aa24795e7d284aed765310c9ddf8
+src/sim/simulation.cpp,22404,546,5,check-pilot,,29a0e9d5fa5260e9c7c721933985c32701d418ccf59b0b864d7fc863c647a9dc
+src/sim/world/asteroid_motion.cpp,3542,91,0,keep-domain,,a0d0317a1eed9d2bf7c621a97a42d71beceee392220e4fb3274d6cae9447ea18
+src/sim/world/autonomy.cpp,13888,272,5,check-pilot,,e8c3bc502ef6eaac2ce4199c3b7e09aa7a04047cfb0084d5ad1e3382444d0398
+src/sim/world/celestial_objects.cpp,7001,132,6,spatial,style@32 belt@79,3ff3fee78e25ac5929d12f48a5be9013bb998fe1aff040e7fc293ede68979cae
+src/sim/world/dynamic_objects.cpp,7475,151,4,decouple-style,style@72,8a59d7ecaab1db9d8df9f09cb48a04dda9b25e278a96b402e25fa12fa062b6a2
+src/sim/world/frontier.cpp,21368,415,3,model-policy,belt@44 setup@153,6071566426dd522b6e61e916c16b139118ad5971b5414889b6badd15fa51b164
+src/sim/world/initial_scene.cpp,9972,224,6,spatial,,352ffa060b7555ca78c4a1f6256419ec65e9bbe4aafb941368fb3b968ed6a72e
+src/sim/world/orbital_motion.cpp,17778,375,6,spatial,belt@177,aad7324bd2ab694e24400648040f671747947e45e899bd856c9d503673623271
+src/sim/world/region_install.cpp,8685,170,6,spatial,,441c740cb8c2f125008546ccdcb30906d5623edbe0fcf91db42b195bc873c7e8
+src/sim/world/universe.cpp,14774,324,5,check-pilot,,33ca54ede09fff860f8d350076ddda61fcdcc110fdddfc9821f6f2c1ebf35912
+src/sim/world/universe_builder.cpp,13672,291,6,spatial,belt@197,b86a69d0d38c812fa5954faf2a212c84a714d9ae53c61a2c66ec1f323455cc3f
+src/sim/world/world_loader.cpp,15695,287,6,spatial,setup@191,1a785110d22ce375c748a49237a2cb43b669a024a3e00d00d6138f7165b58d26
+src/sim/world/world_registry.cpp,2944,87,0,keep-domain,,aa5f9c7ed5d247bc87e7d73d921b8e86fa1edc75f0447238f1b1dca8819cfb03
+tests/agent_route_contract_tests.cpp,16148,263,2,migrate-fixture,,f81ea0e05a5acb7aaaa91db4c4edb90410b522436ec50257414e71e5bff59206
+tests/agent_scene_knowledge_tests.cpp,3759,70,2,migrate-fixture,lr5@2 scenarios@2,40a4a97304ac4fc04dec321ddc501b9b636987f9008153768fd9cb9699643937
+tests/agent_session_reset_tests.cpp,5585,115,2,migrate-fixture,lr5@2 scenarios@2,fc112b12dd170df2c6493738a384ce60dddfb3156e2cbff4e767454bb17ee21c
+tests/agent_work_contract_tests.cpp,30878,533,2,migrate-fixture,lr5@2 scenarios@2 names@93,ed87e185561228caf6cdd945964fbe166630259c985385caeb19d46934954b29
+tests/agents_core_tests.cpp,8902,211,0,keep-test,,570c9aea07354ae1b563dafe197403e046a1cb027b0fab83e0ad42cbd81bb4c5
+tests/agents_sim_tests.cpp,23089,400,2,migrate-fixture,lr5@3 style@121 scenarios@3 names@26,1c568528c33f53b8b1960ddcd32e6713e8c84467316d304243e0b8f43d13bfda
+tests/binary_heap_tests.cpp,5794,150,0,keep-test,,9c9d741a01a90023d99e8e8245b3fea76d26d606321afbc11732b4f1b0a0c69a
+tests/civilian_approach_tests.cpp,1436,32,0,keep-test,,594f150ce6b7b57b009238ea883a052ad9b43593b5f222626cdcf385e49825c5
+tests/dense_storage_tests.cpp,7175,182,0,keep-test,,d3facd99518b6a741671cd26c9f32cfd8c095232b83ee4735504170961cc57d7
+tests/docking_boundaries_tests.cpp,6727,123,0,keep-test,,ed6278ae41896f30fd4aabf227feec0c5b8950eb46fa8b818a69332323420952
+tests/ecs_model_tests.cpp,4116,124,0,keep-test,,ddb0e16e6808b820c2a12115018e8b2ad01c19fe12d0bc21d14efda682cf3fec
+tests/ecs_orbit_tests.cpp,3954,96,1,neutral-orbit,lr5@1 scenarios@1 names@14,283b020acde5636aa751b3ab803c295c819ad2c7b6f2ec8e0d03b9e0a3cdb289
+tests/ecs_tests.cpp,24621,502,0,keep-test,,01e20469b4a63e1a8adfaa1546d762e5123d8b7684cdcac315cada27f53db0fa
+tests/factions_core_tests.cpp,5238,119,0,keep-test,,61a207253ec642cfffc004b5ed1f0db0ff3a620a0e280f586fd424768009d705
+tests/frontier_tests.cpp,34012,667,3/6,test-start,setup@31,021d745460eb1d16a5bfa63e0c851760703183d5639259864d65256d8ac11db3
+tests/gate_fixture.hpp,1766,41,2,migrate-fixture,lr5@5 scenarios@5,d0084ef301218d238a8173a39c405fe5f13f988005a97972b4eca0f1ce2a239a
+tests/graph_failure_tests.cpp,6844,176,0,keep-test,,dc77d3ec0011a5adb6ae4083d26b2f92542ad4c090ab0c8be34d28c7abad05ea
+tests/graph_model_tests.cpp,8245,200,0,keep-test,,e2a8684977a79582c83d9982f51774e8a4b115f91a8d161770b5e7add0433ba9
+tests/graph_test_support.hpp,1163,47,0,keep-test,,af705f9b624f4223aaec3618bcb82899b6cd98cc9f9a490943e619a976f862f1
+tests/graph_tests.cpp,17735,371,0,keep-test,,6ecfa612de067ae58c2f2d1d4d02c58c12aa6cc1a5db9cf2fc297a2e04d9d7e3
+tests/hierarchical_navigation_tests.cpp,3775,89,0,keep-test,,7e2bfebc904a420c80382de89602f282752eed2988a450bb383190aa5db1376b
+tests/model_fixture.hpp,5253,103,0,keep-test,,79e94eb9ff4420cac18dfeb86c834467e27de6ade03c83fcf35dae16a631be9a
+tests/navigation_index_tests.cpp,6734,149,2,migrate-fixture,lr5@1 scenarios@1,9ee56fa1e794e944c270f24c6f6836eab7292b3ea7c7b1ec1c4ac72c04627e35
+tests/order_lifecycle_tests.cpp,21318,409,2,migrate-fixture,lr5@2 scenarios@2,f5dfa6f138a548ffb1754e8e3ac39134601b13f57b73eb064833162a7b45004e
+tests/overlapping_depot_tests.cpp,8323,138,2,migrate-fixture,lr5@3 scenarios@3,105f6b75228fd275e504e3fd3023056677313598ef1439550815e39f5ab1ad48
+tests/physics_tests.cpp,121372,2426,2,split-physics,lr5@2 style@95 scenarios@2 names@116,38fec55fe347f41072d4d4f638e683d9ecf0f723740d4ab63bb6e91314a67cf6
+tests/prototype_catalog_tests.cpp,38819,760,4,test-metadata,style@424 setup@303,efbd94dc668bdd74ff5d771c14f58f12c4ed9b65bfbcf965ddbe8cc90170b61b
+tests/railgun_allocation_tests.cpp,5377,123,0,keep-test,,f34bc4feb8e36b941bae0ac99e8c520ed14ea77e9cf4092012ea53c47376723a
+tests/region_contract_tests.cpp,5119,84,2,migrate-fixture,lr5@1 scenarios@1,15e810255b20ed0b603fd6a0219f4b6438b6939fd9e58da240d5a44188748b7a
+tests/retired_order_service_tests.cpp,7226,132,2,migrate-fixture,lr5@3 scenarios@3,57cc1424f401123bb74f7d9803a4a9915832e4bb720532b6e0a1a076199eefbd
+tests/route_diagnostics_tests.cpp,8467,167,2,migrate-fixture,lr5@1 scenarios@1 names@107,2eeb8970a100eca47b2ddc0799d58bd6b724deaa1bd429e2279283fc48a80718
+tests/scaling_sim_tests.cpp,5797,113,2,migrate-fixture,lr5@2 scenarios@2 names@22,85b9cbfb4ae9ec473b9735d8142bf91d44c519e1a16a82b7fd0118074276d6ad
+tests/scaling_world_tests.cpp,4161,81,2,migrate-fixture,lr5@2 scenarios@2,9b09bc6ead20234eedf885e5917784c872489e83ae25e67be82cc92dff42f5f3
+tests/search_algorithms_header_tests.cpp,975,24,0,keep-test,,8ea08c94b58a73a9a84968f89bbf6ab49e71bfb63689a0d9ab70f11249cafdea
+tests/search_cost_tests.cpp,8457,183,0,keep-test,,73d347e6934030391aae32f23a0a0bff4f2657b59cd2be3bd0336a906535241f
+tests/search_lab_tests.cpp,5017,89,0,keep-test,,7e23f1d00175de1ce30d79b0da7ebdf55155614d7bc91d75c7c4e35714856257
+tests/search_model_tests.cpp,4937,128,0,keep-test,,fad0c5d14905e5df38a5c27881c6e3a93397e3e09532d1bd345981f75225be5c
+tests/search_solver_tests.cpp,12084,305,0,keep-test,,0e27982b8a2d53988dc64f8e859e13bcd9d64b8255459fdfa10d77b43a659286
+tests/search_tests.cpp,10632,231,0,keep-test,,ebd7a25f6e8d4b837021c2f1681e0b7c2d9ac57efac12b6a252a441abfd6b0ce
+tests/search_traversal_tests.cpp,11345,266,0,keep-test,,bc0fe9853f24121d29e53981dd47bd286fcd92f7d7d2f22cc747c77f966125e4
+tests/search_yen_tests.cpp,16239,316,0,keep-test,,46c4922d85aa1b930e9723f3718e306ef96a2025771e58faae00eedea3bed76e
+tests/simulation_clock_tests.cpp,3774,79,2,migrate-fixture,lr5@2 scenarios@2,b9c93672fcd74adef01bc2b8e5ddf30c2a14242e14d381b5597666bb34dd23cf
+tests/simulation_scheduler_tests.cpp,2110,58,0,keep-test,,1878909c23896ab42ba368e245d117c2ea47e4e0feba62c77da2188089e10691
+tests/strategy_assignment_failure_tests.cpp,9764,180,2,migrate-fixture,lr5@1 scenarios@1,8e5dd3d47f660657515ad5006d60f2f55a097a8fa148d28639b5b8855bb00a5c
+tests/strategy_logistics_tests.cpp,10157,146,2,migrate-fixture,lr5@3 scenarios@3,c924693d3778ea1e362689d5d2767559208b78620ae2706f9f4924e0b4fe1013
+tests/transit_ui_tests.cpp,19458,346,2/4/5,split-ui,lr5@167 scenarios@2,5702675aae202caf2125c6eff0601cc0af0ac953ec8744364357fcdd36594be7
+tests/travel_core_tests.cpp,4040,62,0,keep-test,,3494107e4049bfff762a81004e8137d9a96d4bda13742a75ad026648b093a87c
+tests/travel_sim_tests.cpp,35195,543,2,migrate-fixture,lr5@2 scenarios@2 names@263,8b12c5028d15a4f3028268054d13eb830e93d02388781987d27611adf3694e65
+tests/universe_builder_tests.cpp,11899,232,6,test-regions,belt@148,a1a71e8a70f7316a1c3178b5e6206cf0dbfb829f9ef4e64602ca19128eed8424
+tests/view_model_tests.cpp,2397,45,0,keep-test,,3bedda783666723c0a803f72fbcd4366c4bd4c4aacaa5e52cc5be548af2c5a5b
+tests/world_definition_tests.cpp,42157,766,6,test-regions,lr5@416 setup@633,167cb041315764b62c287bf522293db06b5a1d64bf66cec9af8491ab05413a97
+tests/world_ecs_tests.cpp,14767,329,0,keep-test,,9961033643dbdc4c0718187ed6f1a20f50c9dbf95af56f7d07cfee2d5371074d
+tests/world_geometry_fixture.hpp,8395,177,0,keep-test,,36273d9c1ac2da883033fe6c0405c99a793aaba0bf50e730b640b39f33f032a3
+tests/worldgen_sim_tests.cpp,3501,53,2,migrate-fixture,lr5@2 scenarios@2,0e78d120bb33dd00ac2d83b6fad2adf455307bc0078f30faa616516684a86887
+tests/worldgen_tests.cpp,6961,122,0,keep-test,,9f01e86daef8b4c36adc4439a46b6cd29cd77000b496b0a67be617a1ff82a0f2

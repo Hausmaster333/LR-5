@@ -1,7 +1,7 @@
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include <agents/execution.hpp>
-#include <scenarios/strategy.hpp>
+#include <support/strategy.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -21,7 +21,7 @@ void require(bool condition, const char* message) {
 }
 
 struct Flight {
-    sim::Simulation world = scenarios::make_lr5_simulation(871);
+    sim::Simulation world = fixtures::port_simulation(871);
     sim::AgentSimulation controller{world, {24, true, true}};
     const sim::StrategyScenario route = sim::create_strategy_scenario(world, controller);
 
@@ -139,7 +139,7 @@ void cancellation_wins_on_load_tick() {
 
 void cancel_accepted_approach() {
     Flight flight;
-    require(flight.controller.add_depot(flight.route.transfer,2,8,2,0,sim::CargoKind::Propellant),
+    require(flight.controller.add_depot({flight.route.transfer, flight.route.transfer, 0}, 2, 8, 2, sim::CargoKind::Propellant),
             "deadhead source depot");
     auto* ship = sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship);
     ship->body.velocity.x += 8.0;
@@ -187,7 +187,7 @@ void independent_orders_and_competition() {
     Flight flight;
     const auto* anchor = flight.world.find_beacon(flight.route.source);
     const auto* system = flight.world.find_star_system_for_beacon(flight.route.source);
-    const auto second = flight.world.spawn_model(scenarios::circular_placement(flight.world,
+    const auto second = flight.world.spawn_model(fixtures::circular_placement(flight.world,
         *flight.world.model_of(flight.route.ship), system->id, anchor->orbit.semi_major_axis,
         std::atan2(anchor->body.position.y, anchor->body.position.x) + 1e-4));
     flight.world.set_ship_faction(second,1);
@@ -248,7 +248,7 @@ void orders_require_physical_presence() {
 
 void cancel_during_transit() {
     Flight flight;
-    require(flight.controller.add_depot(flight.route.transfer,2,8,2,0,sim::CargoKind::Propellant),
+    require(flight.controller.add_depot({flight.route.transfer, flight.route.transfer, 0}, 2, 8, 2, sim::CargoKind::Propellant),
             "deadhead source depot");
     auto* ship = sim::WorldGeometryFixture::find_ship_for_setup(flight.world, flight.route.ship);
 

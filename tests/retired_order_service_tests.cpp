@@ -1,9 +1,9 @@
 #include "model_fixture.hpp"
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include "gate_fixture.hpp"
 #include <iostream>
-#include <scenarios/strategy.hpp>
+#include <support/strategy.hpp>
 #include <stdexcept>
 
 namespace {
@@ -14,18 +14,18 @@ void require(bool condition, const char *message) {
 } // namespace
 
 void finish_service_and_dispatch(bool delivered) {
-    auto scene = scenarios::make_lr5();
+    auto scene = fixtures::port_world();
     auto catalog = scene.catalog->snapshot();
-    const auto designs = catalog->matching<scenarios::CivilianModelRole>();
+    const auto designs = catalog->matching<fixtures::CivilianModelRole>();
     const auto hauler = std::ranges::find_if(designs, [&](const auto& model) {
-        return *catalog->try_get<scenarios::CivilianModelRole>(model) == scenarios::CivilianModelRole::Hauler;
+        return *catalog->try_get<fixtures::CivilianModelRole>(model) == fixtures::CivilianModelRole::Hauler;
     });
     require(hauler != designs.end(), "missing freighter");
     const auto variant = model_fixture::service_variant(*catalog, *hauler, 1e6, 2);
     scene.catalog = catalog;
     GateFixture f(std::move(scene));
     auto& world = f.world;
-    const auto id = world.spawn_model(scenarios::circular_placement(world, variant, f.systems[0].system_id, 2.5e9, 0));
+    const auto id = world.spawn_model(fixtures::circular_placement(world, variant, f.systems[0].system_id, 2.5e9, 0));
     auto& courier = *sim::WorldGeometryFixture::find_ship_for_setup(world, id);
     world.set_ship_faction(id, 1);
     sim::AgentSimulation controller(world);
@@ -34,7 +34,7 @@ void finish_service_and_dispatch(bool delivered) {
     const auto service_beacon = f.systems[1].beacon_id;
     const auto destination = f.systems[2].beacon_id;
     for (auto point : {start, service_beacon, destination})
-        require(controller.add_depot(point, 4, 8, 2), "F2 depots");
+        require(controller.add_depot({point, point}, 4, 8, 2), "F2 depots");
     const auto step = [&] {
         controller.tick(world.tick());
         f.step();
@@ -65,7 +65,7 @@ void finish_service_and_dispatch(bool delivered) {
                 controller.depots().at(start).reserved_in == 0 && !courier.warp_drive.active() &&
                 courier.fuel_mass == 10,
             "F2 no speculative cargo lease while service unavailable");
-    auto &station = sim::WorldGeometryFixture::station_for_setup(world, scenarios::lr5_solar_station);
+    auto &station = sim::WorldGeometryFixture::station_for_setup(world, fixtures::home_station);
     const auto &beacon = *world.find_beacon(service_beacon);
     sim::WorldGeometryFixture::set_beacon_exit_radius(world, service_beacon, 350);
     const double sign = delivered ? -1.0 : 1.0;
@@ -81,7 +81,6 @@ void finish_service_and_dispatch(bool delivered) {
     port.local_position = {};
     port.outward_normal = {-sign, 0};
     port.maximum_ship_length = courier.length + 20;
-    port.dock_class = sim::DockClass::Heavy;
     port.corridor_half_width = courier.bounding_radius + 100;
     port.occupied_ship.reset();
     station.ports = {port};

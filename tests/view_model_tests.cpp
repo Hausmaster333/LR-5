@@ -1,4 +1,5 @@
 #include "graph_test_support.hpp"
+#include "app/camera_controller.hpp"
 #include "app/view_model.hpp"
 
 #include <cmath>
@@ -6,6 +7,11 @@
 int main() {
     return graph_tests::run([] {
         using graph_tests::expect;
+        CameraController camera;
+        camera.request_zoom(15);
+        expect(camera.zoom_remaining == 8 && camera.consume_zoom(0.01) > 1, "smooth zoom bound");
+        camera.request_zoom(-0.2);
+        expect(camera.zoom_remaining == -0.2 && camera.consume_zoom(0.01) < 1, "immediate reversal");
         const app::MapTransform original{{2e8, -9e8}, {640, 360}, 0.02};
         const sim::Vec2 cursor{260, 517};
         const auto world = original.to_world(cursor);

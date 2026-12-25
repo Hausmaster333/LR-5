@@ -1,5 +1,5 @@
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include <sim/agents/agent_simulation.hpp>
 #include <sim/fixed_step_driver.hpp>
 
@@ -14,12 +14,12 @@ void require(bool condition, const char* message) {
 }
 
 auto run(sim::CivilianSchedule schedule, double fps, double time_scale) {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     const auto& beacons = world.active_star_system().navigation_beacons;
-    const auto origin = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-    const auto destination = std::ranges::find(beacons, "Saturn: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    const auto origin = std::ranges::find(beacons, "Source: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    const auto destination = std::ranges::find(beacons, "Hub: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
     require(origin != beacons.end() && destination != beacons.end(), "scene has no demo beacons");
     auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
     ship.body.position = ship.previous_position = origin->body.position;
@@ -59,7 +59,7 @@ auto run(sim::CivilianSchedule schedule, double fps, double time_scale) {
 }
 
 void docked_aggregate() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::network_simulation(871);
     const auto found = std::ranges::find_if(world.spacecrafts(), [&](const auto& candidate) {
         return candidate.docked() && candidate.current_system_id != world.active_star_system_id_value();
     });

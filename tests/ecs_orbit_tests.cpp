@@ -1,4 +1,3 @@
-#include "scenarios/lr5_parameters.hpp"
 #include "sim/physics/constants.hpp"
 #include <ecs/ecs.hpp>
 #include "sim/physics/rigid_body.hpp"
@@ -11,29 +10,21 @@ namespace {
 struct LocalMotion {};
 struct InTransit { int destination; };
 
-constexpr double mu = sim::constants::gravitational_constant * scenarios::lr5_parameters::saturn_mass;
-constexpr double radius = scenarios::lr5_parameters::pan_orbital_radius;
-constexpr double dt = 10.0; // Шаг контрольной орбиты из test_velocity_verlet_orbits.
-
-sim::Vec2 gravity(sim::Vec2 position) {
-    return -position.normalized() * (mu / position.length_squared());
-}
-
-int advance_local_bodies(ecs::Registry& registry) {
-    int advanced = 0;
-    for (auto [entity, body, local] : registry.view<sim::RigidBody2D, LocalMotion>()) {
-        const auto before = gravity(body.position);
-        const auto predicted = body.position + body.velocity * dt + before * (0.5 * dt * dt);
-        body.clear_accumulators();
-        body.integrate_velocity_verlet(dt, before, gravity(predicted));
-        ++advanced;
-    }
-    return advanced;
-}
-
-} // namespace
-
-int main() {
+int check_orbit(double mu, double radius, double dt) {
+    auto gravity = [mu](sim::Vec2 position) {
+        return -position.normalized() * (mu / position.length_squared());
+    };
+    auto advance_local_bodies = [&](ecs::Registry& registry) {
+        int advanced = 0;
+        for (auto [entity, body, local] : registry.view<sim::RigidBody2D, LocalMotion>()) {
+            const auto before = gravity(body.position);
+            const auto predicted = body.position + body.velocity * dt + before * (0.5 * dt * dt);
+            body.clear_accumulators();
+            body.integrate_velocity_verlet(dt, before, gravity(predicted));
+            ++advanced;
+        }
+        return advanced;
+    };
     ecs::Registry registry;
     const auto ship = registry.create();
     const auto other = registry.create();
@@ -93,4 +84,12 @@ int main() {
         std::cerr << "Failed to resume local motion with the original handle\n";
         return 1;
     }
+    return 0;
+}
+
+} // namespace
+
+int main() {
+    return check_orbit(sim::constants::gravitational_constant * 5e26, 1.4e8, 10)
+        || check_orbit(3.986e14, 7e6, 1);
 }

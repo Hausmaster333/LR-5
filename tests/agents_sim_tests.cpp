@@ -1,6 +1,6 @@
 #include "model_fixture.hpp"
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include <sim/agents/agent_simulation.hpp>
 
 #include <algorithm>
@@ -18,19 +18,19 @@ void require(bool condition, const char* message) {
 }
 
 void cargo() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     const auto& beacons = world.active_star_system().navigation_beacons;
-    const auto earth = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-    const auto saturn = std::ranges::find(beacons, "Saturn: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-    require(earth != beacons.end() && saturn != beacons.end(), "missing scenario beacons");
+    const auto source_planet = std::ranges::find(beacons, "Source: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    const auto hub = std::ranges::find(beacons, "Hub: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    require(source_planet != beacons.end() && hub != beacons.end(), "missing scenario beacons");
     auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
     const auto ship_id = ship.id;
-    ship.body.position = ship.previous_position = earth->body.position;
-    ship.body.velocity = earth->body.velocity;
+    ship.body.position = ship.previous_position = source_planet->body.position;
+    ship.body.velocity = source_planet->body.velocity;
     sim::AgentSimulation agents(world);
-    require(agents.assign(ship_id, {1, agents::Role::Cargo, earth->id, {saturn->id}}, earth->id),
+    require(agents.assign(ship_id, {1, agents::Role::Cargo, source_planet->id, {hub->id}}, source_planet->id),
             "assignment refused");
     bool took_control = false;
     bool returned = false;
@@ -58,21 +58,21 @@ void cargo() {
 }
 
 void approach_before_warp() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     const auto& beacons = world.active_star_system().navigation_beacons;
-    const auto earth = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-    const auto saturn = std::ranges::find(beacons, "Saturn: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-    require(earth != beacons.end() && saturn != beacons.end(), "missing approach waypoints");
+    const auto source_planet = std::ranges::find(beacons, "Source: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    const auto hub = std::ranges::find(beacons, "Hub: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    require(source_planet != beacons.end() && hub != beacons.end(), "missing approach waypoints");
     auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
     const auto id = ship.id;
     ship.body.position = ship.previous_position =
-        earth->body.position + sim::Vec2{earth->activation_radius + 60.0, 0.0};
-    ship.body.velocity = earth->body.velocity;
+        source_planet->body.position + sim::Vec2{source_planet->activation_radius + 60.0, 0.0};
+    ship.body.velocity = source_planet->body.velocity;
     const auto fuel = ship.fuel_mass;
     sim::AgentSimulation agents(world);
-    require(agents.assign(id, {21, agents::Role::Scout, 0, {saturn->id}}, earth->id), "approach mission");
+    require(agents.assign(id, {21, agents::Role::Scout, 0, {hub->id}}, source_planet->id), "approach mission");
     agents.tick(0);
     require(!ship.warp_drive.active(), "warp cannot start outside the activation radius");
     for (travel::Tick tick = 1; tick < 12000 && !ship.warp_drive.active(); ++tick) {
@@ -84,7 +84,7 @@ void approach_before_warp() {
 }
 
 void parallel_transit_and_closure() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::network_simulation(871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     auto& first = sim::WorldGeometryFixture::active_ship_for_setup(world);
     const auto other = std::ranges::find_if(world.spacecrafts(), [&](const auto& ship) {
@@ -118,7 +118,6 @@ void parallel_transit_and_closure() {
     second->current_system_id = first.current_system_id;
     second->body.position = second->previous_position = source->body.position + sim::Vec2{95.0, 0.0};
     second->body.velocity = source->body.velocity;
-    second->spacecraft_class = first.spacecraft_class;
     second->set_warp_energy(first.warp_energy_j);
     sim::AgentSimulation agents(world);
     require(agents.assign(first.id, {10, agents::Role::Cargo, from->beacon_id, {to->beacon_id}},
@@ -138,7 +137,7 @@ void parallel_transit_and_closure() {
 }
 
 void service_or_safe_wait() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
     require(ship.docked(), "seeded ship must begin at the station");
@@ -165,7 +164,7 @@ void service_or_safe_wait() {
 }
 
 void station_repair_and_queue() {
-    sim::Simulation world(model_fixture::service_scene(scenarios::make_lr5(), scenarios::lr5_scout_ship, 1e8, 0), 871);
+    sim::Simulation world(model_fixture::service_scene(fixtures::port_world(), fixtures::scout_ship, 1e8, 0), 871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     auto& first = sim::WorldGeometryFixture::active_ship_for_setup(world);
     require(first.docking.has_value(), "station fixture starts docked");
@@ -184,7 +183,6 @@ void station_repair_and_queue() {
     require(world.try_toggle_docking().success, "undock for physical approach fixture");
     port.occupied_ship.reset();
     port.maximum_ship_length = std::max(first.length, second->length) + 10;
-    port.dock_class = sim::DockClass::Heavy;
     port.corridor_half_width = std::max(first.bounding_radius, second->bounding_radius) + 35.0;
     station->ports = {port};
     const auto normal = station->world_direction(port.outward_normal);
@@ -270,14 +268,14 @@ void station_repair_and_queue() {
 void mixed_route() {
     std::istringstream catalog("id,galaxy,x,y,name\n10,7,0,0,Demo A\n20,7,3,4,Demo B\n30,7,9,4,Demo C\n");
     const auto region = worldgen::generate(worldgen::load_catalog(catalog), {44, 7, 0, 0, 7});
-    auto world = scenarios::make_lr5_simulation(44);
+    auto world = fixtures::port_simulation(44);
     sim::WorldGeometryFixture::clear_asteroids(world);
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
-    const sim::GeneratedRegionEntry bridge{scenarios::lr5_interstellar_entry, 7, 10, true, 1, 0, 0, {}};
+    const sim::GeneratedRegionEntry bridge{fixtures::interstellar_entry, 7, 10, true, 1, 0, 0, {}};
     const auto refs = world.install_generated_region(region, {}, std::span{&bridge, 1U});
     const auto& beacons = world.active_star_system().navigation_beacons;
-    const auto start = std::ranges::find(beacons, scenarios::lr5_interstellar_entry, [](const auto& object) -> decltype(auto) { return (object.id); });
+    const auto start = std::ranges::find(beacons, fixtures::interstellar_entry, [](const auto& object) -> decltype(auto) { return (object.id); });
     require(refs.size() == 3 && start != beacons.end(), "mixed route fixture");
     ship.body.position = ship.previous_position = start->body.position;
     ship.body.velocity = start->body.velocity;
@@ -321,58 +319,58 @@ void mixed_route() {
 }
 
 void reconnaissance() {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     sim::WorldGeometryFixture::clear_asteroids(world);
     if (world.active_spacecraft().docked()) world.try_toggle_docking();
     const auto& beacons = world.active_star_system().navigation_beacons;
-    const auto earth = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-    const auto saturn = std::ranges::find(beacons, "Saturn: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-    require(earth != beacons.end() && saturn != beacons.end(), "missing survey points");
+    const auto source_planet = std::ranges::find(beacons, "Source: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    const auto hub = std::ranges::find(beacons, "Hub: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+    require(source_planet != beacons.end() && hub != beacons.end(), "missing survey points");
     auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
     const auto ship_id = ship.id;
-    ship.body.position = ship.previous_position = earth->body.position;
-    ship.body.velocity = earth->body.velocity;
+    ship.body.position = ship.previous_position = source_planet->body.position;
+    ship.body.velocity = source_planet->body.velocity;
     sim::Asteroid obstacle;
     obstacle.id = 999999;
     obstacle.current_system_id = ship.current_system_id;
     // Свободное препятствие: у него нет собственной заданной орбиты
     obstacle.motion = sim::AsteroidMotion::Gravitating;
-    obstacle.body.position = obstacle.previous_position = earth->body.position + sim::Vec2{90.0, 0.0};
-    obstacle.body.velocity = earth->body.velocity;
+    obstacle.body.position = obstacle.previous_position = source_planet->body.position + sim::Vec2{90.0, 0.0};
+    obstacle.body.velocity = source_planet->body.velocity;
     sim::WorldGeometryFixture::insert_asteroid(world, obstacle);
     sim::AgentSimulation agents(world);
-    require(agents.assign(ship_id, {3, agents::Role::Scout, 0, {earth->id, saturn->id}}, earth->id),
+    require(agents.assign(ship_id, {3, agents::Role::Scout, 0, {source_planet->id, hub->id}}, source_planet->id),
             "scout assignment");
     travel::Tick tick = 0;
     for (; tick < 36000 && agents.visited(ship_id).empty(); ++tick) {
         agents.tick(tick);
         world.step(sim::constants::fixed_time_step, {});
     }
-    require(agents.visited(ship_id) == std::vector<std::uint32_t>{saturn->id},
+    require(agents.visited(ship_id) == std::vector<std::uint32_t>{hub->id},
             "local obstacle should make the scout visit the other point first");
     sim::WorldGeometryFixture::clear_asteroids(world);
     for (; tick < 72000 && !agents.complete(ship_id); ++tick) {
         agents.tick(tick);
         world.step(sim::constants::fixed_time_step, {});
     }
-    require(agents.visited(ship_id) == std::vector<std::uint32_t>{saturn->id, earth->id},
+    require(agents.visited(ship_id) == std::vector<std::uint32_t>{hub->id, source_planet->id},
             "scout should visit the deferred point after the obstruction is gone");
 }
 
 void deterministic_journal() {
     const auto run = [](const std::vector<unsigned>& frames) {
-        auto world = scenarios::make_lr5_simulation(871);
+        auto world = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(world);
         if (world.active_spacecraft().docked()) world.try_toggle_docking();
         auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(world);
         const auto& beacons = world.active_star_system().navigation_beacons;
-        const auto earth = std::ranges::find(beacons, "Earth: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-        const auto saturn = std::ranges::find(beacons, "Saturn: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
-        require(earth != beacons.end() && saturn != beacons.end(), "journal fixture");
-        ship.body.position = ship.previous_position = earth->body.position;
-        ship.body.velocity = earth->body.velocity;
+        const auto source_planet = std::ranges::find(beacons, "Source: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        const auto hub = std::ranges::find(beacons, "Hub: beacon 1", [](const auto& object) -> decltype(auto) { return (object.name); });
+        require(source_planet != beacons.end() && hub != beacons.end(), "journal fixture");
+        ship.body.position = ship.previous_position = source_planet->body.position;
+        ship.body.velocity = source_planet->body.velocity;
         sim::AgentSimulation agents(world);
-        require(agents.assign(ship.id, {62, agents::Role::Cargo, earth->id, {saturn->id}}, earth->id),
+        require(agents.assign(ship.id, {62, agents::Role::Cargo, source_planet->id, {hub->id}}, source_planet->id),
             "journal mission");
         travel::Tick tick = 0;
         for (std::size_t frame = 0; tick < 36000 && !agents.complete(ship.id); ++frame) {

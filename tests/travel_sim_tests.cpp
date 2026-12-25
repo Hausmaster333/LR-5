@@ -1,5 +1,5 @@
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include <iostream>
 #include "gate_fixture.hpp"
 #include "sim/simulation.hpp"
@@ -44,7 +44,7 @@ void rejected_reset_keeps_accepted_transit() {
     const auto before = world.tick();
     const auto epoch = world.time();
     sim::Simulation control(world);
-    auto malformed = scenarios::make_lr5();
+    auto malformed = fixtures::port_world();
     auto invalid = malformed.models.back();
     invalid.id = 9000;
     invalid.system = 0;
@@ -70,10 +70,10 @@ void rejected_reset_keeps_accepted_transit() {
         (actual->body.position - expected->body.position).length() == 0.0 && world.tick() == control.tick(),
         "X03 pending arrival, admitted charge and pose survive failed reset");
     const auto zone = fixture.systems[1].system_id;
-    const auto placement = scenarios::circular_placement(world, *world.model_of(ship_id), zone, 2.5e9, 0.4);
+    const auto placement = fixtures::circular_placement(world, *world.model_of(ship_id), zone, 2.5e9, 0.4);
     expect(world.spawn_model(placement) == control.spawn_model(placement),
         "X03 next identity is not spent by the failed load");
-    world.reset(scenarios::make_lr5(), 99);
+    world.reset(fixtures::port_world(), 99);
     expect(world.session_generation() == generation + 1 && world.tick() == 0,
         "X03 next valid reset publishes exactly once");
 }
@@ -194,11 +194,11 @@ void same_tick_exits() {
 
 void tangent_station() {
     using graph_tests::expect;
-    GateFixture f;
+    GateFixture f(fixtures::port_world());
     auto& w=f.world;
     const auto id=f.add(0);
     auto& ship=*sim::WorldGeometryFixture::find_ship_for_setup(w, id);
-    auto* station = &sim::WorldGeometryFixture::station_for_setup(w, scenarios::lr5_solar_station);
+    auto* station = &sim::WorldGeometryFixture::station_for_setup(w, fixtures::home_station);
     station->current_system_id=ship.current_system_id;
     station->body.position=ship.body.position + sim::Vec2{1000,0};
     station->ports.clear();
@@ -255,19 +255,19 @@ int main() {
                 alternatives.front().legs.front().quote.metrics.use.energy_j,
             "context changes order but does not change physical time or energy");
 
-        auto simulation = scenarios::make_lr5_simulation(871);
+        auto simulation = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(simulation);
         if (simulation.active_spacecraft().docked()) simulation.try_toggle_docking();
         const auto& beacons = simulation.active_star_system().navigation_beacons;
-        const auto earth = std::ranges::find_if(beacons, [](const auto& b) { return b.name == "Earth: beacon 1"; });
-        const auto saturn = std::ranges::find_if(beacons, [](const auto& b) { return b.name == "Saturn: beacon 1"; });
-        expect(earth != beacons.end() && saturn != beacons.end(), "Solar demo beacons present");
+        const auto source_planet = std::ranges::find_if(beacons, [](const auto& b) { return b.name == "Source: beacon 1"; });
+        const auto hub = std::ranges::find_if(beacons, [](const auto& b) { return b.name == "Hub: beacon 1"; });
+        expect(source_planet != beacons.end() && hub != beacons.end(), "Origin demo beacons present");
         auto& ship = sim::WorldGeometryFixture::active_ship_for_setup(simulation);
         const auto ship_id = ship.id;
-        ship.body.position = earth->body.position;
-        ship.previous_position = earth->body.position;
-        ship.body.velocity = earth->body.velocity;
-        const auto routes = simulation.preview_warp_routes_to_beacon(saturn->id, sim::RouteCostMode::Fast);
+        ship.body.position = source_planet->body.position;
+        ship.previous_position = source_planet->body.position;
+        ship.body.velocity = source_planet->body.velocity;
+        const auto routes = simulation.preview_warp_routes_to_beacon(hub->id, sim::RouteCostMode::Fast);
         if (!routes.success) std::cerr << routes.error << '\n';
         expect(routes.success, "production preview");
         const auto direct = std::ranges::find_if(routes.routes, [](const auto& route) { return route.legs.size() == 1; });
@@ -318,13 +318,13 @@ int main() {
         auto* blocker = sim::WorldGeometryFixture::find_ship_for_setup(simulation, neighbor->id);
         blocker->docking.reset();
         blocker->current_system_id = ship.current_system_id;
-        const auto direction = (saturn->body.position - earth->body.position).normalized();
-        blocker->body.position = saturn->body.position + direction * saturn->safe_exit_radius;
+        const auto direction = (hub->body.position - source_planet->body.position).normalized();
+        blocker->body.position = hub->body.position + direction * hub->safe_exit_radius;
         blocker->previous_position = blocker->body.position;
-        blocker->body.velocity = saturn->body.velocity;
+        blocker->body.velocity = hub->body.velocity;
         const auto entrance = [&] {
-            return saturn->body.position + (saturn->body.position - earth->body.position).normalized()
-                * saturn->safe_exit_radius;
+            return hub->body.position + (hub->body.position - source_planet->body.position).normalized()
+                * hub->safe_exit_radius;
         };
         const auto waiting = [&] {
             expect(ship.warp_drive.execution.state == sim::WarpState::Transit
@@ -336,11 +336,11 @@ int main() {
                 "T17 T20–T21 unsafe exit retains token/debit, no presence and visible full progress");
         };
         const auto original_hull = blocker->colliders;
-        const auto obstruction = saturn->safe_exit_radius * 0.5 + 1000;
+        const auto obstruction = hub->safe_exit_radius * 0.5 + 1000;
         blocker->colliders = {{{}, obstruction}};
         for (int retry = 0; retry < 3; ++retry) {
             blocker->body.position = blocker->previous_position = entrance();
-            blocker->body.velocity = saturn->body.velocity;
+            blocker->body.velocity = hub->body.velocity;
             step();
             waiting();
         }
@@ -352,20 +352,20 @@ int main() {
         rock.motion = sim::AsteroidMotion::Inertial;
         rock.current_system_id = ship.current_system_id;
         rock.body.position = rock.previous_position = entrance();
-        rock.body.velocity = saturn->body.velocity;
+        rock.body.velocity = hub->body.velocity;
         rock.radius = obstruction;
         rock.body.mass = 4.0e7;
         rock.body.inertia = 8.0e9;
         sim::WorldGeometryFixture::insert_asteroid(simulation, rock);
         for (int retry = 0; retry < 3; ++retry) {
             sim::WorldGeometryFixture::place_asteroid(simulation, rock.current_system_id, rock.id,
-                entrance(), saturn->body.velocity);
+                entrance(), hub->body.velocity);
             step();
             waiting();
         }
         sim::WorldGeometryFixture::clear_asteroids(simulation);
 
-        auto& station = sim::WorldGeometryFixture::station_for_setup(simulation, scenarios::lr5_solar_station);
+        auto& station = sim::WorldGeometryFixture::station_for_setup(simulation, fixtures::home_station);
         const auto original_colliders = station.colliders;
         const auto local_exit = [&] {
             return sim::rotated(entrance() - station.structural_origin(), -station.body.angle);
@@ -379,7 +379,7 @@ int main() {
 
         // Меняем только радиус тела для подготовки входных данных.
         // Увеличение, а не перемещение, сохраняет штатную орбиту и маяк.
-        const auto& system = scenarios::require_lr5_solar_system(simulation);
+        const auto& system = fixtures::require_home_system(simulation);
         const auto& planet = system.celestial_bodies.front();
         const auto initial_radius = planet.radius;
         for (int retry = 0; retry < 3; ++retry) {
@@ -401,17 +401,17 @@ int main() {
         expect(ship.warp_drive.execution.current_route_index == 1 && ship.id == ship_id
             && ship.warp_energy_j == initial - selected.quote.metrics.use.energy_j,
             "admitted segment arrives once with original ship and unchanged debit");
-        expect((ship.body.position - saturn->body.position).length() <= saturn->safe_exit_radius + 100.0,
+        expect((ship.body.position - hub->body.position).length() <= hub->safe_exit_radius + 100.0,
             "actual exit at selected endpoint");
 
-        auto departed = scenarios::make_lr5_simulation(871);
+        auto departed = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(departed);
         if (departed.active_spacecraft().docked()) departed.try_toggle_docking();
         auto& drifting = sim::WorldGeometryFixture::active_ship_for_setup(departed);
-        const auto* anchor = departed.find_beacon(earth->id);
+        const auto* anchor = departed.find_beacon(source_planet->id);
         drifting.body.position = drifting.previous_position = anchor->body.position;
         drifting.body.velocity = anchor->body.velocity;
-        const auto offered = departed.preview_warp_routes_to_beacon(saturn->id, sim::RouteCostMode::Fast);
+        const auto offered = departed.preview_warp_routes_to_beacon(hub->id, sim::RouteCostMode::Fast);
         expect(offered.success && departed.start_warp_route(offered.routes.front()).success, "T14 prepare");
         for (int i = 0; i < 2400 && drifting.warp_drive.execution.state == sim::WarpState::Preparing; ++i)
             departed.step(sim::constants::fixed_time_step,{});
@@ -439,7 +439,7 @@ int main() {
             "T15 first representable point outside boundary rejected");
 
         drifting.body.position = drifting.previous_position = anchor->body.position;
-        const auto free_preview = departed.preview_free_warp(saturn->id, {10000000, 1000000, 1});
+        const auto free_preview = departed.preview_free_warp(hub->id, {10000000, 1000000, 1});
         if (!free_preview.success) std::cerr << "free preview: " << free_preview.error << '\n';
         expect(free_preview.success && free_preview.routes.front().implicit_at(0), "T15 free warp preview");
         drifting.body.position = anchor->body.position + sim::Vec2{anchor->activation_radius, 0.0};
@@ -462,16 +462,16 @@ int main() {
             !drifting.warp_drive.transit_id() && drifting.warp_energy_j == 0,
             "T15 insufficient free warp charge has concrete cause");
 
-        auto reroute = scenarios::make_lr5_simulation(871);
+        auto reroute = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(reroute);
         if (reroute.active_spacecraft().docked()) reroute.try_toggle_docking();
         auto& traveler = sim::WorldGeometryFixture::active_ship_for_setup(reroute);
-        const auto* departure = reroute.find_beacon(earth->id);
+        const auto* departure = reroute.find_beacon(source_planet->id);
         expect(departure != nullptr, "same seeded demo");
         traveler.body.position = departure->body.position;
         traveler.previous_position = traveler.body.position;
         traveler.body.velocity = departure->body.velocity;
-        const auto open = reroute.preview_warp_routes_to_beacon(saturn->id, sim::RouteCostMode::Fast);
+        const auto open = reroute.preview_warp_routes_to_beacon(hub->id, sim::RouteCostMode::Fast);
         expect(open.success, "second preview exists");
         const auto original = std::ranges::find_if(open.routes, [](const auto& route) { return route.legs.size() == 1; });
         expect(original != open.routes.end() && reroute.start_warp_route(*original).success, "start before closure");
@@ -493,25 +493,25 @@ int main() {
             reroute.step(sim::constants::fixed_time_step, {});
         }
         expect(traveler.warp_drive.active() && traveler.warp_drive.execution.route.legs[0].edge != closed
-            && traveler.warp_drive.execution.route.beacon_ids.back() == saturn->id, "remaining route replanned");
+            && traveler.warp_drive.execution.route.beacon_ids.back() == hub->id, "remaining route replanned");
         expect(traveler.warp_energy_j == before_replan, "rejected first segment not debited");
 
-        auto factions_sim = scenarios::make_lr5_simulation(871);
+        auto factions_sim = fixtures::port_simulation(871);
         sim::WorldGeometryFixture::clear_asteroids(factions_sim);
         if (factions_sim.active_spacecraft().docked()) factions_sim.try_toggle_docking();
         auto& citizen = sim::WorldGeometryFixture::active_ship_for_setup(factions_sim);
-        const auto* start = factions_sim.find_beacon(earth->id);
+        const auto* start = factions_sim.find_beacon(source_planet->id);
         citizen.body.position = start->body.position;
         citizen.previous_position = start->body.position;
         citizen.body.velocity = start->body.velocity;
-        const auto public_routes = factions_sim.preview_warp_routes_to_beacon(saturn->id, sim::RouteCostMode::Fast);
+        const auto public_routes = factions_sim.preview_warp_routes_to_beacon(hub->id, sim::RouteCostMode::Fast);
         expect(public_routes.success && public_routes.routes.front().legs.size() == 1, "public direct route");
         const auto direct_route = public_routes.routes.front();
         const auto direct_edge = direct_route.legs.front().edge;
         factions_sim.set_ship_faction(citizen.id, 1);
         factions_sim.set_edge_policy(direct_edge, {factions::AccessPolicy::OwnerOnly, 2});
         factions_sim.diplomacy().set_relationship(1, 2, 100);
-        const auto other_routes = factions_sim.preview_warp_routes_to_beacon(saturn->id, sim::RouteCostMode::Fast);
+        const auto other_routes = factions_sim.preview_warp_routes_to_beacon(hub->id, sim::RouteCostMode::Fast);
         expect(other_routes.success && other_routes.routes.front().legs.front().edge != direct_edge,
             "positive relationship cannot open owner-only edge");
         factions_sim.set_ship_faction(citizen.id, 2);

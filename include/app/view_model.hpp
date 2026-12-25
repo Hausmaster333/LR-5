@@ -10,13 +10,20 @@
 #include <cstddef>
 #include <numeric>
 #include <span>
+#include <utility>
 #include <vector>
 
-namespace sim { struct CivilianInspection; }
+namespace agents { enum class Role; }
+namespace sim { struct AgentActivity; enum class CargoPhase; struct StationDecision; struct CivilianInspection; class Simulation; struct WarpExecution; }
 
 namespace app {
 
+const char* role_name(agents::Role role);
+const char* decision_label(const sim::AgentActivity& agent);
+std::pair<std::string, std::string> transit_points(const sim::Simulation& world, const sim::WarpExecution& warp);
+std::string station_action(const sim::StationDecision& decision, bool awaiting_delivery = false);
 const char* action_label(agents::ActionKind action);
+const char* active_action_label(agents::ActionKind action, sim::CargoPhase phase);
 std::string observed_action(const sim::CivilianInspection& record);
 
 struct MapTransform {

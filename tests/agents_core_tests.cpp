@@ -94,6 +94,15 @@ void decisions_and_execution() {
     require(queue.at(0).ship == 3 && queue.at(1).ship == 1);
 
     agents::PlanExecution plan;
+    require(plan.replace({{agents::ActionKind::Load, 1, 0}, {agents::ActionKind::Travel, 2, 0},
+                          {agents::ActionKind::Deliver, 2, 0}}));
+    const auto load = plan.issue();
+    require(load && plan.confirm(load->token, agents::ActionOutcome::Succeeded));
+    require(plan.steps().size() == 3 && plan.cursor() == 1 && plan.steps()[0].kind == agents::ActionKind::Load);
+    const auto move = plan.issue();
+    plan.request_replan();
+    require(move && plan.steps().size() == 2 && plan.steps()[plan.cursor()].kind == agents::ActionKind::Travel);
+    require(plan.confirm(move->token, agents::ActionOutcome::Cancelled) && plan.steps().empty());
     require(plan.replace({{agents::ActionKind::Travel, 1, 0}}));
     const auto issued = plan.issue();
     require(issued && !plan.issue());
@@ -169,6 +178,7 @@ void station_queue() {
     require(station.enqueue({2, 2, ServiceKind::Refuel, 30, 60, 100}));
     require(station.enqueue({3, 3, ServiceKind::Refuel, 10, 60, 100}));
     station.advance(1, [](const auto&) { return false; });
+    require(!station.acknowledge(1));
     require(station.result(1)->status == ServiceStatus::Queued);
     require(!station.complete(1, 1, 1));
     station.advance(1);
@@ -183,6 +193,7 @@ void station_queue() {
     station.advance(4);
     station.advance(5);
     require(station.result(4)->status == ServiceStatus::Cancelled);
+    require(station.acknowledge(4) && !station.result(4));
     require(station.enqueue({5, 2, ServiceKind::Repair, 20, 20, 100}));
     station.advance(6);
     require(station.complete(5, 2, 7) == 20);

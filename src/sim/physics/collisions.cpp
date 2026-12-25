@@ -1,3 +1,4 @@
+#include "sweep.hpp"
 #include "sim/simulation.hpp"
 
 #include <algorithm>
@@ -50,9 +51,80 @@ void visit_free_hulls(WorldRegistry& world, auto visit) {
 // Широкая фаза отсекает только заведомо раздельные области. Точный порядок
 // разрешения контактов задаёт обход свободных корпусов.
 struct Simulation::ContactRegions {
+    // Сортируем проекции на более длинную ось системы. В узкую фазу
+    // попадают только пары с пересечением обоих интервалов движения.
+    struct Sweep {
+        ecs::Entity entity;
+        Vec2 low;
+        Vec2 high;
+        const Vec2* position;
+        double extent;
+    };
+
+    static ContactHull contact_hull(WorldRegistry& world, ecs::Entity entity) {
+        const auto& previous = world.get<PreviousTransform>(entity);
+        return {entity, world.identity_of(entity), std::get<InSystem>(world.get<Location>(entity).value).system,
+            WorldRegistry::body<false>(world.get<Kinematics>(entity), world.get<RigidBody>(entity)),
+            previous.position, previous.angle, world.get<AssemblyMass>(entity),
+            world.get<Hull>(entity).bounding_radius, world.get<CollisionShape>(entity).colliders,
+            world.try_get<Health>(entity)};
+    }
+
+    static bool resolve_pair(Simulation& simulation, ContactHull a, ContactHull b, bool swept) {
+        if ((a.health && a.health->hit_points <= 0) || (b.health && b.health->hit_points <= 0)) return false;
+        bool displaced = false;
+        for (const auto& left : a.colliders) {
+            for (const auto& right : b.colliders) {
+                const auto p = a.world_point(left.local_center);
+                const auto q = b.world_point(right.local_center);
+                const auto end = q - p;
+                const auto radius = left.radius + right.radius;
+                auto offset = end;
+                if (swept) {
+                    const auto start = b.previous_world_point(right.local_center) - a.previous_world_point(left.local_center);
+                    if (start.length_squared() >= radius * radius) {
+                        auto entry = segment_circle_entry(start, end, radius);
+                        if (!entry) continue;
+                        offset = start + (end - start) * *entry;
+                    } else if (start.length_squared() > 1e-18 && dot(start, end) < 0) {
+                        offset = start;
+                    }
+                }
+                if (!swept && end.length_squared() > radius * radius) continue;
+                const auto normal = offset.length_squared() > 1e-18 ? offset.normalized() : Vec2{1, 0};
+                const double depth = radius - dot(end, normal);
+                if (depth < 0) continue;
+                const double weight = a.body.mass / (a.body.mass + b.body.mass);
+                const auto correction = normal * depth;
+                a.body.position -= correction * (1 - weight);
+                b.body.position += correction * weight;
+                displaced |= depth > 1e-6;
+
+                const auto point = a.world_point(left.local_center) + normal * left.radius;
+                const auto speed = dot(simulation.point_velocity(b.body, point) - simulation.point_velocity(a.body, point), normal);
+                if (speed >= 0) continue;
+                const auto arm_a = cross(point - a.body.position, normal);
+                const auto arm_b = cross(point - b.body.position, normal);
+                const auto inverse = 1 / a.body.mass + 1 / b.body.mass +
+                    arm_a * arm_a / a.body.inertia + arm_b * arm_b / b.body.inertia;
+                constexpr double restitution = 0.1;
+                const auto impulse = normal * (-(1 + restitution) * speed / inverse);
+                a.body.apply_impulse_at_point(impulse * -1, point);
+                b.body.apply_impulse_at_point(impulse, point);
+                const auto loss = 0.5 * (1 - restitution * restitution) * speed * speed / inverse;
+                if (a.health) simulation.apply_damage(a.entity, loss * (1 - weight) / a.health->impact_energy_per_hit_point, point);
+                if (b.health) simulation.apply_damage(b.entity, loss * weight / b.health->impact_energy_per_hit_point, point);
+                if ((a.health && a.health->hit_points <= 0) || (b.health && b.health->hit_points <= 0)) return displaced;
+            }
+        }
+        return displaced;
+    }
+
     struct Bounds {
         Vec2 low{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
         Vec2 high{-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+        std::vector<Sweep> sweeps;
+        Vec2 drift{};
         bool station{};
         bool celestial{};
 
@@ -88,12 +160,57 @@ struct Simulation::ContactRegions {
                 for (const auto& circle : shape.colliders)
                     extent = std::max(extent, std::abs(circle.local_center.x) + std::abs(circle.local_center.y) + circle.radius);
                 extent += std::abs(mass.center.x) + std::abs(mass.center.y);
+                if (!shape.colliders.empty()) {
+                    auto& bounds = systems[local->system];
+                    // Общий перенос вычитается у всех в один момент времени.
+                    // Так параллельный орбитальный полёт не создаёт ложных пар.
+                    const auto& p = previous.position;
+                    if (bounds.sweeps.empty()) bounds.drift = motion.position - p;
+                    const auto q = motion.position - bounds.drift;
+                    const double pad = extent + 8 * std::numeric_limits<double>::epsilon() *
+                        std::max({std::abs(p.x), std::abs(p.y), std::abs(motion.position.x), std::abs(motion.position.y)});
+                    bounds.sweeps.push_back({entity, {std::min(p.x, q.x) - pad, std::min(p.y, q.y) - pad},
+                        {std::max(p.x, q.x) + pad, std::max(p.y, q.y) + pad}, &motion.position, pad});
+                }
                 systems[local->system].include(previous.position, motion.position, extent);
             }
         };
         collect.template operator()<FlightControl>();
         collect.template operator()<BallisticMotion>();
-        for (const auto& station : std::as_const(simulation.station_list)) {
+    }
+
+    void resolve_hull_contacts(Simulation& simulation) {
+        auto& world = simulation.world_entities();
+        // Повторная проекция нужна только при цепочке контактов.
+        for (auto& [id, bounds] : systems) {
+            auto& items = bounds.sweeps;
+            if (items.size() < 2) continue;
+            const auto span = bounds.high - bounds.low;
+            const bool vertical = span.y > span.x;
+            constexpr int max_passes = 16;
+            for (int pass = 0; pass < max_passes; ++pass) {
+                if (pass) {
+                    for (auto& item : items) {
+                        const auto p = *item.position;
+                        const auto radius = item.extent;
+                        item.low = p - Vec2{radius, radius};
+                        item.high = p + Vec2{radius, radius};
+                        bounds.include(p, p, radius);
+                    }
+                }
+                bool moved = false;
+                visit_sweep_pairs(items, vertical, [](const Sweep& item) { return item.entity.index; },
+                    [&](const Sweep& a, const Sweep& b) {
+                        moved |= resolve_pair(simulation, contact_hull(world, a.entity),
+                            contact_hull(world, b.entity), pass == 0);
+                    });
+                if (!moved) break;
+            }
+        }
+    }
+
+    void check_environment(const Simulation& simulation) {
+        for (const auto& station : simulation.station_list) {
             const auto found = systems.find(station.current_system_id);
             if (found == systems.end()) continue;
             for (const auto& circle : station.colliders) {
@@ -110,8 +227,7 @@ struct Simulation::ContactRegions {
             bounds.celestial = bounds.station;
             if (const auto* system = simulation.find_star_system(id)) {
                 for (const auto& body : system->celestial_bodies) {
-                    if (body.type != CelestialBodyType::AsteroidBelt &&
-                        bounds.overlaps(body.previous_position, body.body.position, body.radius)) {
+                    if (bounds.overlaps(body.previous_position, body.body.position, body.radius)) {
                         bounds.celestial = true;
                         break;
                     }
@@ -206,7 +322,9 @@ void Simulation::resolve_collisions() {
     // После оружия обрабатываем контакты крупных объектов
     resolve_projectile_contacts();
     resolve_spacecraft_asteroid_collisions();
-    const ContactRegions regions(*this);
+    ContactRegions regions(*this);
+    regions.resolve_hull_contacts(*this);
+    regions.check_environment(*this);
     if (regions.check_stations) resolve_spacecraft_station_collisions(&regions);
     resolve_station_collisions();
     resolve_celestial_collisions(regions);
@@ -621,8 +739,7 @@ bool Simulation::warp_exit_clear(const FlightRead& ship, const WorldSystem& syst
     // Небесные контакты в интеграторе используют широкий радиус и включают касание.
     const auto origin = exit - rotated(ship.assembly_mass.center, angle);
     for (const auto& body : system.celestial_bodies) {
-        if (body.type != CelestialBodyType::AsteroidBelt &&
-            overlaps(origin, ship.bounding_radius, body.body.position, body.radius, true)) return false;
+        if (overlaps(origin, ship.bounding_radius, body.body.position, body.radius, true)) return false;
     }
     const auto blocked_hull = [&](Vec2 center, double radius) {
         for (const auto& rock : asteroid_list) {
@@ -734,9 +851,6 @@ void Simulation::resolve_celestial_collisions(const ContactRegions& regions) {
         }
 
         for (const CelestialRead& body : system->celestial_bodies) {
-            if (body.type == CelestialBodyType::AsteroidBelt) {
-                continue;
-            }
 
             const auto previous_body_position = body.previous_position;
             const auto current_body_position = body.body.position;
@@ -817,6 +931,7 @@ void Simulation::apply_damage(ecs::Entity entity, double damage, const Vec2& imp
     // После разрушения выключаем системы корабля
     auto& propulsion = world.get<Propulsion>(entity);
     propulsion.engine_work = false;
+    propulsion.assisted_throttle = {};
     for (auto unit : propulsion.engines) {
         auto& engine = world.get<EngineThrust>(unit);
         engine.active = false;

@@ -2,7 +2,7 @@
 
 #include "world_geometry_fixture.hpp"
 
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include "sim/simulation.hpp"
 #include "worldgen/world.hpp"
 #include "graph_test_support.hpp"
@@ -12,7 +12,7 @@ struct GateFixture {
     sim::Simulation world;
     std::vector<sim::Simulation::GeneratedSystemRef> systems;
 
-    explicit GateFixture(sim::WorldDefinition scene = scenarios::make_lr5()) : world(std::move(scene), 871) {
+    explicit GateFixture(sim::WorldDefinition scene = fixtures::transit_world()) : world(std::move(scene), 871) {
         sim::WorldGeometryFixture::clear_asteroids(world);
         worldgen::World catalog;
         catalog.seed = 871;
@@ -23,8 +23,8 @@ struct GateFixture {
     }
 
     std::uint32_t add(std::size_t scope, double phase = 0.0) {
-        return world.spawn_model(scenarios::circular_placement(world,
-            scenarios::civilian_design(world, scenarios::CivilianModelRole::Coaster), systems.at(scope).system_id, 2.5e9, phase));
+        return world.spawn_model(fixtures::circular_placement(world,
+            fixtures::civilian_design(world, fixtures::CivilianModelRole::Coaster), systems.at(scope).system_id, 2.5e9, phase));
     }
 
     sim::Route route(std::uint32_t ship, std::size_t from, std::size_t to) {

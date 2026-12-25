@@ -1,6 +1,6 @@
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
-#include <scenarios/scaling.hpp>
+#include "support/test_world.hpp"
+#include <support/scaling.hpp>
 
 #include <stdexcept>
 
@@ -13,8 +13,8 @@ void require(bool condition, const char* message) {
 }
 
 int main() {
-    auto detailed = scenarios::make_lr5_simulation(871);
-    auto aggregate = scenarios::make_lr5_simulation(871);
+    auto detailed = fixtures::port_simulation(871);
+    auto aggregate = fixtures::port_simulation(871);
     aggregate.enable_isolated_coasting(true);
     sim::AgentSimulation oracle(detailed), indexed(aggregate, {24, true, true});
     const auto a = sim::populate_scale_world(detailed, oracle, 12);
@@ -50,7 +50,7 @@ int main() {
     step(aggregate, indexed);
     require(aggregate.coasting(first), "safe isolated coast resumes");
     const auto model = *aggregate.model_of(first);
-    const auto collision_candidate = aggregate.spawn_model(scenarios::circular_placement(aggregate, model, scene, 2.5e9, 1.0));
+    const auto collision_candidate = aggregate.spawn_model(fixtures::circular_placement(aggregate, model, scene, 2.5e9, 1.0));
     step(aggregate, indexed);
     require(!aggregate.coasting(first) && !aggregate.coasting(collision_candidate),
             "second local body promotes both before any interaction");
@@ -72,7 +72,7 @@ int main() {
     require(!aggregate.coasting(radial), "actual radial motion uses detailed fallback");
     const auto size = aggregate.spacecrafts().size();
     try {
-        aggregate.spawn_model(scenarios::circular_placement(aggregate, model, scene, 0, 0));
+        aggregate.spawn_model(fixtures::circular_placement(aggregate, model, scene, 0, 0));
         require(false, "radius validation");
     } catch (const std::invalid_argument&) {
         require(aggregate.spacecrafts().size() == size && aggregate.find_spacecraft(collision_candidate),

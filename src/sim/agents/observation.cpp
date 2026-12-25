@@ -57,6 +57,12 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
         missions.erase(agent.ship);
         return std::nullopt;
     }
+    if (agent.role == agents::Role::Idle && !mission.execution.pending &&
+        assess_needs(*ship, mission.execution.service_ticket != 0).kind == CrewNeed::None) {
+        const auto local = ship->physically_present() ? std::optional<std::uint32_t>{ship->current_system_id} : std::nullopt;
+        return agents::OwnState{ship->id, local, location(ship->body.position),
+            ship->fuel_mass, ship->warp_energy_j, ship->hit_points, !ship->engines.empty(), 0};
+    }
     if (mission.assignment.delivery) {
         const auto& order = *logistics.get(*mission.assignment.delivery);
         const auto port = delivery_loaded(agent.ship, mission) ? order.destination : order.source;
@@ -73,8 +79,8 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
     if (scene && !mission.execution.pending && !ship->warp_drive.active()) {
         std::optional<std::uint32_t> anchor;
         if (mission.assignment.delivery &&
-            at_depot(*ship, logistics.get(*mission.assignment.delivery)->source)) {
-            anchor = logistics.get(*mission.assignment.delivery)->source;
+            at_anchor(*ship, mission.assignment.task.pickup)) {
+            anchor = mission.assignment.task.pickup;
         } else if (ship->docking) {
             const auto service = service_beacons.find(ship->docking->station_id);
             if (service != service_beacons.end()) anchor = service->second;
@@ -169,8 +175,16 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
             if (route[i].edge) updates.try_emplace(route[i].edge->value, &route[i]);
     }
     const auto refresh_edge = [&](const RouteEdge& edge, const agents::NavigationStep* remaining) {
-        const std::pair policy{simulation.edge_access_for_ship(agent.ship, edge),
-                               simulation.edge_risk_for_ship(agent.ship, edge)};
+        const auto state = simulation.passage_state(edge, agent.ship);
+        const auto& weather = state.weather;
+        auto risk = simulation.adjusted_risk(agent.ship, edge, state);
+        // Изменения погоды публикуются ступенями, иначе один фронт сбрасывает план каждый тик.
+        if (weather.strength > edge.conditions.storm) risk = std::ceil(risk * 10) / 10;
+        if (weather.warning) risk += 0.5;
+        const std::pair policy{simulation.edge_access_for_ship(agent.ship, edge), risk};
+        if (state.available && state.integrity > 0 && policy.first && weather.blocked && weather.clears)
+            mission.knowledge.reopening[edge.id.value] = weather.clears;
+        else mission.knowledge.reopening.erase(edge.id.value);
         const auto previous = mission.knowledge.known_edge_policy.find(edge.id.value);
         if (previous == mission.knowledge.known_edge_policy.end() || previous->second != policy) {
             if (remaining && policy.first && std::abs(remaining->quote.metrics.hazard - policy.second) >= 0.01)
@@ -179,7 +193,7 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
             if (policy.first) mission.knowledge.denied_access.erase(edge.id.value);
             ++mission.progress.revision;
         }
-        const auto status = simulation.passage_open(edge) ? agents::GateStatus::Open : agents::GateStatus::Closed;
+        const auto status = state.open() ? agents::GateStatus::Open : agents::GateStatus::Closed;
         const auto prior = agent.navigation.known(edge.id, tick, status_lifetime);
         const auto prohibited = [](auto fact) { return fact == agents::GateStatus::Closed; };
         if (agent.navigation.observe(edge.id, {status, tick, tick}, tick) &&
@@ -187,6 +201,23 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
                 prior.freshness != agents::Freshness::Current)) ++mission.progress.revision;
     };
     const bool broadcast = tick % status_period == status_phase(agent);
+    if (scene && mission.assignment.task.free_warp && (broadcast || mission.progress.refusal == WarpIssue::Storm) &&
+        (!mission.knowledge.forecasts.empty() || !simulation.storms().empty())) {
+        const auto* relay = simulation.map_beacon(mission.assignment.route_anchor);
+        const bool linked = relay && relay->jump_available &&
+            simulation.map_system_for_beacon(relay->id) == simulation.map_system(*scene) &&
+            (ship->body.position - relay->body.position).length() <= std::max(ship->radar_range, relay->activation_radius);
+        if (linked || (broadcast && !mission.assignment.task.local_charts)) {
+            auto& reports = mission.knowledge.forecasts;
+            reports.clear();
+            for (auto id : simulation.storms()) {
+                const auto& storm = *simulation.storm_by_id(id);
+                const auto* galaxy = simulation.map_galaxy_for_system(*scene);
+                if (storm.corridor || !galaxy || (mission.assignment.task.local_charts && storm.galaxy != galaxy->id)) continue;
+                if (storm.predictable || storm.start <= tick) reports.push_back(storm);
+            }
+        }
+    }
     if (broadcast && !mission.assignment.task.local_charts) {
         for (const auto& edge : graph.edges()) {
             const auto update = updates.find(edge.id.value);
@@ -210,6 +241,9 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
         for (const auto& [id, remaining] : updates)
             if (const auto* edge = graph.find_edge(graph::EdgeId{id})) refresh_edge(*edge, remaining);
     }
+    const auto need = assess_needs(*ship, mission.execution.service_ticket != 0);
+    if (!mission.execution.service_ticket && need.kind == CrewNeed::None && mission.knowledge.home)
+        return own;
     for (const auto& [id, point] : service_beacons) {
         const auto& service = station_service(id);
         const bool local = std::ranges::any_of(next, [&](const auto& contact) {
@@ -223,7 +257,7 @@ std::optional<agents::OwnState> AgentSimulation::observe(agents::AgentRecord& ag
         const std::pair live{allowed && service.service_available(agents::ServiceKind::Refuel),
                              allowed && service.service_available(agents::ServiceKind::Repair)};
         const auto prior = mission.knowledge.known_services.find(id);
-        const bool repairing = ship->hit_points < ship->maximum_hit_points * 0.5;
+        const bool repairing = need.kind == CrewNeed::Repair;
         const bool lost_current_service = prior != mission.knowledge.known_services.end() &&
             (repairing ? prior->second.available.second && !live.second :
                          prior->second.available.first && !live.first);
@@ -254,6 +288,19 @@ NavigationView AgentSimulation::knowledge_graph(const agents::AgentRead& agent, 
         }
     }
     const auto& denied = mission.knowledge.denied_access;
+    const auto* vessel = simulation.find_spacecraft(agent.ship);
+    const auto protection = vessel ? vessel->warp_drive.settings.storm_protection : 0;
+    if (!mission.knowledge.forecasts.empty()) snapshot.free_passage = [this, &reports = mission.knowledge.forecasts, protection](auto from, auto to) {
+        const auto* galaxy = simulation.map_galaxy_for_system(from);
+        if (!galaxy || from == to) return true;
+        for (const auto& storm : reports) {
+            if (storm.galaxy != galaxy->id) continue;
+            const auto strength = storm.exposure(simulation.map_system(from)->interstellar_position_ly,
+                                                simulation.map_system(to)->interstellar_position_ly, now);
+            if (storm_blocks(strength, protection)) return false;
+        }
+        return true;
+    };
     snapshot.evaluate = [this, &navigation = agent.navigation, &policies, &denied, local, reserve](const RouteEdge& edge, travel::Link& link) {
         const auto policy = policies.find(edge.id.value);
         if (local && policy == policies.end()) return false;
@@ -272,7 +319,7 @@ void AgentSimulation::learn_refusal(std::uint32_t ship, Mission& mission, WarpIs
     if (!mission.execution.pending || mission.execution.next_leg >= mission.execution.pending->action.route.size()) return;
     const auto& segment = mission.execution.pending->action.route[mission.execution.next_leg];
     if (!segment.edge) return;
-    if (issue == WarpIssue::GateClosed) {
+    if (issue == WarpIssue::GateClosed || issue == WarpIssue::Storm) {
         auto agent = runtime.agents().find(ship);
         if (agent && agent->navigation.observe(*segment.edge,
                 {agents::GateStatus::Closed, now, now}, now)) ++mission.progress.revision;

@@ -38,7 +38,7 @@ RoutePreviewResult Simulation::preview_hierarchical_for_ship(std::uint32_t ship_
     std::vector<std::optional<travel::Quote>> quotes;
     quotes.reserve(graph.edges().size());
     for (const auto& node : graph.nodes()) {
-        const auto* cluster = find_star_system_for_beacon(node.beacon_id);
+        const auto* cluster = map_system_for_beacon(node.beacon_id);
         if (!cluster) return {false, "Неизвестная система маяка", {}};
         snapshot.nodes.push_back({node.id, cluster->id});
     }

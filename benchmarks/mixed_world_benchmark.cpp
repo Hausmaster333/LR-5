@@ -1,8 +1,8 @@
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include <array>
 #include <sim/navigation/hierarchical_navigation.hpp>
-#include <scenarios/scaling.hpp>
-#include <scenarios/strategy.hpp>
+#include <support/scaling.hpp>
+#include <support/strategy.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -49,8 +49,8 @@ void require(bool condition, const char* message) {
 }
 
 Run execute(unsigned seed, unsigned zones, bool scaled) {
-    auto profile = scenarios::make_lr5();
-    profile.keep_starting_asteroids = false;
+    auto profile = fixtures::port_world();
+    profile.initial_field_stations.clear();
     const auto client_profile = std::ranges::find(profile.models, profile.active_ship, &sim::ModelPlacement::id);
     require(client_profile != profile.models.end(), "mixed benchmark active client");
     client_profile->fuel = 10;
@@ -62,16 +62,16 @@ Run execute(unsigned seed, unsigned zones, bool scaled) {
     auto observed = sim::populate_scale_world(world, agents, zones);
 
     // Один клиент действительной станции и второй корабль у общих ворот.
-    const auto station = scenarios::require_lr5_solar_station(world).id;
-    const auto local = scenarios::lr5_mercury_beacon;
+    const auto station = fixtures::require_home_station(world).id;
+    const auto local = fixtures::inner_beacon;
     const auto client_id = world.active_spacecraft_id_value();
     require(agents.add_service({station, local, 40, 0}), "mixed benchmark station service");
     require(agents.assign(client_id, {client_id, agents::Role::Cargo, local, {local}}, local),
         "mixed benchmark station customer");
     const auto* anchor = world.find_beacon(demo.source);
     const auto* origin = world.find_star_system_for_beacon(demo.source);
-    const auto design = scenarios::civilian_design(world, scenarios::CivilianModelRole::Scout);
-    const auto peer = world.spawn_model(scenarios::circular_placement(world, design,
+    const auto design = fixtures::civilian_design(world, fixtures::CivilianModelRole::Scout);
+    const auto peer = world.spawn_model(fixtures::circular_placement(world, design,
         origin->id, anchor->orbit.semi_major_axis + 2.5e6, std::atan2(anchor->body.position.y, anchor->body.position.x)));
     world.set_ship_faction(peer, 1);
     sim::HierarchicalNavigation planner;

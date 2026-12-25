@@ -1,5 +1,5 @@
 #include "world_geometry_fixture.hpp"
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include <sim/simulation.hpp>
 #include <sim/fixed_step_driver.hpp>
 
@@ -31,7 +31,7 @@ int main() {
     require(executed == 6 && busy.behind(), "pause neither consumes nor enqueues time");
     busy.frame(0.0, 1.0, false, 900, step);
     require(executed == 120 && !busy.behind(), "resume does not lose a scheduled tick");
-    auto world = scenarios::make_lr5_simulation(831);
+    auto world = fixtures::port_simulation(831);
     const auto dt = sim::constants::fixed_time_step;
     require(world.tick() == 0 && world.time() == 0, "fresh clock");
     for (int i = 0; i < 120; ++i) world.step(dt, {});
@@ -44,10 +44,10 @@ int main() {
     require(world.tick() == 120, "fraction cannot run due events prematurely");
     world.step(dt / 2, {});
     require(world.tick() == 121 && std::abs(world.time() - 121 * dt) < 1e-14, "fractional legacy step");
-    scenarios::reset_lr5(world, 831);
+    fixtures::reset_port_world(world, 831);
     require(world.tick() == 0 && world.time() == 0, "reset clock and queue");
 
-    auto other = scenarios::make_lr5_simulation(831);
+    auto other = fixtures::port_simulation(831);
     const auto test_replenishment = [&](sim::Simulation& state) {
         state.enable_station_asteroid_fields(true);
         sim::WorldGeometryFixture::clear_asteroids(state);

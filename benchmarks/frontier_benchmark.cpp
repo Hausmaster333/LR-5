@@ -1,3 +1,5 @@
+#include "scenarios/frontier_models.hpp"
+#include "support/fleet_setup.hpp"
 #include <sim/world/frontier.hpp>
 #include <sim/flight/equipment.hpp>
 
@@ -67,7 +69,7 @@ class MixedWorkload {
         }
 
     public:
-        void prepare(sim::Frontier& scene, const sim::SettlementPlan& settings, bool mixed) {
+        void prepare(sim::Frontier& scene, bool mixed) {
             const auto& ports = scene.outposts();
             for (std::size_t i = mixed ? 1 : 0; i < ports.size(); ++i) {
                 for (auto ship : ports[i].ships) {
@@ -80,7 +82,7 @@ class MixedWorkload {
             const auto& ships = ports.front().ships;
             if (ships.empty() || scouts.empty()) throw std::invalid_argument("mixed requires haulers and scouts");
             const auto miner = ships.front();
-            auto remaining = std::uint64_t{settings.cargo_capacity} * ships.size();
+            auto remaining = std::uint64_t{scene.world().find_spacecraft(miner)->cargo_capacity_lots} * ships.size();
             for (auto deposit : scene.survey(miner)) {
                 const auto amount = std::min(remaining, scene.observation(miner, deposit)->remaining);
                 if (amount && scene.extract(miner, deposit, amount)) remaining -= amount;
@@ -88,7 +90,7 @@ class MixedWorkload {
             }
             if (remaining) throw std::runtime_error("insufficient starting resources");
             for (std::size_t i = 0; i < ships.size(); ++i)
-                orders.push_back(scene.request_supply(ships[i], ports[1 + i % (ports.size() - 1)].beacon));
+                orders.push_back(scene.request_supply(ships[i], ports[1 + i % (ports.size() - 1)].depot));
         }
 
         void update(sim::Frontier& scene) {
@@ -129,7 +131,7 @@ void measure_models(std::size_t count) {
     if (!count || count > std::numeric_limits<std::uint32_t>::max() / 2)
         throw std::invalid_argument("invalid model batch size");
     const auto start = Clock::now();
-    const auto models = sim::frontier_models(8, true);
+    const auto models = scenarios::frontier_models(8, true);
     const auto built = Clock::now();
     sim::WorldRegistry world;
     const auto spawn = [&](std::size_t offset) {
@@ -164,6 +166,7 @@ int main(int argc, char** argv) {
         plan.seed = 123;
         plan.galaxies.push_back({1, "Scale", {}, {sim::GalaxyShape::Disk, 1000, 1}, 0, 1000});
         sim::SettlementPlan settings;
+        constexpr std::uint32_t capacity = 8;
         settings.settlements = argc > 6 ? std::stoul(argv[6]) : 100;
         settings.reach_ly = 160;
         settings.fleet = argc > 1 ? std::stoul(argv[1]) : 10000;
@@ -178,19 +181,22 @@ int main(int argc, char** argv) {
             if (settings.settlements < 2 || *settings.fleet > 9000ULL * settings.settlements)
                 throw std::invalid_argument("invalid mixed fleet or port count");
             const auto haulers = (*settings.fleet + settings.settlements - 1) / settings.settlements;
-            settings.demand = static_cast<std::uint32_t>(haulers * settings.cargo_capacity);
+            settings.demand = static_cast<std::uint32_t>(haulers * capacity);
         }
-        if (mode == "parked" || mode == "local" || mode == "mixed") settings.start = sim::FleetStart::Parked;
-        else if (mode == "survey") settings.start = sim::FleetStart::Survey;
-        else if (mode == "delivery") settings.start = sim::FleetStart::Delivery;
-        else throw std::invalid_argument("expected survey, parked, local, mixed, models or delivery");
+        if (mode == "autonomous") settings.start = sim::FleetStart::Autonomous;
+        else if (mode != "parked" && mode != "local" && mode != "mixed" && mode != "survey" && mode != "delivery")
+            throw std::invalid_argument("expected autonomous, survey, parked, local, mixed, models or delivery");
         if (argc > 3) settings.scout_interval = std::stoul(argv[3]);
         if (argc > 7) settings.idle_scout_sleep = std::stoul(argv[7]) != 0;
+        if (argc > 8) settings.record_history = std::stoul(argv[8]) != 0;
         const auto warmup = argc > 5 ? std::stoul(argv[5]) : 0;
         const auto start = Clock::now();
+        settings.models = scenarios::frontier_models(capacity, false);
         sim::Frontier scene(plan, settings);
+        if (mode == "survey") fleet_setup::survey(scene);
+        if (mode == "delivery") fleet_setup::delivery(scene, settings.demand);
         MixedWorkload workload;
-        if (mode == "local" || mode == "mixed") workload.prepare(scene, settings, mode == "mixed");
+        if (mode == "local" || mode == "mixed") workload.prepare(scene, mode == "mixed");
         const auto loaded = Clock::now();
         for (std::size_t tick = 0; tick < warmup; ++tick) {
             if (mode == "mixed") workload.update(scene);
@@ -246,7 +252,7 @@ int main(int argc, char** argv) {
                   << " waiting_exit=" << waiting << " warmup=" << warmup << " completed_at_start=" << completed_at_start
                   << " completed=" << done << " position_sum=" << std::hexfloat << position_sum
                   << std::defaultfloat << " seed=123 systems=1000 ports=" << settings.settlements << " ships=" << *settings.fleet
-                  << " idle_sleep=" << settings.idle_scout_sleep << " interval=" << settings.scout_interval << " ticks=" << ticks << " init_ms=" << Ms(loaded - start).count()
+                  << " history=" << settings.record_history << " idle_sleep=" << settings.idle_scout_sleep << " interval=" << settings.scout_interval << " ticks=" << ticks << " init_ms=" << Ms(loaded - start).count()
                   << " mean_ms=" << mean << " peak_mib=" << peak_mib() << " p50_ms=" << percentile(50)
                   << " p95_ms=" << percentile(95) << " p99_ms=" << percentile(99) << " max_ms=" << samples.back()
                   << " physics_p50=" << physics[(ticks - 1) / 2] << " ai_p50=" << decisions[(ticks - 1) / 2]

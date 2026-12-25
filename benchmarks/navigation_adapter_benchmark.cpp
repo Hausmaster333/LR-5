@@ -1,4 +1,4 @@
-#include "scenarios/lr5.hpp"
+#include "support/test_world.hpp"
 #include <sim/simulation.hpp>
 #include <sim/agents/agent_simulation.hpp>
 #include <sim/navigation/hierarchical_navigation.hpp>
@@ -105,7 +105,7 @@ Probe preview(const sim::Simulation& world, sim::HierarchicalNavigation& algorit
 }
 
 void measure(std::uint32_t count, unsigned repeat) {
-    auto world = scenarios::make_lr5_simulation(871);
+    auto world = fixtures::port_simulation(871);
     const auto systems = world.install_generated_region(make_chain(count));
     const auto first = systems.front().beacon_id;
     const auto second = systems[1].beacon_id;
@@ -189,8 +189,8 @@ void measure(std::uint32_t count, unsigned repeat) {
     if (revised.duration != switching.duration) throw std::runtime_error("revision bypass differs");
 
     // Устаревшие сведения о закрытой линии допустимы до следующего наблюдения.
-    const auto actor = world.spawn_model(scenarios::circular_placement(world,
-        scenarios::civilian_design(world, scenarios::CivilianModelRole::Coaster), systems.front().system_id, 2.5e9, 0));
+    const auto actor = world.spawn_model(fixtures::circular_placement(world,
+        fixtures::civilian_design(world, fixtures::CivilianModelRole::Coaster), systems.front().system_id, 2.5e9, 0));
     sim::AgentSimulation controller(world);
     if (!controller.assign(actor, {1, agents::Role::Scout, 0, {second}}, first))
         throw std::runtime_error("scout assignment");

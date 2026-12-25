@@ -80,6 +80,8 @@ struct Propulsion {
 
     std::vector<ecs::Entity> engines;
     bool engine_work{};
+    // Вектор тяги автоматики в мировых осях, в долях суммарной тяги двигателей.
+    Vec2 assisted_throttle{};
 };
 
 template <class Description, template <bool> class View, bool ReadOnly>
@@ -168,6 +170,7 @@ struct TurretSpecification {
     using SharedSpecification = void;
 
     double maximum_turn_rate;
+    double muzzle_offset{12.0};
 };
 
 struct TurretAim {
@@ -192,6 +195,7 @@ template <bool ReadOnly>
 struct GunTurretView {
     const Vec2& local_position;
     const double& maximum_turn_rate;
+    const double& muzzle_offset;
     ObjectField<ReadOnly, double>& local_angle;
     ObjectField<ReadOnly, double>& desired_local_angle;
     ObjectField<ReadOnly, double>& aim_error;

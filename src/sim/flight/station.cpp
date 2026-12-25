@@ -17,6 +17,7 @@ struct OrbitMotion {
     double stationkeeping_fuel_mass;
     double width;
     Vec2 center;
+    const OrbitControlDefinition& control;
 
     Vec2 structural_origin() const { return body.position - rotated(center, body.angle); }
 };
@@ -27,7 +28,7 @@ bool Simulation::valid_stationkeeping_target(std::uint32_t station_id) const {
     const auto* local = std::get_if<InSystem>(&world.get<Location>(entity).value);
     const auto& target = world.get<StationOrbit>(entity);
     const auto& orbit = target.target_orbit;
-    const auto* system = local ? find_star_system(local->system) : nullptr;
+    const auto* system = local ? map_system(local->system) : nullptr;
     const auto* parent = system ? find_celestial_body(*system, world.identity_of(target.parent)) : nullptr;
     if (!parent || !OrbitalMotionSystem::valid_orbit(orbit, parent->mass)) return false;
     const auto& station = world.get<Hull>(entity);
@@ -131,11 +132,11 @@ void Simulation::apply_stationkeeping(
         + dot(velocity_error, tangent) * 2.0e-3;
     const Vec2 requested_acceleration = limited(
         radial * radial_command + tangent * tangential_command,
-        0.005
+        station.control.maximum_acceleration
     );
     const Vec2 requested_force = requested_acceleration * station.body.mass;
     const double requested_flow = requested_force.length()
-        / (3'000.0 * constants::standard_gravity);
+        / (station.control.specific_impulse * constants::standard_gravity);
     const double available_scale = requested_flow > 0.0
         ? std::min(
             1.0,
@@ -162,8 +163,8 @@ void Simulation::apply_station_attitude_control(
     const double angle_error = normalize_angle(-station.body.angle);
     const double requested_angular_acceleration = clamp(
         angle_error * 2.0e-4 - station.body.angular_velocity * 2.0e-2,
-        -constants::station_max_angular_acceleration,
-        constants::station_max_angular_acceleration
+        -station.control.maximum_angular_acceleration,
+        station.control.maximum_angular_acceleration
     );
 
     if (std::abs(requested_angular_acceleration) <= 1e-12) {
@@ -175,7 +176,7 @@ void Simulation::apply_station_attitude_control(
     const double effective_lever = station.width * 0.5;
     const double equivalent_thrust = std::abs(requested_torque) / effective_lever;
     const double requested_flow = equivalent_thrust / (
-        constants::station_attitude_specific_impulse
+        station.control.specific_impulse
         * constants::standard_gravity
     );
     const double available_scale = requested_flow > 0.0
@@ -205,7 +206,8 @@ void Simulation::update_stations(double time_step, GravityFrame& gravity) {
         OrbitMotion station{
             WorldRegistry::body<false>(motion, mass), local->system, world.identity_of(orbit.parent),
             orbit.target_orbit, orbit.telemetry, orbit.stationkeeping_enabled, resources.totals.fuel,
-            hull.width, assembly.center
+            hull.width, assembly.center,
+            *models().try_get<OrbitControlDefinition>(world.get<PrototypeRef>(entity).id)
         };
         station.telemetry = {};
         station.body.clear_accumulators();

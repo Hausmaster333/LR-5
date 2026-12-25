@@ -122,6 +122,7 @@ struct NavigationView {
     const NavigationNetwork& network;
     std::function<bool(const RouteEdge&, travel::Link&)> evaluate;
     std::optional<std::unordered_set<std::uint32_t>> visible_nodes;
+    std::function<bool(std::uint32_t, std::uint32_t)> free_passage;
 
     NavigationView(const NavigationNetwork& source) : network(source) {}
     NavigationView(const NavigationNetwork&&) = delete;

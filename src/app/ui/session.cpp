@@ -17,7 +17,7 @@ void Application::blend_charts() {
         sf::Sprite previous(chart_frame);
         previous.setColor({255, 255, 255, static_cast<sf::Uint8>(255 * t * t * (3 - 2 * t))});
         window.draw(previous);
-    } else if (zoom_remaining != 0) {
+    } else if (camera.zoom_remaining != 0) {
         if (chart_frame.getSize() != size && !chart_frame.create(size.x, size.y)) return;
         chart_frame.update(window);
         chart_ready = true;
@@ -29,7 +29,7 @@ void Application::blend_charts() {
 sf::FloatRect Application::session_tabs() const {
     const auto width = window.getSize().x;
     const auto scale = ui_scale();
-    if (!game.frontier() || width < 1100 * scale || diagnostics_visible || help_visible ||
+    if (width < 1100 * scale || diagnostics_visible || help_visible ||
         (observer_mode == ObserverMode::Off && strategic_map_visible())) return {};
     const float span = 3 * 144 * scale;
     return {(width - span) / 2, 10 * scale, span, 45 * scale};
@@ -56,9 +56,14 @@ void Application::draw_session_bar() {
             }
         }
     }
-    if (observer_mode == ObserverMode::Off || size.y < 530 * scale || size.x < 760 * scale) return;
-    if (observer_mode == ObserverMode::Strategy && strategic_map_level == StrategicMapLevel::Galaxy) {
-        draw_text("Порты", 28 * scale, 80 * scale, 16 * scale, ink);
+    if (weather_editor.open && observer_mode == ObserverMode::Strategy) {
+        draw_storm_controls();
+        return;
+    }
+    if (roster.open || observer_mode != ObserverMode::Strategy || size.y < 530 * scale || size.x < 760 * scale) return;
+    draw_text("F9   Варп-штормы", 28 * scale, 60 * scale, 14 * scale, {190, 166, 255});
+    if (strategic_map_level == StrategicMapLevel::Galaxy) {
+        draw_text(strategic_galaxy() ? strategic_galaxy()->name + "   /   Порты" : "Порты", 28 * scale, 80 * scale, 16 * scale, ink);
         const auto key = [&](float y, const std::string& text, sf::Color color) {
             sf::CircleShape dot(4 * scale);
             dot.setPosition(28 * scale, (y + 6) * scale);
@@ -70,11 +75,16 @@ void Application::draw_session_bar() {
         key(132, "Спрос покрыт", sf::Color(125, 212, 196));
         draw_text("Shift + клик   Откуда", 28 * scale, 172 * scale, 15 * scale, muted);
         draw_text("Ctrl + клик     Куда", 28 * scale, 196 * scale, 15 * scale, muted);
-        draw_text("B  Вселенная", 28 * scale, 230 * scale, 15 * scale, muted);
+        draw_text("ЛКМ   Выбрать систему", 28 * scale, 230 * scale, 15 * scale, muted);
+        draw_text("B   Вселенная", 28 * scale, 258 * scale, 15 * scale, muted);
+        draw_text("Ворота в другую галактику", 28 * scale, 300 * scale, 14 * scale, {171, 158, 255});
+    } else if (strategic_map_level == StrategicMapLevel::Universe) {
+        draw_text("ЛКМ   Открыть галактику", 28 * scale, 80 * scale, 16 * scale, ink);
+    } else {
+        draw_text("V   К галактике", 28 * scale, 80 * scale, 16 * scale, ink);
     }
-    const auto& stats = game.frontier()->stats();
-    const float y = observer_mode == ObserverMode::Strategy
-        ? strategy_panel_bounds().top - 51 * scale : size.y - 72 * scale;
+    const auto& stats = game.stats();
+    const float y = strategy_panel_bounds().top - 51 * scale;
     const float x = 28 * scale;
     sf::RectangleShape strip({size.x - 2 * x, 40 * scale});
     strip.setPosition(x, y);
