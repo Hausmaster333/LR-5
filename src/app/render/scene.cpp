@@ -28,7 +28,7 @@ void Application::draw_frame() {
         ? simulation_state.find_spacecraft(*observed_object) :
         observer_mode == ObserverMode::Off && camera.mode == CameraMode::FollowShip
             ? &simulation_state.active_spacecraft() : nullptr;
-    const bool remote = watched && !show_strategic_map &&
+    const bool remote = watched && (observer_mode != ObserverMode::Sandbox || !detached) && !show_strategic_map &&
         watched->warp_drive.execution.state == sim::WarpState::Transit;
     if (remote) draw_transit(*watched);
     else draw_stars();
@@ -38,12 +38,9 @@ void Application::draw_frame() {
         draw_route_focus();
     } else if (!remote) {
         draw_celestial_bodies();
-        if (tactical_beacons_visible()) {
-            draw_navigation_beacons();
-        }
-    }
-
-    if (!show_strategic_map && !remote) {
+        // На дальнем плане миниатюры навигации должны оставаться над точками флота.
+        const bool overlay = camera.zoom < .012 * ui_scale();
+        if (!overlay && tactical_beacons_visible()) draw_navigation_beacons();
         draw_stations();
 
         draw_asteroids();
@@ -52,40 +49,53 @@ void Application::draw_frame() {
         draw_effect_particles();
         draw_warp_effects();
         draw_spacecrafts();
+        if (overlay && tactical_beacons_visible()) draw_navigation_beacons();
         draw_lock_range();
     }
 
     if (diagnostics_visible && !show_strategic_map && !remote) {
         draw_debug_world_overlay();
     }
-    if (!remote) blend_charts();
-    else chart_ready = false;
+    if (previous_transit != remote && chart_ready) chart_fade_until = visual_time + .35;
+    previous_transit = remote;
+    blend_charts(watched && !show_strategic_map && watched->warp_drive.active());
+    if (panels_hidden) return;
     // Лабораторные подробности вызываются отдельно от игрового слоя.
     if (observer_mode != ObserverMode::Off) {
         draw_observer_ui();
     } else if (show_strategic_map) {
         draw_navigation_ui();
-    } else if (diagnostics_visible || help_visible) {
-        draw_radar();
-        draw_hud();
-        draw_missile_panel();
     } else {
         draw_pilot_ui();
+        if (font_loaded && diagnostics_visible) {
+            draw_radar();
+            draw_diagnostics();
+            draw_missile_panel();
+        }
+        if (font_loaded && help_visible) draw_help();
     }
-    if (observer_mode == ObserverMode::Off) draw_route_preview_panel();
+    if (observer_mode == ObserverMode::Off && !navigation.search_open) draw_route_preview_panel();
     if (font_loaded) draw_session_bar();
 }
 
 // Рисует звездный фон
 void Application::draw_stars() {
     const sf::Vector2u size = window.getSize();
-    for (const auto& star : stars) {
-        sf::CircleShape shape(star.brightness > 0.8f ? 1.15f : 0.65f);
-        shape.setPosition(star.x * size.x, star.y * size.y);
-        const sf::Uint8 light = static_cast<sf::Uint8>(120 + star.brightness * 135);
-        shape.setFillColor(sf::Color(light, light, std::min(255, light + 12)));
-        window.draw(shape);
+    if (sky_ready) {
+        window.clear(sf::Color::Black);
+        draw_sky_layer(SkyLayer::Background, screen_center(), std::max(size.x, size.y) * .55f, 3.7f, 1.f);
     }
+    star_points.clear();
+    const float depth = static_cast<float>(std::log(camera.zoom));
+    for (const auto& star : stars) {
+        const float factor = 1.f + .004f * depth * star.brightness;
+        const sf::Vector2f point{(.5f + (star.x - .5f) * factor) * size.x,
+                                 (.5f + (star.y - .5f) * factor) * size.y};
+        const auto light = static_cast<sf::Uint8>(95 + star.brightness * 155);
+        star_points.append({point, {light, light, 255}});
+        if (star.brightness > .97f) draw_light(point, 3 * ui_scale(), {115, 177, 255, 110});
+    }
+    window.draw(star_points);
 }
 
 // Переводит цвет симуляции в цвет SFML
@@ -190,7 +200,7 @@ void Application::draw_texture_sprite(const sf::Texture& texture, bool loaded, c
                        bool preserve_aspect,
                        sf::Color tint) {
     const sf::Vector2f center = world_to_screen(position);
-    if (loaded && length * camera.zoom >= 8.0) {
+    if (loaded && length * camera.zoom >= 5.0) {
         sf::Sprite sprite(texture);
         const sf::Vector2u size = texture.getSize();
         sprite.setOrigin(size.x * 0.5f, size.y * 0.5f);
@@ -254,7 +264,7 @@ void Application::draw_stations() {
         }
     }
     const bool watching = observer_mode == ObserverMode::Sandbox && observed_object == station.id;
-    if (watching) {
+    if (watching && !panels_hidden) {
         const auto radius = static_cast<float>(game.terminal_range(station.id) * camera.zoom);
         if (radius > 4 && radius < 20000) {
             sf::CircleShape zone(radius, 144);
@@ -267,10 +277,15 @@ void Application::draw_stations() {
         }
     }
     // Корпус станции рисуется поверх поля
-    draw_texture_sprite(station_texture, station_loaded && has_artwork(station.id), structural_origin,
-                        station.body.angle, station.width, station.height, sf::Color(75, 86, 99), true);
+    const auto model = simulation_state.model_of(station.id);
+    const auto* art = model ? simulation_state.models().try_get<scenarios::HullArtwork>(*model) : nullptr;
+    const auto skin = art ? object_textures.find(art->sprite) : object_textures.end();
+    const bool custom = skin != object_textures.end();
+    draw_texture_sprite(custom ? skin->second : station_texture, custom || (station_loaded && art),
+                        structural_origin, station.body.angle, station.width, station.height,
+                        sf::Color(75, 86, 99), true);
 
-    if (!watching && font_loaded && center.x >= 0 && center.x <= window.getSize().x &&
+    if (!panels_hidden && !watching && font_loaded && center.x >= 0 && center.x <= window.getSize().x &&
         center.y >= 0 && center.y <= window.getSize().y) {
         const auto& ports = game.outposts();
         const auto site = std::ranges::find(ports, station.id, &sim::Outpost::station);
@@ -292,6 +307,7 @@ void Application::draw_stations() {
         }
     }
 
+    if (panels_hidden || station.width * camera.zoom < 14) continue;
     // Порты показывают занятость и готовность к стыковке
     const auto solution = watching ? sim::DockingSolution{} : simulation_state.docking_solution();
     for (const auto& port : station.ports) {
@@ -311,6 +327,7 @@ void Application::draw_stations() {
         marker.setFillColor(sf::Color::Transparent);
         marker.setOutlineThickness(1.2f);
         marker.setOutlineColor(color);
+        if (station.width * camera.zoom > 30) draw_light(point, 10 * ui_scale(), color);
         window.draw(marker);
         const sf::Vertex line[]{sf::Vertex(point, color), sf::Vertex(end, color)};
         window.draw(line, 2, sf::Lines);
@@ -683,6 +700,20 @@ void Application::draw_asteroids() {
             shape.setOutlineThickness(1.0f);
             shape.setOutlineColor(sf::Color(205, 210, 220));
             window.draw(shape);
+            // Фактура вращается вместе с контуром. Физический астероид не является залежью.
+            const auto rock = object_textures.find("ore");
+            if (radius > 5 && rock != object_textures.end()) {
+                const auto dimensions = sf::Vector2f(rock->second.getSize());
+                const auto tint = sf::Color(245, 242, 240, sf::Uint8(210 * std::min(1.f, (radius - 5) / 10)));
+                sf::VertexArray mesh(sf::TriangleFan);
+                mesh.append({center, tint, dimensions * .5f});
+                for (std::size_t i = 0; i <= points.size(); ++i) {
+                    const double a = 2 * sim::constants::pi * i / points.size();
+                    mesh.append({points[i % points.size()], tint, dimensions * .5f +
+                        sf::Vector2f(.22f * dimensions.x * std::cos(a), -.22f * dimensions.y * std::sin(a))});
+                }
+                window.draw(mesh, &rock->second);
+            }
         }
         if (simulation_state.selected_target() == asteroid.id) {
             sf::CircleShape lock(std::max(9.0f, radius + 6.0f), 24);
@@ -906,6 +937,13 @@ void Application::draw_spacecrafts() {
 
         // Реверсивный факел рисуется поверх корпуса
         draw_engine_effects(ship, artwork);
+        if (ship.alive() && artwork && ship.length * camera.zoom > 35) {
+            for (const auto side : {-1, 1}) {
+                const auto point = ship.world_point({-.35 * ship.length, .44 * ship.width * side});
+                draw_light(world_to_screen(point), 4.5f * ui_scale(), side > 0
+                    ? sf::Color(255, 93, 73) : sf::Color(62, 244, 211));
+            }
+        }
 
         if (ship.length * camera.zoom < 5.0) {
             const sf::Vector2f center = world_to_screen(ship.body.position);
@@ -946,11 +984,13 @@ void Application::draw_spacecrafts() {
                 window.draw(crack, 2, sf::Lines);
             }
         }
-        if (ship.id == simulation_state.active_spacecraft_id_value() && ship.alive()) {
+        const bool watching = observer_mode == ObserverMode::Sandbox && observed_object == ship.id;
+        if (!panels_hidden && ship.alive() && (watching ||
+            (observer_mode == ObserverMode::Off && ship.id == simulation_state.active_spacecraft_id_value()))) {
             const double half_length = ship.length * 0.5 + 4.0;
             const double half_width = ship.width * 0.5 + 4.0;
             const double arm = std::min(ship.length, ship.width) * 0.16 + 2.0;
-            const sf::Color color(85, 230, 255, 175);
+            const auto color = watching ? sf::Color(255, 183, 85) : sf::Color(85, 230, 255, 175);
             const std::array<sim::Vec2, 4> corners{{
                 {half_length, half_width}, {half_length, -half_width},
                 {-half_length, half_width}, {-half_length, -half_width}

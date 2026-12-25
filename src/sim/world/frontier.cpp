@@ -351,7 +351,11 @@ Frontier::InitialState Frontier::prepare(const UniversePlan& plan, const Settlem
             if (dock_only && !models.dock_only) throw std::invalid_argument("missing dock-only model");
             const bool mine = site && state.deposits[*site].region && producers.contains(system.id) &&
                 state.settlements.size() == first + 1 && models.mine;
-            const auto model = mine ? *models.mine : (dock_only ? *models.dock_only : models.depot);
+            auto model = models.depot;
+            if (mine) model = *models.mine;
+            else if (dock_only) model = *models.dock_only;
+            else if (site && state.deposits[*site].mineral == Mineral::Ice && models.fuel) model = *models.fuel;
+            else if (site && !producers.contains(system.id) && models.research) model = *models.research;
             world.models.push_back({model, station, system.id,
                 parent.body.position + OrbitalMotionSystem::orbit_position(orbit, parent.mass, 0),
                 parent.body.velocity + OrbitalMotionSystem::orbit_velocity(orbit, parent.mass, 0), 0, 0, {},

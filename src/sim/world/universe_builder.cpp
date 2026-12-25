@@ -201,7 +201,7 @@ void add_regions(StarSystem& system, const UniversePlan& plan, std::mt19937_64 r
 }
 
 void populate_system(StarSystem& system, ObjectIds& ids, std::mt19937_64 random,
-                     const StellarParameters* custom) {
+                     std::mt19937_64 climate, const StellarParameters* custom) {
     const double scale = 0.6 + unit(random);
     CelestialBody star;
     star.id = ids.take();
@@ -228,6 +228,25 @@ void populate_system(StarSystem& system, ObjectIds& ids, std::mt19937_64 random,
         planet.orbit = {axis, 0.08 * unit(random), 2 * constants::pi * unit(random),
                         2 * constants::pi * unit(random), 0};
         const double periapsis = axis * (1 - planet.orbit.eccentricity);
+        auto& env = planet.environment;
+        env.temperature_k = 278 * std::pow(star.mass / 1.98847e30, .875) /
+            std::sqrt(axis / constants::astronomical_unit);
+        env.water = std::clamp(unit(climate) * 1.45 - .22, 0., 1.);
+        env.clouds = unit(climate) * (density / 6000.);
+        env.volcanism = std::clamp((env.temperature_k - 460.) / 175. + unit(climate) * .32, 0., 1.);
+        if (env.temperature_k > 370.) env.water = 0;
+        if (env.temperature_k < 210. && axis > 1.6 * constants::astronomical_unit && unit(climate) < .48) {
+            const double radius = (2.1 + 4.9 * unit(climate)) * 1e7;
+            const double mass = (4. / 3.) * constants::pi * std::pow(radius, 3) * (800 + unit(climate) * 800);
+            const double hill = periapsis * std::cbrt(mass / (3 * star.mass));
+            if (hill > 20 * radius && hill < .1 * periapsis && periapsis > star.radius + radius) {
+                planet.radius = radius;
+                planet.mass = mass;
+                env.giant = true;
+                env.clouds = 1;
+                env.volcanism = 0;
+            }
+        }
         if (periapsis <= star.radius + planet.radius || planet.mass >= star.mass)
             throw std::invalid_argument("incompatible central star");
         system.celestial_bodies.push_back(planet);
@@ -278,7 +297,9 @@ BuiltUniverse build_universe(const UniversePlan& plan) {
             system.interstellar_position_ly = {site.point.x, site.point.y};
             const auto star = plan.stars.find(external);
             const bool custom = star != plan.stars.end();
-            populate_system(system, ids, stream(plan.seed, 2U, key, external), custom ? &star->second : nullptr);
+            // Параметры оболочки не расходуют случайные числа орбитального генератора.
+            populate_system(system, ids, stream(plan.seed, 2U, key, external),
+                            stream(plan.seed, 5U, key, external), custom ? &star->second : nullptr);
             if (plan.ring_probability > 0 || plan.belt_probability > 0)
                 add_regions(system, plan, stream(plan.seed, 3U, key, external));
             initialize_orbits(system);

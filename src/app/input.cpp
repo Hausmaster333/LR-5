@@ -12,19 +12,33 @@
 #include <string>
 #include <vector>
 
-// Считывает управление двигателями
+// Для тяги важна позиция клавиши, даже если изменена раскладка.
+void Application::update_flight_keys(const sf::Event& event) {
+    if (event.type == sf::Event::LostFocus) {
+        flight_keys = {};
+        return;
+    }
+    const bool down = event.type == sf::Event::KeyPressed;
+    if (!down && event.type != sf::Event::KeyReleased) return;
+    if (down && (observer_mode != ObserverMode::Off || strategic_map_visible() ||
+                 navigation.search_open || simulation_state.active_spacecraft().warp_drive.active())) return;
+    using Scan = sf::Keyboard::Scan;
+    switch (event.key.scancode) {
+        case Scan::W: flight_keys.central_engine = down; break;
+        case Scan::S: flight_keys.retro_engine = down; break;
+        case Scan::Q: flight_keys.left_engine = down; break;
+        case Scan::E: flight_keys.right_engine = down; break;
+        case Scan::A: flight_keys.gimbal_left = down; break;
+        case Scan::D: flight_keys.gimbal_right = down; break;
+        default: break;
+    }
+}
+
 sim::ControlState Application::read_controls() const {
-    if (observer_mode != ObserverMode::Off || strategic_map_visible()) return {};
-    sim::ControlState result;
-    if (!simulation_state.active_spacecraft().alive()
-        || simulation_state.active_spacecraft().docked()) return result;
-    result.central_engine = sf::Keyboard::isKeyPressed(sf::Keyboard::W);
-    result.left_engine = sf::Keyboard::isKeyPressed(sf::Keyboard::Q);
-    result.right_engine = sf::Keyboard::isKeyPressed(sf::Keyboard::E);
-    result.retro_engine = sf::Keyboard::isKeyPressed(sf::Keyboard::S);
-    result.gimbal_left = sf::Keyboard::isKeyPressed(sf::Keyboard::A);
-    result.gimbal_right = sf::Keyboard::isKeyPressed(sf::Keyboard::D);
-    return result;
+    if (observer_mode != ObserverMode::Off || strategic_map_visible() || navigation.search_open) return {};
+    const auto& ship = simulation_state.active_spacecraft();
+    if (!ship.alive() || ship.docked() || ship.docking_assist || ship.warp_drive.active()) return {};
+    return flight_keys;
 }
 
 // Обрабатывает события SFML
@@ -33,6 +47,7 @@ void Application::process_events() {
 
     // Интерфейс обрабатывает клик раньше игрового мира
     while (window.pollEvent(event)) {
+        update_flight_keys(event);
         if (event.type == sf::Event::Closed) window.close();
         if (event.type == sf::Event::Resized) {
             window.setView(sf::View(sf::FloatRect(0.0f, 0.0f,
@@ -53,7 +68,9 @@ void Application::process_events() {
         if (event.type == sf::Event::MouseWheelScrolled) {
             const bool fast_zoom = sf::Keyboard::isKeyPressed(sf::Keyboard::LControl)
                 || sf::Keyboard::isKeyPressed(sf::Keyboard::RControl);
-            const double zoom_base = fast_zoom ? 10.0 : 1.7;
+            if (focus_move) cancel_focus();
+            const bool local = !strategic_map_visible() || strategic_map_level == StrategicMapLevel::StarSystem;
+            const double zoom_base = fast_zoom ? 10. : local && camera.zoom < .012 ? 2.45 : 1.7;
 
             if (event.mouseWheelScroll.wheel != sf::Mouse::VerticalWheel) continue;
             zoom_anchor = {event.mouseWheelScroll.x, event.mouseWheelScroll.y};
@@ -63,11 +80,12 @@ void Application::process_events() {
         if (event.type == sf::Event::TextEntered && handle_navigation_text(event.text.unicode)) continue;
         if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
             const auto click = event.mouseButton;
+            if (session_click({click.x, click.y})) continue;
             const auto tabs = session_tabs();
             if (tabs.contains(static_cast<float>(click.x), static_cast<float>(click.y))) {
                 const auto tab = static_cast<int>(3 * (click.x - tabs.left) / tabs.width);
                 const auto mode = tab == 0 ? ObserverMode::Off : tab == 1 ? ObserverMode::Sandbox : ObserverMode::Strategy;
-                if (mode != observer_mode) handle_key(tab == 0 ? sf::Keyboard::Home :
+                if (mode != observer_mode || tab == 0) handle_key(tab == 0 ? sf::Keyboard::Home :
                     tab == 1 ? sf::Keyboard::F6 : sf::Keyboard::F7);
                 continue;
             }
@@ -87,7 +105,7 @@ void Application::process_events() {
 
             if (strategic_map_visible()) {
                 handle_strategic_map_click(point);
-            } else if (!(diagnostics_visible || help_visible)
+            } else if (!diagnostics_visible
                 || (!handle_missile_panel_click(point) && !handle_radar_click(point))) {
                 // Координаты клика относятся к наблюдаемой системе: в свободной камере
                 // по чужой системе цель не выбираем (по образцу фильтрации в handle_radar_click)
@@ -106,8 +124,9 @@ void Application::process_events() {
         }
         if (event.type == sf::Event::MouseButtonPressed
             && event.mouseButton.button == sf::Mouse::Right) {
+            cancel_focus();
             // Правая кнопка переводит камеру в свободный режим
-            if (observer_mode == ObserverMode::Sandbox) observed_object.reset();
+            if (observer_mode == ObserverMode::Sandbox) detached = true;
             dragging_camera = true;
             last_mouse_position = {event.mouseButton.x, event.mouseButton.y};
             if (!strategic_map_visible()) {
@@ -141,6 +160,10 @@ bool Application::handle_route_preview_panel_click(sf::Vector2i mouse) {
         return false;
     }
 
+    if (route_preview_cancel_bounds().contains(point)) {
+        handle_key(sf::Keyboard::Escape);
+        return true;
+    }
     if (route_preview_confirm_bounds().contains(point)) {
         confirm_pending_route();
         return true;
@@ -199,6 +222,7 @@ void Application::confirm_pending_route() {
     navigation.previous_route.reset();
     navigation.refusal.clear();
     navigation.clear_preview();
+    return_to_ship();
     show_status(agent ? "Запуск маршрута поставлен в очередь" : "Варп-прыжок подтверждён");
 }
 
@@ -248,15 +272,22 @@ bool Application::handle_route_preview_key(sf::Keyboard::Key key) {
 
 // Обрабатывает одноразовое нажатие клавиши
 void Application::handle_key(sf::Keyboard::Key key) {
+    if (!navigation.search_open && !roster.open && !weather_editor.open && key == sf::Keyboard::F10) {
+        panels_hidden = !panels_hidden;
+        return;
+    }
+    if (panels_hidden && (key == sf::Keyboard::Tab || key == sf::Keyboard::F9 ||
+        key == sf::Keyboard::F2 || key == sf::Keyboard::Escape || key == sf::Keyboard::R)) {
+        panels_hidden = false;
+        if (key == sf::Keyboard::Escape) return;
+    }
     if (roster.open) {
         handle_observer_key(key);
         return;
     }
     if (key == sf::Keyboard::F6 || key == sf::Keyboard::F7 || key == sf::Keyboard::Home ||
         key == sf::Keyboard::Escape || key == sf::Keyboard::B || key == sf::Keyboard::V) {
-        chart_fade_until = 0;
-        chart_ready = false;
-        camera.zoom_remaining = 0;
+        cancel_focus();
     }
     if ((key == sf::Keyboard::P || key == sf::Keyboard::Pause) && !navigation.search_open) {
         paused = !paused;
@@ -269,6 +300,20 @@ void Application::handle_key(sf::Keyboard::Key key) {
     const bool speed_key = key == sf::Keyboard::Comma || key == sf::Keyboard::Period ||
         key == sf::Keyboard::Subtract || key == sf::Keyboard::Add;
     if (!(speed_key && !navigation.search_open) && (handle_observer_key(key) || handle_navigation_key(key))) return;
+    if (key == sf::Keyboard::J && observer_mode == ObserverMode::Off) {
+        panels_hidden = help_visible = diagnostics_visible = false;
+        cancel_focus();
+        navigation.clear_preview();
+        navigation.focus_beacon.reset();
+        navigation.focus_station.reset();
+        navigation.previous_route.reset();
+        navigation.refusal.clear();
+        const auto* galaxy = simulation_state.map_galaxy_for_system(simulation_state.active_star_system_id_value());
+        if (galaxy) open_galaxy_map(galaxy->id);
+        else open_system_map(simulation_state.active_star_system_id_value());
+        status_timer = 0;
+        return;
+    }
     if (key == sf::Keyboard::F8) {
         const auto ship = simulation_state.active_spacecraft_id_value();
         if (const auto agent = game.civilians().inspect(ship)) {
@@ -295,6 +340,11 @@ void Application::handle_key(sf::Keyboard::Key key) {
             navigation.previous_route.reset();
             navigation.refusal.clear();
         }
+        return;
+    }
+    if (key == sf::Keyboard::Escape && (help_visible || diagnostics_visible || strategic_map_visible())) {
+        if (strategic_map_visible()) return_to_ship();
+        else help_visible = diagnostics_visible = false;
         return;
     }
     if (strategic_map_visible()) {
@@ -345,6 +395,38 @@ void Application::handle_key(sf::Keyboard::Key key) {
         else if (result.success) show_status(result.docked
             ? "Стыковка выполнена" : "Отстыковка выполнена");
     }
+    if (key == sf::Keyboard::F11 && observer_mode == ObserverMode::Off && !strategic_map_visible()) {
+        const auto* system = simulation_state.find_star_system(camera.viewed_system_id);
+        if (!system || system->navigation_beacons.empty()) {
+            show_status("В системе нет ворот и маяков");
+            return;
+        }
+        // Сначала показываем ворота, затем сами маяки. У каждого узла может быть несколько колец.
+        using Target = std::pair<std::uint32_t, std::uint32_t>;
+        std::vector<Target> targets;
+        for (const auto& beacon : system->navigation_beacons)
+            for (auto id : beacon.installations) targets.emplace_back(beacon.id, id);
+        for (const auto& beacon : system->navigation_beacons) targets.emplace_back(beacon.id, 0);
+        auto next = targets.begin();
+        if (camera.mode == CameraMode::FollowInstallation) {
+            next = std::ranges::find(targets, Target{camera.anchor_beacon, camera.installation});
+            if (next == targets.end() || ++next == targets.end()) next = targets.begin();
+        }
+        cancel_focus();
+        camera.enter_free_mode();
+        camera.mode = CameraMode::FollowInstallation;
+        camera.anchor_beacon = next->first;
+        camera.installation = next->second;
+        const auto* gate = camera.installation ? simulation_state.find_gate(camera.installation) : nullptr;
+        const auto* beacon = simulation_state.find_beacon(camera.anchor_beacon);
+        const double extent = gate ? gate->diameter() : beacon && is_interstellar_beacon(*beacon) ? 54. : 18.;
+        camera.zoom = std::clamp(.60 * std::min(window.getSize().x, window.getSize().y) / extent,
+            CameraController::minimum_zoom, CameraController::maximum_zoom);
+        update_camera(0);
+        show_status(gate ? (gate->intergalactic ? "Межгалактические ворота" : "Межзвёздные ворота")
+                         : "Навигационный маяк");
+        return;
+    }
     if (key == sf::Keyboard::O) {
         const sim::OrbitalStationRead* station = simulation_state.find_nearest_station(
             camera.viewed_system_id,
@@ -376,9 +458,14 @@ void Application::handle_key(sf::Keyboard::Key key) {
         if (camera.mode == CameraMode::FollowShip) camera.enter_free_mode();
         else follow_ship();
     }
-    if (key == sf::Keyboard::P) paused = !paused;
-    if (key == sf::Keyboard::F1) diagnostics_visible = !diagnostics_visible;
-    if (key == sf::Keyboard::H) help_visible = !help_visible;
+    if (key == sf::Keyboard::F1) {
+        panels_hidden = help_visible = false;
+        diagnostics_visible = !diagnostics_visible;
+    }
+    if (key == sf::Keyboard::H && !strategic_map_visible()) {
+        panels_hidden = diagnostics_visible = false;
+        help_visible = !help_visible;
+    }
     if (key == sf::Keyboard::M) missile_panel_hidden = !missile_panel_hidden;
     if (key == sf::Keyboard::K) {
         const sim::OrbitalStationRead* station = camera.followed_station
@@ -476,7 +563,7 @@ bool Application::handle_system_map_click(sf::Vector2i mouse) {
             ship && !game.civilians().inspect(ship) && system.id == simulation_state.active_star_system_id_value()) {
             const auto result = simulation_state.start_expedition(ship, system.id, screen_to_world(mouse),
                 {100000, 5000, 100});
-            if (result.success) navigation.clear_preview();
+            if (result.success) return_to_ship();
             show_status(result.success ? "Переход к координате" : result.error);
             return true;
         }

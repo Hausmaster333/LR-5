@@ -88,23 +88,28 @@ Simulation::WorldLookup Simulation::build_world_lookup(const WorldUniverse& univ
 
 void Simulation::register_gates(const NavigationNetwork& graph) {
     auto& world = world_entities();
-    const auto install = [&](std::uint32_t id, std::uint32_t node) {
+    const auto install = [&](std::uint32_t id, std::uint32_t node, bool intergalactic) {
         const auto anchor = world.resolve(graph.find_node(node)->beacon_id);
         const auto existing = world.resolve(id);
         if (existing != ecs::null_entity) {
-            if (!world.try_get<GateInstallation>(existing))
+            auto* installed = world.try_get<GateInstallation>(existing);
+            if (!installed)
                 throw std::invalid_argument("world: gate ID conflicts with another object");
+            installed->intergalactic |= intergalactic;
             return;
         }
         // Маяк задаёт положение установки. Соединения связывают сами установки.
         const auto gate = world.create(id);
         world.emplace<Location>(gate, Location{Contained{anchor}});
-        world.emplace<GateInstallation>(gate);
+        auto& berths = world.get<BeaconParameters>(anchor).installations;
+        world.emplace<GateInstallation>(gate, GateInstallation{1., berths.size(), intergalactic});
+        berths.push_back(id);
     };
     for (const auto& edge : graph.edges()) {
         if (!edge.departure_gate_id) continue;
-        install(edge.departure_gate_id, edge.from_node_id);
-        install(edge.arrival_gate_id, edge.to_node_id);
+        const bool intergalactic = edge.type == RouteEdgeType::Intergalactic;
+        install(edge.departure_gate_id, edge.from_node_id, intergalactic);
+        install(edge.arrival_gate_id, edge.to_node_id, intergalactic);
     }
 }
 

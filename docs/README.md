@@ -1,6 +1,6 @@
 # NEXUS — документация проекта
 
-[Реализация после удаления профиля LR-5](research/PROFILE_REMOVAL_RESULTS.md) · [Границы ядра](architecture/LR5_BOUNDARIES.md) · [Сборка](../README.md)
+[Реализация после удаления профиля LR-5](research/PROFILE_REMOVAL_RESULTS.md) · [Границы ядра](architecture/LR5_BOUNDARIES.md) · [Сборка](../README.md) · [Интерфейс и камера «Орбита»](planning/ORBITA.md) · [Модели и масштаб](planning/ORBITA_OBJECTS.md)
 
 **Модульная редакция 1.16** · 16 декабря 2026 г. Принят [ADR-049 — простые альтернативы Йена](algorithms/GRAPH_CORE.md#adr-049). В [открытых вопросах](planning/OPEN_QUESTIONS.md#graph-ids) отдельно отмечены детали реализации. Предыдущие решения сохранены в [истории изменений](history/CHANGELOG.md).
 

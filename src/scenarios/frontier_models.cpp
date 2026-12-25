@@ -69,13 +69,28 @@ FrontierModels frontier_models(std::uint32_t capacity, bool pilot) {
     carrier.mount("main", motor("Main", EngineRole::Main, 2e6, constants::pi / 12));
     const auto dock = catalog.publish(std::move(depot));
     auto terminal = catalog.clone(dock, "Freight terminal");
+    const auto set_station_name = [&](auto& model, const std::string& name, std::vector<std::string> tags) {
+        model.template replace<Classification>(Classification{name, std::move(tags)});
+        model.template replace<Hull>(name, height, width, std::hypot(width, height) * .5);
+    };
+    set_station_name(terminal, "Грузовой терминал", {"logistics"});
+    terminal.replace<HullArtwork>(HullArtwork{"cargo_terminal"});
     terminal.emplace<CargoTerminal>(1450.0);
     FrontierModels result{storage, catalog.publish(std::move(terminal)), catalog.publish(std::move(carrier)), {}, dock};
     auto mine = catalog.clone(result.depot, "Extraction platform");
-    mine.replace<Classification>(Classification{"Добывающая платформа", {"industrial"}});
+    mine.replace<HullArtwork>(HullArtwork{"mining_complex"});
+    set_station_name(mine, "Добывающая платформа", {"industrial"});
     mine.mount("rig", publish_module(catalog, "Industrial drill", MountKind::MiningRig,
         MiningRig{6., 1500.}, {Connection::Power}));
     result.mine = catalog.publish(std::move(mine));
+    auto research = catalog.clone(result.depot, "Research outpost");
+    research.replace<HullArtwork>(HullArtwork{"research_station"});
+    set_station_name(research, "Научная станция", {"research", "logistics"});
+    result.research = catalog.publish(std::move(research));
+    auto fuel = catalog.clone(result.depot, "Fuel depot");
+    fuel.replace<HullArtwork>(HullArtwork{"fuel_station"});
+    set_station_name(fuel, "Топливная станция", {"fuel", "logistics"});
+    result.fuel = catalog.publish(std::move(fuel));
     auto miner = catalog.clone(result.carrier, "Miner");
     miner.replace<Classification>(Classification{"Добывающий корабль", {"civilian", "mining"}});
     miner.mount("rig", publish_module(catalog, "Mobile drill", MountKind::MiningRig,

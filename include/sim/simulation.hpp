@@ -170,6 +170,10 @@ class Simulation : private WorldState {
         RoutePreviewResult preview_hybrid_warp(std::uint32_t target, worldgen::HybridProfile profile) const;
         NavigationView live_navigation_for_ship(std::uint32_t ship) const &;
         NavigationView live_navigation_for_ship(std::uint32_t ship) const && = delete;
+        const GateInstallation* find_gate(std::uint32_t id) const {
+            const auto& world = world_entities();
+            return world.try_get<GateInstallation>(world.resolve(id));
+        }
         bool set_gate_integrity(std::uint32_t gate, double integrity);
         bool passage_open(const RouteEdge& edge, std::uint32_t ship = 0) const;
         std::uint32_t add_storm(const WarpStorm& storm);

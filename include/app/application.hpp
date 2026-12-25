@@ -15,6 +15,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -59,6 +60,7 @@ private:
         int priority{0};
         std::uint32_t beacon{};
         std::uint32_t station{};
+        std::string_view icon{};
     };
 
     struct BeaconLabel {
@@ -133,8 +135,12 @@ private:
     void update_camera(double dt);
 
     // Ввод и команды интерфейса
+    sim::ControlState flight_keys{};
+    void update_flight_keys(const sf::Event& event);
     sim::ControlState read_controls() const;
     void process_events();
+    sf::FloatRect jump_button_bounds() const;
+    sf::FloatRect route_preview_cancel_bounds() const;
     sf::FloatRect route_preview_panel_bounds() const;
     sf::FloatRect route_preview_option_bounds(std::size_t index) const;
     sf::FloatRect route_preview_confirm_bounds() const;
@@ -232,6 +238,40 @@ private:
     void render();
     void draw_frame();
     void draw_stars();
+    enum class SkyLayer { Background, Galaxy, Star, World, Storm };
+    sf::Shader sky_shader;
+    sf::Texture noise_texture;
+    bool sky_ready{};
+    sf::VertexArray star_points{sf::Points};
+    void prepare_sky();
+    void draw_sky_layer(SkyLayer layer, sf::Vector2f center, float radius, float seed, float strength,
+                        sf::Color tint = sf::Color::White, sf::Vector2f light = {});
+    float draw_globe(const sim::WorldSystem& system, const sim::CelestialRead& body);
+    void draw_light(sf::Vector2f center, float radius, sf::Color color);
+    bool panels_hidden{};
+    bool session_click(sf::Vector2i mouse);
+    sf::FloatRect scale_bar() const;
+    void focus_scale(int level);
+    void update_focus(double dt);
+    struct FocusMove {
+        sim::Vec2 start;
+        sim::Vec2 destination;
+        double from_zoom;
+        double to_zoom;
+        double elapsed;
+        double duration;
+        int level;
+        std::optional<std::uint32_t> target;
+    };
+    std::optional<FocusMove> focus_move;
+    std::optional<std::uint32_t> focus_subject;
+    int requested_scale{-1};
+    bool detached{};
+    void begin_focus(int level, int from);
+    void cancel_focus();
+    int current_scale() const;
+    bool previous_transit{};
+    static std::string clock_text(travel::Tick tick);
     sf::Color body_color(const sim::RgbColor& color, sf::Uint8 alpha = 255) const;
 
     // Стратегическая карта
@@ -260,7 +300,6 @@ private:
     void draw_celestial_bodies();
     void draw_body_orbit(const sim::WorldSystem& system, const sim::CelestialRead& body);
     std::string beacon_short_name(std::uint32_t beacon_id) const;
-    std::string route_kind_text(const sim::Route& route) const;
     sf::Vector2f interstellar_to_screen(const sim::Vec2& point) const;
     sim::Vec2 screen_to_interstellar(sf::Vector2i point) const;
     const sim::BeaconRead* interstellar_beacon_for_system(
@@ -272,6 +311,9 @@ private:
     void draw_interstellar_map();
     void draw_system_map();
     void draw_navigation_beacons();
+    void draw_deposits(const sim::WorldSystem& system, std::vector<LabelCandidate>& labels);
+    bool draw_object(std::string_view name, sf::Vector2f center, float pixels,
+                      sf::Color tint = sf::Color::White);
     void draw_warp_effects();
 
     // Объекты локального мира
@@ -327,11 +369,8 @@ private:
     void draw_radar_blip(const sim::Vec2& world, float radius, sf::Color color);
     void draw_radar();
     std::string camera_label() const;
-    void draw_station_hud();
-    void draw_hud();
     void draw_diagnostics();
     void draw_help();
-    void draw_centered(const std::string& text, sf::Color color);
     sf::FloatRect missile_panel_bounds() const;
     void draw_missile_panel();
     void draw_route_preview_panel();
@@ -344,6 +383,7 @@ private:
     sf::Font font;
     sf::Texture hull_texture;
     sf::Texture station_texture;
+    std::map<std::string, sf::Texture, std::less<>> object_textures;
     sf::Texture standard_missile_texture;
     sf::Texture homing_missile_texture;
     bool font_loaded{false};
@@ -361,7 +401,7 @@ private:
     sf::Texture chart_frame;
     double chart_fade_until{};
     bool chart_ready{};
-    void blend_charts();
+    void blend_charts(bool warp_active);
     sf::FloatRect session_tabs() const;
     void draw_session_bar();
     const std::array<double, 5> time_warp_values{{0.25, 1.0, 5.0, 20.0, 100.0}};

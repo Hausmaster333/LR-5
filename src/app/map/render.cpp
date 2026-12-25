@@ -13,6 +13,14 @@
 #include <string>
 #include <vector>
 
+namespace {
+
+std::string_view beacon_sprite(const sim::BeaconRead& beacon) {
+    return beacon.type == sim::NavigationBeaconType::Interstellar ? "stellar_beacon" : "local_beacon";
+}
+
+} // namespace
+
 bool Application::route_contains_beacon(const sim::Route& route, std::uint32_t beacon_id) const {
     return std::find(route.beacon_ids.begin(), route.beacon_ids.end(), beacon_id)
         != route.beacon_ids.end();
@@ -192,17 +200,43 @@ void Application::draw_orbital_regions(const sim::WorldSystem& system) {
         const double distance = std::hypot(center.x, center.y);
         if (outer < 1 || distance + diagonal < inner || distance - diagonal > outer) continue;
 
-        const auto color = region.kind == sim::OrbitalRegionKind::PlanetaryRing
-            ? sf::Color(221, 193, 148, 72) : sf::Color(146, 174, 202, 36);
-        sf::VertexArray band(sf::TriangleStrip);
-        constexpr int segments = 256;
-        for (int i = 0; i <= segments; ++i) {
-            const double angle = 6.283185307179586 * i / segments;
-            const sf::Vector2f direction(std::cos(angle), std::sin(angle));
-            band.append({center + direction * static_cast<float>(inner), color});
-            band.append({center + direction * static_cast<float>(outer), color});
+        const bool ring = region.kind == sim::OrbitalRegionKind::PlanetaryRing;
+        const auto color = ring ? sf::Color(221, 193, 148, 48) : sf::Color(146, 174, 202, 16);
+        // Вблизи отдельного тела дуга пояса может лежать за пределами точности float.
+        if (inner > diagonal * 300.) continue;
+        const int segments = std::clamp(int(4 * std::sqrt(outer)), 48, 768);
+        const auto strips = ring ? 7 : 3;
+        sf::VertexArray band(sf::Triangles);
+        sf::VertexArray fragments(sf::Points);
+        std::minstd_rand rng(region.parent_body_id);
+        const auto unit = [&] { return double(rng()) / rng.max(); };
+        for (int j = 0; j < strips; ++j) {
+            const double step = (outer - inner) / strips;
+            const auto start = float(inner + j * step);
+            const auto end = float(start + step * (.70 + .28 * unit()));
+            auto dust = color;
+            dust.a = sf::Uint8(color.a * (.5 + unit()));
+            sf::Vector2f last(1, 0);
+            for (int i = 1; i <= segments; ++i) {
+                const double angle = 2 * sim::constants::pi * i / segments;
+                const sf::Vector2f next(std::cos(angle), std::sin(angle));
+                for (auto v : {last * start, last * end, next * start, next * start, last * end, next * end})
+                    band.append({center + v, dust});
+                last = next;
+            }
+            if (outer < 18) continue;
+            for (int i = 0; i < (ring ? 260 : 620); ++i) {
+                const auto angle = unit() * 2 * sim::constants::pi;
+                const auto r = start + unit() * (end - start);
+                const auto p = center + sf::Vector2f(std::cos(angle) * r, std::sin(angle) * r);
+                auto rock = color;
+                rock.a = sf::Uint8((55 + 140 * unit()) * std::clamp((outer - 18.) / 90., 0., 1.));
+                if (p.x >= 0 && p.y >= 0 && p.x < viewport.x && p.y < viewport.y)
+                    fragments.append({p, rock});
+            }
         }
         window.draw(band);
+        window.draw(fragments);
     }
 }
 
@@ -217,7 +251,6 @@ void Application::draw_celestial_bodies() {
     }
 
     const sim::WorldSystem& system = *viewed_system;
-    const sf::Vector2u size = window.getSize();
     std::vector<LabelCandidate> labels;
 
     draw_orbital_regions(system);
@@ -225,53 +258,16 @@ void Application::draw_celestial_bodies() {
 
     for (const sim::CelestialRead& body : system.celestial_bodies) {
         const sf::Vector2f center = world_to_screen(body.body.position);
-        const float cull_margin = 120.0f * ui_scale();
-
-        if (center.x < -cull_margin || center.y < -cull_margin
-            || center.x > size.x + cull_margin || center.y > size.y + cull_margin) {
-            continue;
-        }
-
-        const bool star = body.type == sim::CelestialBodyType::Star;
-        const bool planet = body.type == sim::CelestialBodyType::Planet;
+        const float marker_radius = draw_globe(system, body);
+        if (!marker_radius) continue;
         const float physical_radius = static_cast<float>(body.radius * camera.zoom);
-        const float minimum_radius = star ? 9.0f : planet ? 5.0f : 3.5f;
-        const float maximum_radius = star ? 30.0f : planet ? 16.0f : 9.0f;
-        const float marker_radius = std::max(
-            minimum_radius * ui_scale(),
-            std::min(physical_radius, maximum_radius * ui_scale())
-        );
-
-        sf::CircleShape marker(marker_radius, 48);
-
-        marker.setOrigin(marker_radius, marker_radius);
-        marker.setPosition(center);
-        marker.setFillColor(body_color(body.color, star ? 245 : 215));
-        marker.setOutlineThickness(1.0f);
-        marker.setOutlineColor(body_color(body.color, 245));
-        window.draw(marker);
-
-        if (physical_radius < 1.5f) {
-            const float cross = std::max(4.0f, marker_radius * 0.75f);
-            const sf::Vertex horizontal[]{
-                sf::Vertex({center.x - cross, center.y}, body_color(body.color, 180)),
-                sf::Vertex({center.x + cross, center.y}, body_color(body.color, 180))
-            };
-            const sf::Vertex vertical[]{
-                sf::Vertex({center.x, center.y - cross}, body_color(body.color, 180)),
-                sf::Vertex({center.x, center.y + cross}, body_color(body.color, 180))
-            };
-
-            window.draw(horizontal, 2, sf::Lines);
-            window.draw(vertical, 2, sf::Lines);
-        }
-
-        if (should_draw_body_label(body, physical_radius)) {
+        const bool major = body.type != sim::CelestialBodyType::Satellite;
+        if (!panels_hidden && should_draw_body_label(body, physical_radius)) {
             add_label_candidate(
                 labels,
                 body.name,
                 {center.x + marker_radius + 5.0f, center.y - marker_radius - 2.0f},
-                (planet || star ? 12.0f : 10.0f) * ui_scale(),
+                (major ? 12.0f : 10.0f) * ui_scale(),
                 body_color(body.color),
                 body_label_priority(body)
             );
@@ -334,18 +330,6 @@ std::string Application::beacon_short_name(std::uint32_t beacon_id) const {
     return beacon->name;
 }
 
-std::string Application::route_kind_text(const sim::Route& route) const {
-    if (route.total_risk >= 0.65) {
-        return "Fast and risky";
-    }
-
-    if (route.total_risk <= 0.18) {
-        return "Safe";
-    }
-
-    return "Balanced";
-}
-
 sf::Vector2f Application::interstellar_to_screen(const sim::Vec2& point) const {
     const sf::Vector2f center = screen_center();
     return {
@@ -392,6 +376,11 @@ void Application::draw_universe_map() {
     const sim::NavigationNetwork& graph = simulation_state.route_graph();
 
     using Pair = std::pair<std::uint32_t, std::uint32_t>;
+    for (const auto& galaxy : simulation_state.atlas()) {
+        const auto center = interstellar_to_screen(galaxy.universe_position_ly);
+        const auto radius = 105.f * ui_scale() * std::clamp(camera.zoom / universe_map_zoom(), .42, 2.4);
+        draw_sky_layer(SkyLayer::Galaxy, center, static_cast<float>(radius), galaxy.id * 3.2f, 1.35f);
+    }
     weather_editor.corridors.clear();
     struct Corridor {
         graph::EdgeId edge;
@@ -403,7 +392,7 @@ void Application::draw_universe_map() {
     };
     std::map<Pair, std::vector<Corridor>> crossings;
     const bool strategy_view = observer_mode == ObserverMode::Strategy;
-    if (navigation.links_layer || strategy_view) {
+    if (navigation.links_layer || strategy_view || observer_mode == ObserverMode::Sandbox) {
         for (const auto& edge : graph.edges()) {
             if (edge.type != sim::RouteEdgeType::Intergalactic) continue;
             const auto* a = graph.find_node(edge.from_node_id);
@@ -448,7 +437,7 @@ void Application::draw_universe_map() {
             tracks.emplace(Pair{route.from, route.to}, path);
             tracks.emplace(Pair{route.to, route.from}, Track{b, -delta, path.bend});
             const auto& edge = *graph.find_edge(route.edge);
-            const auto weather = simulation_state.warp_weather(edge, strategy_view ? 0 : simulation_state.active_spacecraft_id_value());
+            const auto weather = simulation_state.warp_weather(edge, strategy_view ? 0 : observed_object.value_or(simulation_state.active_spacecraft_id_value()));
             const auto color = weather.blocked ? sf::Color(255, 105, 118) :
                 weather.strength > 0 ? sf::Color(246, 180, 90) : sf::Color(161, 154, 246, 165);
             const auto mid = path.point(.5f);
@@ -508,9 +497,10 @@ void Application::draw_universe_map() {
     for (const sim::WorldGalaxy& galaxy : simulation_state.atlas()) {
         const sf::Vector2f center = interstellar_to_screen(galaxy.universe_position_ly);
         const bool active = simulation_state.map_galaxy_for_system(
-            simulation_state.active_star_system_id_value()
+            observer_mode == ObserverMode::Sandbox ? camera.viewed_system_id :
+                simulation_state.active_star_system_id_value()
         ) == &galaxy;
-        const float radius = (active ? 12.0f : 10.0f) * ui_scale();
+        const float radius = (active ? 6.f : 4.f) * ui_scale();
         sf::CircleShape marker(radius, 48);
 
         marker.setOrigin(radius, radius);
@@ -547,6 +537,9 @@ void Application::draw_interstellar_map() {
     }
 
     const sim::WorldGalaxy& galaxy = *selected_galaxy;
+    const auto extent = std::min(window.getSize().x, window.getSize().y);
+    draw_sky_layer(SkyLayer::Galaxy, interstellar_to_screen(galaxy_map_center(galaxy)),
+                   static_cast<float>(.82 * extent * camera.zoom / galaxy_map_zoom(galaxy)), galaxy.id * 3.2f, .52f);
     std::vector<LabelCandidate> labels;
     const auto now = simulation_state.tick();
     for (auto id : simulation_state.storms()) {
@@ -605,7 +598,7 @@ void Application::draw_interstellar_map() {
     const sim::NavigationNetwork& graph = simulation_state.route_graph();
 
     for (const sim::RouteEdge& edge : graph.edges()) {
-        if (!navigation.links_layer && !(observer_mode == ObserverMode::Strategy)) continue;
+        if (!navigation.links_layer && observer_mode == ObserverMode::Off) continue;
         if (edge.type != sim::RouteEdgeType::Interstellar
             || edge.from_node_id > edge.to_node_id) {
             continue;
@@ -670,19 +663,24 @@ void Application::draw_interstellar_map() {
         if (const auto* site = simulation_state.map_system_for_beacon(depot.beacon))
             demand[site->id] |= depot.shortage() > 0;
     }
+    const bool observing = observer_mode == ObserverMode::Sandbox;
+    const auto* watched_ship = observing && observed_object ? simulation_state.find_spacecraft(*observed_object) : nullptr;
+    const auto* watched_station = observing && observed_object ? simulation_state.find_station(*observed_object) : nullptr;
+    const auto highlighted = watched_ship ? watched_ship->current_system_id :
+        watched_station ? watched_station->current_system_id : simulation_state.active_star_system_id_value();
     for (const sim::WorldSystem& system : galaxy.star_systems) {
         const sf::Vector2f center = interstellar_to_screen(system.interstellar_position_ly);
-        const bool active = system.id == simulation_state.active_star_system_id_value();
+        const bool active = system.id == highlighted;
         const auto* port = interstellar_beacon_for_system(system);
         const bool settled = demand.contains(system.id);
         const bool deficit = settled && demand.at(system.id);
-        const float radius = (active ? 8.0f : settled ? 5.0f : 2.0f) * ui_scale();
+        const float radius = (active ? 6.0f : settled ? 4.0f : 2.0f) * ui_scale();
 
         sf::CircleShape marker(radius, 48);
 
         marker.setOrigin(radius, radius);
         marker.setPosition(center);
-        const auto color = active ? sf::Color(255, 242, 207) : deficit ? sf::Color(235, 169, 91)
+        const auto color = active ? sf::Color(255, 194, 104) : observing ? sf::Color(126, 201, 255) : deficit ? sf::Color(235, 169, 91)
             : settled ? sf::Color(125, 212, 196) : sf::Color(125, 137, 151);
         marker.setFillColor(color);
         marker.setOutlineColor({color.r, color.g, color.b, 58});
@@ -709,7 +707,8 @@ void Application::draw_interstellar_map() {
             }
             if (system.id == strategy.inspected_system) ring(16, {245, 232, 198});
         }
-        if (overview && !settled && !active) continue;
+        if (overview && !active && (observing || !settled) &&
+            system.id != strategy.inspected_system) continue;
 
         add_label_candidate(
             labels,
@@ -762,7 +761,7 @@ void Application::draw_interstellar_map() {
 // Выноски сохраняют физическую точку и дают отдельную область выбора даже при совпадении орбит.
 void Application::draw_system_labels(std::vector<LabelCandidate>& labels, std::vector<sf::FloatRect>& occupied) {
     beacon_labels.clear();
-    if (!font_loaded) return;
+    if (!font_loaded || panels_hidden) return;
     const float unit = ui_scale();
     const auto screen = window.getSize();
     const float bottom = observer_mode == ObserverMode::Strategy ?
@@ -771,27 +770,33 @@ void Application::draw_system_labels(std::vector<LabelCandidate>& labels, std::v
         return a.priority > b.priority;
     });
     const auto mouse = sf::Vector2f(sf::Mouse::getPosition(window));
+    const bool interactive = !roster.open && !weather_editor.open && !navigation.search_open;
     for (const auto& label : labels) {
         const auto point = label.position;
         if (point.x < 0 || point.y < 56 * unit || point.x >= screen.x || point.y >= bottom) continue;
         const sf::Text text(utf8(label.text), font, static_cast<unsigned>(label.size));
         const auto ink = text.getLocalBounds();
-        const float width = std::ceil(ink.width + 14 * unit);
-        const float height = std::ceil(ink.height + 8 * unit);
+        // В тесной группе значок переносим к подписи, оставляя привязку в точных координатах.
+        const bool icon = !label.icon.empty() && object_textures.contains(label.icon);
+        const float inset = icon ? 26 * unit : 0.f;
+        const float width = std::ceil(ink.width + 14 * unit + inset);
+        const float height = std::ceil(std::max(ink.height + 8 * unit, inset));
         // Пробуем обе стороны, затем соседние строки. При переполнении скрываем младшую подпись.
         for (int attempt = 0; attempt < 34; ++attempt) {
             const bool left = attempt % 2;
             const int row = ((attempt + 2) / 4) * (attempt % 4 < 2 ? 1 : -1);
             const float gap = (row ? 32 : 14) * unit;
             const float x = point.x + (left ? -gap - width : gap);
-            const float y = std::round(point.y - height / 2 + row * 24 * unit);
+            const float y = std::round(point.y - height / 2 + row * 30 * unit);
             const sf::FloatRect area{std::round(x), y, width, height};
             if (x < 8 * unit || x + width > screen.x - 8 * unit || y < 62 * unit || y + height > bottom) continue;
             const sf::FloatRect bounds{area.left - 2 * unit, y - 2 * unit, width + 4 * unit, height + 4 * unit};
             if (std::ranges::any_of(occupied, [&](const auto& box) { return bounds.intersects(box); })) continue;
             occupied.push_back(bounds);
-            if (label.beacon || label.station) beacon_labels.push_back({area, label.beacon, label.station});
-            const bool hover = (label.beacon || label.station) && area.contains(mouse);
+            const bool clickable = interactive && ((observer_mode == ObserverMode::Off && label.beacon) ||
+                (observer_mode == ObserverMode::Strategy && label.station));
+            if (clickable) beacon_labels.push_back({area, label.beacon, label.station});
+            const bool hover = clickable && area.contains(mouse);
             const sf::Vector2f end{area.left + (left ? width : 0), y + height / 2};
             auto tint = label.color;
             tint.a = hover ? 255 : 140;
@@ -799,9 +804,12 @@ void Application::draw_system_labels(std::vector<LabelCandidate>& labels, std::v
             window.draw(leader, 2, sf::Lines);
             sf::RectangleShape backdrop({width, height});
             backdrop.setPosition(area.left, y);
-            backdrop.setFillColor(hover ? sf::Color(23, 71, 88, 245) : sf::Color(5, 9, 17, 222));
+            backdrop.setFillColor(sf::Color(5, 9, 17, 222));
             window.draw(backdrop);
-            draw_text(label.text, area.left + 7 * unit - ink.left, y + 4 * unit - ink.top, label.size, label.color);
+            if (icon) draw_object(label.icon, {area.left + 15 * unit, y + height / 2}, 22 * unit);
+            const auto ink_color = hover ? sf::Color(255, 190, 101) : label.color;
+            draw_text(label.text, area.left + 7 * unit + inset - ink.left, y + (height - ink.height) / 2 - ink.top,
+                      label.size, ink_color);
             break;
         }
     }
@@ -922,18 +930,10 @@ void Application::draw_system_map() {
         const sf::Vector2f center = world_to_screen(body.body.position);
 
         const float physical_radius = static_cast<float>(body.radius * camera.zoom);
-        const float marker_radius = std::max(
-            body.type == sim::CelestialBodyType::Star ? 7.0f : 3.0f,
-            std::min(physical_radius, body.type == sim::CelestialBodyType::Star ? 26.0f : 12.0f)
-        );
-        sf::CircleShape marker(marker_radius, 48);
-
-        marker.setOrigin(marker_radius, marker_radius);
-        marker.setPosition(center);
-        marker.setFillColor(body_color(body.color));
-        window.draw(marker);
+        const float marker_radius = draw_globe(system, body);
+        if (!marker_radius) continue;
         reserve_marker(center, marker_radius);
-        if (should_draw_body_label(body, physical_radius)) {
+        if (!panels_hidden && should_draw_body_label(body, physical_radius)) {
             add_label_candidate(
                 labels,
                 body.name,
@@ -945,42 +945,24 @@ void Application::draw_system_map() {
         }
     }
 
-    const auto owner = game.civilians().strategy_faction();
-    if (owner) {
-        for (const auto& [id, deposit] : game.discoveries(*owner)) {
-            if (deposit.system != system.id || !deposit.remaining) continue;
-            const auto* body = sim::find_celestial_body(system, deposit.parent);
-            const auto point = body->body.position + deposit.offset_at(body->mass, simulation_state.time());
-            const auto center = world_to_screen(point);
-            const bool ice = deposit.mineral == sim::Mineral::Ice;
-            const sf::Color tint = ice ? sf::Color(145, 190, 255) : sf::Color(249, 179, 100);
-            const float size = 8 * ui_scale();
-            sf::CircleShape marker(size, 6);
-            marker.setOrigin(size, size);
-            marker.setPosition(center);
-            marker.setFillColor(sf::Color::Transparent);
-            marker.setOutlineColor(tint);
-            marker.setOutlineThickness(1.5f);
-            window.draw(marker);
-            reserve_marker(center, size);
-            add_label_candidate(labels, std::string(ice ? "Лёд · " : "Руда · ") +
-                std::to_string(deposit.remaining), center,
-                12 * ui_scale(), tint, 60);
-        }
-    }
+    const auto first_deposit = labels.size();
+    draw_deposits(system, labels);
+    for (auto i = first_deposit; i < labels.size(); ++i)
+        reserve_marker(labels[i].position, 3 * ui_scale());
 
     for (const sim::BeaconRead& beacon : system.navigation_beacons) {
         const sf::Vector2f center = world_to_screen(beacon.body.position);
-        const float radius = 5.0f * ui_scale();
+        const bool gated = !beacon.installations.empty();
+        const float radius = (gated ? 6.f : 3.f) * ui_scale();
         sf::CircleShape marker(radius, 24);
-
         marker.setOrigin(radius, radius);
         marker.setPosition(center);
-        marker.setFillColor(sf::Color(40, 220, 255, 130));
-        marker.setOutlineThickness(1.4f);
-        marker.setOutlineColor(sf::Color(150, 245, 255, 230));
-        window.draw(marker, sf::BlendAdd);
-
+        marker.setFillColor(gated ? sf::Color::Transparent : sf::Color(105, 226, 250));
+        if (gated) {
+            marker.setOutlineColor({115, 214, 255});
+            marker.setOutlineThickness(1.5f * ui_scale());
+        }
+        window.draw(marker);
         reserve_marker(center, radius);
         if (observer_mode == ObserverMode::Strategy) {
             bool grouped = false;
@@ -999,21 +981,20 @@ void Application::draw_system_map() {
                     window.draw(icon);
                     reserve_marker(anchor, radius);
                 }
-                labels.push_back({"Станция №" + std::to_string(port.station), anchor, 13.f * ui_scale(),
+                labels.push_back({station->name + " №" + std::to_string(port.station), anchor, 13.f * ui_scale(),
                                   sf::Color(145, 235, 255), 95, 0, port.station});
             }
             if (grouped) continue;
         }
-        if (should_draw_beacon_label(beacon, center)) {
-            const auto title = observer_mode == ObserverMode::Strategy ? "Маяк №" + std::to_string(beacon.id) : beacon.name;
-            labels.push_back({title, center, 13.f * ui_scale(), sf::Color(145, 235, 255),
-                              std::max(90, beacon_label_priority(beacon)), beacon.id});
-        }
+        // Даже на общем плане локальные маяки остаются целями маршрута.
+        const auto title = observer_mode == ObserverMode::Strategy ? "Маяк №" + std::to_string(beacon.id) : beacon.name;
+        labels.push_back({title, center, 13.f * ui_scale(), sf::Color(145, 235, 255),
+                          std::max(90, beacon_label_priority(beacon)), beacon.id, 0});
     }
 
     for (const sim::SpacecraftRead& ship : simulation_state.spacecrafts()) {
         if (!ship.physically_present_in(system.id)
-            || ship.id != simulation_state.active_spacecraft_id_value()) {
+            || ship.id != observed_object.value_or(simulation_state.active_spacecraft_id_value())) {
             continue;
         }
 
@@ -1032,7 +1013,54 @@ void Application::draw_system_map() {
     draw_system_labels(labels, occupied);
 }
 
-// Рисует маяки как реальные навигационные объекты в локальном мире
+// Для миниатюры используем ту же текстуру и пропорции, что и при крупном плане.
+bool Application::draw_object(std::string_view name, sf::Vector2f center, float pixels, sf::Color tint) {
+    const auto texture = object_textures.find(name);
+    if (texture == object_textures.end()) return false;
+    const auto size = sf::Vector2f(texture->second.getSize());
+    const float scale = pixels / std::max(size.x, size.y);
+    sf::Sprite sprite(texture->second);
+    sprite.setOrigin(size * .5f);
+    sprite.setPosition(center);
+    sprite.setScale(scale, scale);
+    sprite.setColor(tint);
+    window.draw(sprite);
+    return true;
+}
+
+void Application::draw_deposits(const sim::WorldSystem& system, std::vector<LabelCandidate>& labels) {
+    const auto owner = game.civilians().strategy_faction();
+    if (!owner) return;
+    const auto size = window.getSize();
+    const float scale = ui_scale();
+    const bool map = strategic_map_visible();
+    for (const auto& [id, deposit] : game.discoveries(*owner)) {
+        if (deposit.system != system.id || !deposit.remaining) continue;
+        const auto* body = sim::find_celestial_body(system, deposit.parent);
+        if (!body) continue;
+        const auto point = body->body.position + deposit.offset_at(body->mass, simulation_state.time());
+        const auto center = world_to_screen(point);
+        const bool ice = deposit.mineral == sim::Mineral::Ice;
+        const auto icon = ice ? "ice" : "ore";
+        const auto color = ice ? sf::Color(145, 190, 255) : sf::Color(249, 179, 100);
+        const double extent = 60. + 5. * std::cbrt(double(deposit.remaining));
+        const float radius = map ? 3 * scale : std::max(13 * scale, float(extent * camera.zoom * .5));
+        if (center.x < -radius || center.y < -radius || center.x > size.x + radius || center.y > size.y + radius)
+            continue;
+        if (map) {
+            labels.push_back({std::string(ice ? "Лёд · " : "Руда · ") + std::to_string(deposit.remaining),
+                center, 12 * scale, color, 60, 0, 0, icon});
+        } else if (draw_object(icon, center, 2 * radius)) {
+            continue;
+        }
+        sf::CircleShape marker((map ? 3 : 6) * scale, 6);
+        marker.setOrigin(marker.getRadius(), marker.getRadius());
+        marker.setPosition(center);
+        marker.setFillColor(color);
+        window.draw(marker);
+    }
+}
+
 void Application::draw_navigation_beacons() {
     const sim::WorldSystem* viewed_system = simulation_state.find_star_system(
         camera.viewed_system_id
@@ -1046,16 +1074,73 @@ void Application::draw_navigation_beacons() {
     const sf::Vector2u size = window.getSize();
     std::vector<LabelCandidate> labels;
 
+    draw_deposits(system, labels);
+    const auto scale = ui_scale();
+    const auto visible = [&](sf::Vector2f p, float margin) {
+        return p.x >= -margin && p.y >= -margin && p.x <= size.x + margin && p.y <= size.y + margin;
+    };
     for (const sim::BeaconRead& beacon : system.navigation_beacons) {
-        const sf::Vector2f center = world_to_screen(beacon.body.position);
-        const float activation_radius = static_cast<float>(beacon.activation_radius * camera.zoom);
-
-        if (center.x < -80.0f || center.y < -80.0f
-            || center.x > size.x + 80.0f || center.y > size.y + 80.0f) {
-            continue;
+        const auto center = world_to_screen(beacon.body.position);
+        const auto* parent = sim::find_celestial_body(system, beacon.parent_body_id);
+        bool grouped = false;
+        for (auto id : beacon.installations) {
+            const auto* gate = simulation_state.find_gate(id);
+            if (!gate || !parent) continue;
+            const auto position = gate->position(beacon.body.position, parent->body.position);
+            const float distance = float((position - beacon.body.position).length() * camera.zoom / scale);
+            // Пока узел не разделился, приоритет у кольца ворот.
+            if (distance < 18) {
+                if (grouped) continue;
+                grouped = true;
+            }
+            const auto p = world_to_screen(position);
+            const auto radius = std::max(10 * scale, float(gate->diameter() * camera.zoom * .5));
+            if (!visible(p, std::max(18 * scale, radius))) continue;
+            const auto& graph = simulation_state.route_graph();
+            bool storm = false;
+            if (const auto* node = graph.find_node_by_beacon(beacon.id)) {
+                for (auto link : graph.outgoing_edges(node->id)) {
+                    const auto* edge = graph.find_edge(link);
+                    if (edge->departure_gate_id == id && simulation_state.warp_weather(*edge).strength > 0) {
+                        storm = true;
+                        break;
+                    }
+                }
+            }
+            const bool galactic = gate->intergalactic;
+            const auto signal = gate->integrity <= 0 ? sf::Color(255, 85, 67) :
+                storm ? sf::Color(255, 157, 65) : galactic ? sf::Color(182, 149, 255) : sf::Color(115, 214, 255);
+            const auto brightness = sf::Uint8(85 + 170 * gate->integrity);
+            const float detail = std::clamp((float(gate->diameter() * camera.zoom) / scale - 12) / 10, 0.f, 1.f);
+            const bool textured = detail > 0 && draw_object(galactic ? "galactic_gate" : "stellar_gate",
+                p, 2 * radius, {brightness, brightness, brightness, sf::Uint8(255 * detail)});
+            if (!textured || detail < 1) {
+                auto outline = signal;
+                if (textured) outline.a = sf::Uint8(255 * (1 - detail));
+                sf::CircleShape ring(radius, 48);
+                ring.setOrigin(radius, radius);
+                ring.setPosition(p);
+                ring.setFillColor(sf::Color::Transparent);
+                ring.setOutlineColor(outline);
+                ring.setOutlineThickness(1.5f * scale);
+                window.draw(ring);
+            }
+            if (storm || gate->integrity < 1)
+                draw_light({p.x, p.y - radius * .9f}, 14 * scale, signal);
+            if (!panels_hidden && distance >= 30) {
+                std::string label = galactic ? "Межгалактические ворота" : "Межзвёздные ворота";
+                if (gate->integrity <= 0) label += " · отключены";
+                else if (storm) label += " · шторм на маршруте";
+                add_label_candidate(labels, label, {p.x + radius + 5 * scale, p.y - 8 * scale},
+                    12 * scale, signal, 72);
+            }
         }
+        const bool hub = is_interstellar_beacon(beacon);
+        const double extent = hub ? 54 : 18;
+        const float activation_radius = static_cast<float>(beacon.activation_radius * camera.zoom);
+        if (!visible(center, std::max(80.f, float(.5 * extent * camera.zoom)))) continue;
 
-        if (activation_radius > 8.0f && activation_radius < 8'000.0f) {
+        if (!panels_hidden && activation_radius > 8.0f && activation_radius < 8'000.0f) {
             sf::CircleShape activation(activation_radius, 96);
 
             activation.setOrigin(activation_radius, activation_radius);
@@ -1066,38 +1151,31 @@ void Application::draw_navigation_beacons() {
             window.draw(activation, sf::BlendAdd);
         }
 
-        const float marker_radius = std::max(7.0f, static_cast<float>(12.0 * ui_scale()));
-        sf::ConvexShape marker(4);
-
-        marker.setPoint(0, {center.x, center.y - marker_radius});
-        marker.setPoint(1, {center.x + marker_radius, center.y});
-        marker.setPoint(2, {center.x, center.y + marker_radius});
-        marker.setPoint(3, {center.x - marker_radius, center.y});
-        marker.setFillColor(sf::Color(20, 165, 215, 120));
-        marker.setOutlineThickness(1.5f);
-        marker.setOutlineColor(sf::Color(145, 245, 255, 230));
-        window.draw(marker, sf::BlendAdd);
-
-        if (should_draw_beacon_label(beacon, center)) {
-            const auto& network = simulation_state.route_graph();
-            const auto* node = network.find_node_by_beacon(beacon.id);
-            bool gate = false;
-            if (node) {
-                for (auto id : network.outgoing_edges(node->id))
-                    if (network.find_edge(id)->departure_gate_id) gate = true;
+        const float diameter = float(extent * camera.zoom);
+        const float marker_radius = std::max(5 * scale, diameter * .5f);
+        if (!grouped) {
+            const float detail = std::clamp((diameter / scale - 9) / 7, 0.f, 1.f);
+            const bool textured = detail > 0 && draw_object(beacon_sprite(beacon), center, diameter,
+                {255, 255, 255, sf::Uint8(255 * detail)});
+            if (!textured || detail < 1) {
+                sf::CircleShape marker(marker_radius, 4);
+                marker.setOrigin(marker_radius, marker_radius);
+                marker.setPosition(center);
+                const auto opacity = textured ? 1 - detail : 1.f;
+                marker.setFillColor({20, 165, 215, sf::Uint8(120 * opacity)});
+                marker.setOutlineThickness(scale);
+                marker.setOutlineColor({145, 245, 255, sf::Uint8(230 * opacity)});
+                window.draw(marker);
             }
-            const auto& ports = game.outposts();
-            const auto port = std::ranges::find(ports, beacon.id, &sim::Outpost::beacon);
-            auto name = beacon.name;
-            if (port != ports.end()) {
-                const auto* station = simulation_state.find_station(port->station);
-                if (!station || (station->structural_origin() - beacon.body.position).length() * camera.zoom > 32 * ui_scale())
-                    name = system.name + (gate ? " / Маяк и ворота" : " / Маяк");
-            }
+        }
+
+        if (!panels_hidden && should_draw_beacon_label(beacon, center)) {
+            const auto name = grouped ? beacon.name + " · ворота" :
+                hub ? system.name + " / Маяк" : beacon.name;
             add_label_candidate(
                 labels,
                 name,
-                {center.x + marker_radius + 5.0f, center.y - marker_radius},
+                {center.x + marker_radius + (grouped ? 22 : 5) * scale, center.y - 8 * scale},
                 12.0f * ui_scale(),
                 sf::Color(145, 235, 255),
                 beacon_label_priority(beacon)

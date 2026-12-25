@@ -28,6 +28,15 @@ enum class NavigationBeaconType {
     Interstellar
 };
 
+// Оценка нагрева на большой полуоси и доли покрытия, без расчёта климата.
+struct PlanetEnvironment {
+    double temperature_k{278};
+    double water{0.5};
+    double clouds{0.35};
+    double volcanism{};
+    bool giant{};
+};
+
 struct CelestialBody {
     std::uint32_t id{0};
     std::string name;
@@ -39,6 +48,7 @@ struct CelestialBody {
     RigidBody2D body;
     Vec2 previous_position;
     RgbColor color;
+    PlanetEnvironment environment{};
 };
 
 struct NavigationBeacon {

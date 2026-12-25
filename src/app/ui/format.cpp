@@ -26,9 +26,9 @@ std::string Application::engineering(double value, const char* unit) {
 
 // Возвращает имя оружия для HUD
 const char* Application::weapon_name(sim::WeaponType weapon) {
-    if (weapon == sim::WeaponType::StandardMissile) return "STD MISSILE";
-    if (weapon == sim::WeaponType::HomingMissile) return "HOMING";
-    return "RAILGUN";
+    if (weapon == sim::WeaponType::StandardMissile) return "Ракета";
+    if (weapon == sim::WeaponType::HomingMissile) return "Самонаводящаяся ракета";
+    return "Рельсотрон";
 }
 
 std::string Application::ship_label(const sim::SpacecraftRead& ship) const {
@@ -43,23 +43,23 @@ std::string Application::ship_label(const sim::SpacecraftRead& ship) const {
 // Возвращает состояние коррекции орбиты
 const char* Application::stationkeeping_name(sim::StationkeepingState state) {
     if (state == sim::StationkeepingState::Off) {
-        return "OFF";
+        return "выкл.";
     }
 
     if (state == sim::StationkeepingState::Correcting) {
-        return "CORRECTING";
+        return "активна";
     }
 
-    return "IDLE";
+    return "ожидание";
 }
 
 const char* Application::warp_state_name(sim::WarpState state) {
-    if (state == sim::WarpState::Preparing) return "PREPARING";
-    if (state == sim::WarpState::Opening) return "OPENING";
-    if (state == sim::WarpState::Transit) return "TRANSIT";
-    if (state == sim::WarpState::Exiting) return "EXITING";
-    if (state == sim::WarpState::Cooldown) return "COOLDOWN";
-    return "IDLE";
+    if (state == sim::WarpState::Preparing) return "подготовка";
+    if (state == sim::WarpState::Opening) return "открытие перехода";
+    if (state == sim::WarpState::Transit) return "переход";
+    if (state == sim::WarpState::Exiting) return "выход";
+    if (state == sim::WarpState::Cooldown) return "охлаждение";
+    return "ожидание";
 }
 
 // Создает окно, симуляцию и ресурсы

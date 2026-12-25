@@ -24,6 +24,7 @@ Application::Application(const std::filesystem::path& executable_path, sim::Fron
     window.setKeyRepeatEnabled(false);
     load_assets();
     create_stars();
+    prepare_sky();
     camera.zoom = 3.0;
     follow_ship();
     observed_active_system_id = simulation_state.active_star_system_id_value();

@@ -6,6 +6,14 @@
 #include <cmath>
 #include <string>
 
+sf::FloatRect Application::jump_button_bounds() const {
+    if (observer_mode != ObserverMode::Off || strategic_map_visible() || panels_hidden ||
+        navigation.has_preview() || simulation_state.active_spacecraft().warp_drive.active()) return {};
+    const auto size = window.getSize();
+    const float scale = std::min(ui_scale(), std::max(.45f, size.x / 900.f));
+    return {size.x - 214 * scale, size.y - 53 * scale, 188 * scale, 41 * scale};
+}
+
 void Application::draw_pilot_ui() {
     const auto& ship = simulation_state.active_spacecraft();
     const auto& warp = ship.warp_drive;
@@ -99,15 +107,16 @@ void Application::draw_pilot_ui() {
 
     const auto right = viewport.x - margin;
     const auto bottom = viewport.y - 65 * scale;
-    const auto divider = sf::Color(91, 92, 82);
-    rule(margin, 62 * scale, right, 62 * scale, divider);
+    const auto divider = sf::Color(62, 86, 108);
+    sf::RectangleShape instruments({right - margin, 65 * scale});
+    instruments.setPosition(margin, bottom);
+    instruments.setFillColor({9, 18, 31, 220});
+    window.draw(instruments);
     rule(margin, bottom, right, bottom, divider);
-    draw_text("NEXUS / Полёт", margin, 18 * scale, 24 * scale, ink);
-    if (viewport.x > 620 * scale) {
+    if (viewport.x > 820 * scale) {
         const auto location = warp.execution.state == sim::WarpState::Transit ? std::string("Варп") : viewed && system && viewed->id != system->id
             ? "Камера: " + viewed->name : (system ? system->name : camera_label());
-        draw_text(location + (paused ? "  /  Пауза" : "  /  ×" + fixed(time_warp_values[time_warp_index], 2)),
-            right - 285 * scale, 23 * scale, 17 * scale, muted);
+        draw_text(location, right - 185 * scale, 80 * scale, 17 * scale, muted);
     }
     std::string task = ship_label(ship);
     if (const auto record = game.civilians().inspection(ship.id)) {
@@ -121,14 +130,28 @@ void Application::draw_pilot_ui() {
         if (game.civilians().complete(ship.id)) task += " · Выполнено";
     }
     draw_text(task, margin, 78 * scale, 27 * scale, ink);
-    if (warp.active() || warp.execution.issue != sim::WarpIssue::None)
+    double thrust = 0;
+    for (const auto& engine : ship.engines) thrust += engine.actual_thrust;
+    if (warp.active())
+        draw_text(warp_status, margin, 114 * scale, 17 * scale, warp_color);
+    else if (!player_owns_active_ship())
+        draw_text("Управляет агент    ·    F8  Взять управление", margin, 114 * scale, 16 * scale, caution);
+    else if (paused)
+        draw_text("Пауза    ·    P  Продолжить", margin, 114 * scale, 16 * scale, caution);
+    else if (camera.mode != CameraMode::FollowShip)
+        draw_text("Камера вне корабля    ·    Home  К пилоту", margin, 114 * scale, 16 * scale, caution);
+    else if (ship.docking_assist)
+        draw_text("Автосближение    ·    F  Отменить", margin, 114 * scale, 16 * scale, caution);
+    else if (thrust > 0)
+        draw_text("Тяга  " + fixed(thrust / 1000., 1) + " кН", margin, 114 * scale, 17 * scale, {119, 222, 249});
+    else if (warp.execution.issue != sim::WarpIssue::None)
         draw_text(warp_status, margin, 114 * scale, 17 * scale, warp_color);
     else if (status_timer > 0.0 && !status_message.empty())
         draw_text(status_message, margin, 114 * scale, 16 * scale, caution);
 
     else if (viewport.x > 800 * scale)
         draw_text(ship.engines.empty() ? "Нет двигателей тяги    P  Пауза"
-            : "W S  Тяга    A D  Вектор    Q E  Поворот    P  Пауза", margin, 114 * scale, 15 * scale, muted);
+            : "W / S  Тяга    Q / E  Поворот    W + A / D  Вектор    H  Помощь", margin, 114 * scale, 15 * scale, muted);
 
     const float strip = (right - margin) / 4.0f;
     const auto metric = [&](float number, const std::string& label, const std::string& value) {
@@ -146,7 +169,18 @@ void Application::draw_pilot_ui() {
         ? fixed(100.0 * percent(ship.fuel_mass, ship.maximum_fuel_mass), 0) + "%" : "Нет баков");
     if (ship.warp_available()) metric(2, "Варп-заряд", engineering(ship.warp_energy_j, "Дж"));
     else metric(2, "Варп-привод", ship.energy ? "Повреждён" : "Не установлен");
-    draw_text("V  Система  ·  B  Атлас", margin + 3 * strip, bottom + 19 * scale, 15 * scale, muted);
+    if (ship.supports_weapon(ship.selected_weapon))
+        draw_text(weapon_name(ship.selected_weapon), margin, 173 * scale, 15 * scale, muted);
+    const auto jump = jump_button_bounds();
+    if (jump.width > 0) {
+        const auto hover = jump.contains(sf::Vector2f(sf::Mouse::getPosition(window)));
+        draw_panel(jump.left, jump.top, jump.width, jump.height,
+            hover ? sf::Color(39, 68, 91) : sf::Color(17, 36, 54));
+        draw_text("J", jump.left + 14 * scale, jump.top + 9 * scale, 16 * scale, caution);
+        draw_text("Варп-маршрут", jump.left + 39 * scale, jump.top + 9 * scale, 16 * scale, ink);
+    } else if (warp.active()) {
+        draw_text("V  Система  ·  B  Атлас", margin + 3 * strip, bottom + 19 * scale, 15 * scale, muted);
+    }
 
     if (!ship.alive()) {
         draw_text("Судно недоступно · Tab наблюдение", margin, 145 * scale, 18 * scale, caution);

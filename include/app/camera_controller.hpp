@@ -12,6 +12,7 @@ enum class CameraMode {
     Free,
     FollowMissile,
     FollowStation,
+    FollowInstallation,
     StrategicMap
 };
 
@@ -21,21 +22,32 @@ struct CameraController {
     std::uint32_t viewed_system_id{0};
     std::optional<std::uint32_t> followed_missile;
     std::optional<std::uint32_t> followed_station;
+    std::uint32_t anchor_beacon{};
+    std::uint32_t installation{};
 
     static constexpr double minimum_zoom = 5.0e-11;
     static constexpr double maximum_zoom = 60.0;
     double zoom{1.0};
     double zoom_remaining{};
+    double zoom_speed{};
 
     void request_zoom(double impulse) {
-        if (impulse * zoom_remaining < 0) zoom_remaining = 0;
+        if (impulse * zoom_remaining < 0) zoom_remaining = zoom_speed = 0;
         zoom_remaining = std::clamp(zoom_remaining + impulse, -8.0, 8.0);
     }
 
     double consume_zoom(double dt) {
-        const double step = std::abs(zoom_remaining) < 0.001 ? zoom_remaining
-            : zoom_remaining * -std::expm1(-14.0 * std::clamp(dt, 0.0, 0.05));
-        zoom_remaining -= step;
+        const double elapsed = std::clamp(dt, 0., .04);
+        if (zoom_remaining * zoom_speed >= 0.) zoom_speed = 0.;
+        // Критическое затухание сохраняет скорость при серии импульсов колеса.
+        constexpr double damping = 19.;
+        const double decay = std::exp(-damping * elapsed);
+        const double slope = zoom_speed + damping * zoom_remaining;
+        double rest = (zoom_remaining + elapsed * slope) * decay;
+        zoom_speed = (zoom_speed - elapsed * damping * slope) * decay;
+        if (std::abs(rest) < .00025 || rest * zoom_remaining <= 0.) rest = zoom_speed = 0.;
+        const double step = zoom_remaining - rest;
+        zoom_remaining = rest;
         return std::exp(step);
     }
 

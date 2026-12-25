@@ -12,6 +12,8 @@ struct FrontierModels {
     std::optional<PrototypeId> dock_only{};
     std::optional<PrototypeId> mine{};
     std::optional<PrototypeId> miner{};
+    std::optional<PrototypeId> research{};
+    std::optional<PrototypeId> fuel{};
 };
 
 } // namespace sim

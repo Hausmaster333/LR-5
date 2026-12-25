@@ -43,7 +43,7 @@ void check_mixed() {
     std::ranges::reverse(plan.galaxies);
     std::ranges::reverse(plan.catalog);
     auto again = sim::build_universe(plan);
-    std::size_t moons = 0;
+    std::size_t moons = 0, giants = 0, rocky = 0;
     for (std::size_t g = 0; g < galaxies.size(); ++g) {
         const auto& systems = galaxies[g].star_systems;
         for (std::size_t i = 0; i < systems.size(); ++i) {
@@ -59,6 +59,18 @@ void check_mixed() {
                 expect(body.id == other.id && body.mass == other.mass && body.radius == other.radius
                     && (body.body.position - other.body.position).length() == 0
                     && (body.body.velocity - other.body.velocity).length() == 0, "stable astronomy");
+                if (body.type == sim::CelestialBodyType::Planet) {
+                    const auto& env = body.environment;
+                    expect(env.temperature_k > 0 && env.temperature_k == other.environment.temperature_k &&
+                        env.water == other.environment.water && env.clouds == other.environment.clouds &&
+                        env.giant == other.environment.giant && env.volcanism == other.environment.volcanism,
+                        "stable planetary environment");
+                    if (env.giant) {
+                        ++giants;
+                        expect(env.temperature_k < 210 && env.clouds == 1 && body.radius >= 2.1e7,
+                            "cold outer giant with cloud envelope");
+                    } else ++rocky;
+                }
                 if (body.type == sim::CelestialBodyType::Satellite) ++moons;
                 if (!body.parent_body_id) continue;
                 const auto* parent = sim::find_celestial_body(a, *body.parent_body_id);
@@ -67,6 +79,7 @@ void check_mixed() {
             }
         }
     }
+    expect(giants && rocky, "gas and rocky planets coexist");
     expect(moons > 0, "satellites generated");
     sim::Simulation world(std::move(built.definition));
     world.step(sim::constants::fixed_time_step, {});
@@ -149,6 +162,11 @@ void check_regions_and_orbits() {
                 "optional regions survive publication");
             expect(system->celestial_bodies.size() == original.celestial_bodies.size(),
                 "regions do not add physical bodies");
+            for (const auto& body : original.celestial_bodies) {
+                const auto* projected = sim::find_celestial_body(*system, body.id);
+                expect(projected && projected->environment.temperature_k == body.environment.temperature_k &&
+                    projected->environment.giant == body.environment.giant, "environment survives publication");
+            }
             for (const auto& region : system->orbital_regions) {
                 const auto* parent = sim::find_celestial_body(original, region.parent_body_id);
                 expect(parent && region.inner_radius_m > parent->radius && region.outer_radius_m > region.inner_radius_m,

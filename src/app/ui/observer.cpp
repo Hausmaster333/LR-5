@@ -5,10 +5,18 @@
 #include <cmath>
 
 void Application::set_observer_mode(ObserverMode requested, std::optional<std::uint32_t> target) {
+    cancel_focus();
+    chart_ready = previous_transit = false;
+    chart_fade_until = 0;
+    detached = false;
+    panels_hidden = false;
+    if (observer_mode == ObserverMode::Sandbox && observed_object) focus_subject = observed_object;
     navigation.search_open = false;
     strategy.confirming = false;
     weather_editor.open = false;
     roster = {};
+    flight_keys = {};
+    diagnostics_visible = help_visible = false;
     observer_mode = requested;
     plan_offset.reset();
     observer_panel = agent_panel = {};
@@ -17,7 +25,11 @@ void Application::set_observer_mode(ObserverMode requested, std::optional<std::u
         return_to_ship();
         return;
     }
-    observed_object = simulation_state.active_spacecraft_id_value();
+    if (requested == ObserverMode::Sandbox) observed_object = simulation_state.active_spacecraft_id_value();
+    if (requested == ObserverMode::Sandbox && !target && focus_subject &&
+        (simulation_state.find_spacecraft(*focus_subject) || simulation_state.find_station(*focus_subject))) {
+        target = focus_subject;
+    }
     if (requested == ObserverMode::Sandbox && !target) {
         for (auto it = game.civilians().trace().rbegin(); it != game.civilians().trace().rend(); ++it) {
             const auto id = it->state.ship;
@@ -109,7 +121,7 @@ bool Application::handle_observer_click(sf::Vector2i mouse) {
             place_storm(mouse);
             return true;
         }
-        if (handle_strategy_click(point)) return true;
+        if (handle_strategy_click(point) || !strategic_map_visible()) return true;
         float closest = 28.0f * ui_scale();
         std::optional<std::uint32_t> target;
         if (strategic_map_level == StrategicMapLevel::Universe) {
@@ -160,7 +172,8 @@ bool Application::handle_observer_click(sf::Vector2i mouse) {
         handle_roster_click(point);
         return true;
     }
-    if (observer_panel.contains(point) || agent_panel.contains(point)) return true;
+    if (!panels_hidden && (observer_panel.contains(point) || agent_panel.contains(point))) return true;
+    if (strategic_map_visible()) return true;
     const auto view = window.getSize();
     const auto width = std::min(36.0f * ui_scale(), static_cast<float>(view.x) * 0.08f);
     const auto threshold = width * width;
@@ -192,12 +205,20 @@ void Application::follow_object(std::uint32_t id) {
     const auto* station = simulation_state.find_station(id);
     const auto* ship = simulation_state.find_spacecraft(id);
     if (!station && (!ship || !ship->alive())) return;
+    cancel_focus();
+    chart_ready = previous_transit = false;
+    chart_fade_until = 0;
+    detached = false;
+    if (strategic_map_visible()) {
+        camera.enter_free_mode();
+        camera.zoom = 1.;
+    }
     if (station) {
         // В кадре остаётся и ближайшая зона манёвра, и сам причал.
         const auto extent = std::max({game.terminal_range(id), station->width, station->height, 1.});
         const auto size = window.getSize();
         camera.zoom = std::min(size.x * .16, size.y * .38) / extent;
-    } else if (observed_object && simulation_state.find_station(*observed_object)) {
+    } else if (camera.zoom < .012 || (observed_object && simulation_state.find_station(*observed_object))) {
         camera.zoom = 1.;
     }
     roster = {};

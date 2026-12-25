@@ -12,14 +12,8 @@ const sf::Color ink(238, 233, 218);
 const sf::Color muted(165, 178, 189);
 const sf::Color amber(241, 178, 101);
 const sf::Color rule(63, 76, 91);
-const sf::Color surface(13, 20, 31, 241);
-const sf::Color success(119, 196, 177);
-
-std::string clock_text(travel::Tick tick) {
-    const auto seconds = tick / travel::ticks_per_second;
-    const auto digits = [](auto n) { return (n < 10 ? "0" : "") + std::to_string(n); };
-    return digits(seconds / 3600) + ":" + digits(seconds / 60 % 60) + ":" + digits(seconds % 60);
-}
+const sf::Color surface(10, 20, 34, 227);
+const sf::Color success(101, 205, 223);
 
 const char* goal_name(const sim::AgentActivity& agent) {
     using agents::ActionKind;
@@ -205,17 +199,6 @@ void Application::draw_observer_ui() {
     const float width = size.x / scale;
     const float height = size.y / scale;
     const ObserverCanvas ui{window, font, scale};
-    ui.label(sandbox ? "NEXUS / Наблюдение" : "NEXUS / Стратегический обзор", 28, 15, 21, ink, 360);
-    std::string hint = "Esc  ·  полёт";
-    if (sandbox) {
-        const auto speed = time_warp_values[time_warp_index];
-        const auto state = paused ? "Пауза" : speed == 1 ? std::string("Только просмотр")
-                                                         : "×" + fixed(speed, speed < 1 ? 2 : 0);
-        hint = roster.open ? "Tab / Esc   Закрыть список" : state + "  ·  Esc полёт";
-    }
-    if (weather_editor.open) hint = "Esc  ·  закрыть эксперимент";
-    ui.label(hint, width - 273, 20, 15, muted, 245, 1);
-    ui.box(28, 56, width - 56, 1, rule);
     if (!sandbox && !roster.open) {
         if (weather_editor.open) return;
         draw_strategy_orders();
@@ -331,11 +314,11 @@ void Application::draw_observer_ui() {
         ui.label(value, x, top + y + 21, 17, ink, inner);
     };
     const auto title = (ship->name.empty() ? std::string("Борт") : ship->name) + " №" + std::to_string(ship->id);
-    ui.label(title, x, top + 12, 21, ink, inner);
+    ui.label(title, x, top + 36, 21, ink, inner);
     ui.label(pilot ? "Пилотируемый" : agent && agent->idle && !exploring ? "Гражданский экипаж" :
           agent ? std::string("Роль · ") + app::role_name(agent->role) :
           reserve ? "Резерв флота" : "Без назначенной роли",
-          x, top + 47, 15, amber, inner);
+          x, top + 12, 15, amber, inner);
     ui.box(x, top + 82, inner, 1, rule);
 
     if (flight.remote()) {
@@ -448,7 +431,7 @@ void Application::draw_observer_ui() {
         else detail = "Выполнено";
         if (system) detail += "  ·  " + system->name;
         const bool done = event.outcome == agents::ActionOutcome::Succeeded;
-        ui.label(clock_text(event.tick), inset, y + 2, 14, muted, 78);
+        ui.label(clock_text(event.tick), inset, y + 2, 14, success, 78);
         ui.label(app::action_label(event.kind), inset + 84, y, 16, event.outcome ? ink : amber, inner - 84);
         ui.label(detail, inset + 84, y + 22, 13, done ? success : muted, inner - 84);
     }
@@ -474,7 +457,7 @@ void Application::draw_station_observer(const sim::OrbitalStationRead& station, 
     const auto range = game.terminal_range(station.id);
     const auto count = std::ranges::count_if(station.ports, [](const auto& port) { return port.occupied_ship.has_value(); });
     observer_panel = panel(left, 399);
-    ui.label("Станция №" + std::to_string(station.id), x, top + 14, 21, ink, inner);
+    ui.label(station.name + " №" + std::to_string(station.id), x, top + 14, 21, ink, inner);
     ui.label(system ? system->name : station.name, x, top + 47, 16, success, inner);
     ui.box(x, top + 80, inner, 1, rule);
     const auto row = [&](int index, const std::string& title, const std::string& value, sf::Color color = ink) {
@@ -511,7 +494,7 @@ void Application::draw_station_observer(const sim::OrbitalStationRead& station, 
     for (std::size_t i = 0; i < entries; ++i) {
         const auto& decision = controller->history[entries - i - 1];
         const float y = top + 109 + i * 45;
-        ui.label(clock_text(decision.tick), inset, y, 14, muted, 75);
+        ui.label(clock_text(decision.tick), inset, y, 14, success, 75);
         ui.label(app::station_action(decision), inset + 79, y, 15, i ? ink : amber, inner - 79);
     }
 }

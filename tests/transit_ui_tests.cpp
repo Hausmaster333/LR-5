@@ -6,6 +6,7 @@
 #include <app/application.hpp>
 #include <worldgen/world.hpp>
 #include <cmath>
+#include <chrono>
 #include <cstring>
 #include <algorithm>
 #include <cstdlib>
@@ -31,6 +32,19 @@ struct ApplicationTransitTest {
         sample.handle_key(sf::Keyboard::P);
         sample.handle_key(sf::Keyboard::Home);
         const auto frame = [&](const char* path) {
+            if (std::getenv("NEXUS_FRAME_BENCH")) {
+                using Clock = std::chrono::steady_clock;
+                std::vector<double> timings;
+                for (int i = 0; i < 35; ++i) {
+                    const auto start = Clock::now();
+                    sample.draw_frame();
+                    const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start);
+                    if (i >= 4) timings.push_back(elapsed.count());
+                    sample.window.display();
+                }
+                std::sort(timings.begin(), timings.end());
+                std::cout << path << " CPU draw ms " << timings[timings.size() / 2] << std::endl;
+            }
             sample.draw_frame();
             if (std::getenv("NEXUS_CAPTURE_UI")) {
                 sf::Texture capture;
@@ -110,6 +124,7 @@ struct ApplicationTransitTest {
         frame("nexus_help.png");
         sample.handle_key(sf::Keyboard::H);
         sample.handle_key(sf::Keyboard::F1);
+        check(sample.session_tabs().width > 0 && sample.scale_bar().width > 0, "F1 retains Orbita controls");
         frame("nexus_diagnostics.png");
         sample.handle_key(sf::Keyboard::F1);
         sample.handle_key(sf::Keyboard::F6);
@@ -332,6 +347,9 @@ struct ApplicationTransitTest {
         check(sample.strategic_map_level == Application::StrategicMapLevel::StarSystem, "inspect selected system");
         frame("strategy_local.png");
         check(sample.beacon_labels.size() > 1, "separate station targets in a compact system");
+        check(std::ranges::all_of(sample.beacon_labels, [](const auto& label) {
+            return label.station && !label.beacon;
+        }), "only stations are actionable in strategy");
         for (const auto& a : sample.beacon_labels)
             for (const auto& b : sample.beacon_labels)
                 if (&a != &b) check(!a.bounds.intersects(b.bounds), "station labels overlap");
@@ -350,6 +368,17 @@ struct ApplicationTransitTest {
         }
         check(sample.strategy.ship && sample.strategy.source && sample.strategy.destination,
               "generated strategy draft");
+        // К моменту выдачи приказа фоновые перевозчики уже резервируют грузы.
+        const auto& depots = sample.game.civilians().depots();
+        const auto supply = std::find_if(sample.game.outposts().begin(), sample.game.outposts().end(),
+            [&](const auto& candidate) {
+                const auto& depot = depots.at(candidate.depot);
+                return world.map_galaxy_for_system(candidate.system) != &other &&
+                    depot.stock >= depot.reserved_out + 2;
+            });
+        check(supply != sample.game.outposts().end(), "stocked intergalactic source");
+        sample.strategy.source = supply->depot;
+        sample.draw_frame();
         click(sample.strategy.amount_buttons[1]);
         sample.handle_key(sf::Keyboard::Enter);
         sample.handle_key(sf::Keyboard::Enter);
@@ -396,6 +425,342 @@ struct ApplicationTransitTest {
         check((sample.camera.position - initial_position).length() > 0 &&
               (sample.camera.position - world.find_station(port.station)->structural_origin()).length() == 0 &&
               world.active_spacecraft_id_value() == pilot, "station tracks orbit without pilot swap");
+
+        sample.handle_key(sf::Keyboard::P);
+        const auto frozen = world.tick();
+        const auto visit = [&](int level, const char* file) {
+            const auto bar = sample.scale_bar();
+            check(bar.width > 0 && sample.session_click({int(bar.left + (level + .5) * bar.width / 6),
+                int(bar.top + bar.height / 2)}), "click zoom level");
+            for (int i = 0; i < 250 && sample.focus_move; ++i) {
+                sample.visual_time += .035;
+                sample.update_camera(.035);
+                if (i % 7 == 0) sample.draw_frame();
+            }
+            sample.visual_time += .4;
+            frame(file);
+            check(!sample.focus_move && sample.current_scale() == level, file);
+        };
+        visit(0, "orbita_universe.png");
+        visit(1, "orbita_galaxy.png");
+        if (std::getenv("NEXUS_CAPTURE_UI")) {
+            sample.window.setSize({3840, 2160});
+            sample.window.setView(sf::View(sf::FloatRect(0, 0, 3840, 2160)));
+            frame("galaxy_large.png");
+            sample.window.setSize(size);
+            sample.window.setView(sf::View(sf::FloatRect(0, 0, float(size.x), float(size.y))));
+        }
+        visit(2, "orbita_system.png");
+        visit(3, "orbita_planet.png");
+        visit(4, "orbita_orbit.png");
+        visit(5, "orbita_station.png");
+        check((sample.camera.position - world.find_station(port.station)->structural_origin()).length() == 0 &&
+              world.tick() == frozen && world.active_spacecraft_id_value() == pilot, "focus while paused");
+        if (std::getenv("NEXUS_CAPTURE_UI")) {
+            for (const auto viewport : {sf::Vector2u(960, 540), sf::Vector2u(3840, 2160), size}) {
+                sample.window.setSize(viewport);
+                const auto actual = sample.window.getSize();
+                sample.window.setView(sf::View(sf::FloatRect(0, 0, float(actual.x), float(actual.y))));
+                if (viewport == size) break;
+                frame(viewport.x == 960 ? "orbita_small.png" : "orbita_large.png");
+                check(!sample.observer_panel.intersects(sample.agent_panel) &&
+                      !sample.observer_panel.intersects(sample.scale_bar()), "responsive panels");
+            }
+        }
+        sample.zoom_anchor = {640, 360};
+        const auto scroll = [&](int direction, int count) {
+            for (int i = 0; i < count; ++i) {
+                sample.camera.request_zoom(direction * .75);
+                for (int j = 0; j < 5; ++j) {
+                    sample.visual_time += .02;
+                    sample.update_camera(.02);
+                }
+            }
+        };
+        scroll(-1, 34);
+        check(sample.current_scale() == 0, "F6 wheel reaches the universe");
+        scroll(1, 48);
+        check(!sample.strategic_map_visible() && !sample.detached &&
+            sample.camera.viewed_system_id == port.system, "F6 wheel returns to the observed station");
+        sample.focus_scale(5);
+        for (int i = 0; i < 250 && sample.focus_move; ++i) sample.update_camera(.035);
+        check(sample.current_scale() == 5 && !sample.detached, "direct return to station");
+        sample.focus_scale(0);
+        sample.update_camera(.016);
+        sample.handle_key(sf::Keyboard::F10);
+        check(sample.panels_hidden && sample.scale_bar().width == 0 && sample.session_click({640, 680}),
+              "hidden panels ignore clicks");
+        sample.handle_key(sf::Keyboard::F10);
+        sample.handle_key(sf::Keyboard::Home);
+        check(!sample.focus_move && !sample.panels_hidden, "pilot interrupts transition");
+        sample.handle_key(sf::Keyboard::F11);
+        check(sample.camera.mode == CameraMode::FollowInstallation && sample.camera.installation,
+            "camera visits first gate");
+        if (std::getenv("NEXUS_CAPTURE_UI")) frame("gate_camera.png");
+        const auto first_gate = sample.camera.installation;
+        const auto position = sample.camera.position;
+        sample.game.step();
+        sample.update_camera(.016);
+        check((sample.camera.position - position).length() > 0, "camera stays with moving gate");
+        sample.handle_key(sf::Keyboard::F11);
+        check(sample.camera.installation != first_gate, "cycle through installations");
+        sample.handle_key(sf::Keyboard::Home);
+        check(sample.camera.mode == CameraMode::FollowShip && sample.camera.zoom == 1.,
+            "return to pilot from gate");
+        check(sample.object_textures.size() == 10, "orbital sprites installed");
+        for (auto key : {"stellar_gate", "galactic_gate"}) {
+            const auto bitmap = sample.object_textures.at(key).copyToImage();
+            const auto extent = bitmap.getSize();
+            check(bitmap.getPixel(extent.x / 2, extent.y / 2).a < 32, "gate has a clear aperture");
+        }
+        sample.camera.enter_free_mode();
+        sample.panels_hidden = true;
+        sample.chart_ready = false;
+        sample.chart_fade_until = 0;
+        bool stellar = false, galactic = false, giant = false;
+        bool cool_star = false, hot_star = false;
+        const auto capture = [&](const char* path) {
+            sf::Texture target;
+            check(target.create(size.x, size.y), "capture orbital object");
+            target.update(sample.window);
+            check(target.copyToImage().saveToFile(path), "save orbital object");
+        };
+        // Проверяем фактическую отрисовку при размере объекта меньше пикселя.
+        const auto texture_used = [&](const char* key, const auto& paint) {
+            const auto render = [&] {
+                sample.window.clear();
+                paint();
+                sf::Texture target;
+                check(target.create(size.x, size.y), "marker target");
+                target.update(sample.window);
+                return target.copyToImage();
+            };
+            const auto textured = render();
+            auto saved = sample.object_textures.extract(key);
+            check(!saved.empty(), "marker texture loaded");
+            const auto fallback = render();
+            sample.object_textures.insert(std::move(saved));
+            return std::memcmp(textured.getPixelsPtr(), fallback.getPixelsPtr(), size.x * size.y * 4) != 0;
+        };
+        const auto& home = world.active_star_system();
+        sample.status_timer = 0;
+        sample.camera.viewed_system_id = home.id;
+        sample.camera.zoom = .0001;
+        bool local_beacon = false, hub = false;
+        for (const auto& beacon : home.navigation_beacons) {
+            const bool interstellar = sample.is_interstellar_beacon(beacon);
+            auto& checked = interstellar ? hub : local_beacon;
+            if (checked) continue;
+            sample.camera.position = beacon.body.position;
+            const auto* key = interstellar ? "stellar_beacon" : "local_beacon";
+            const auto paint = [&] { sample.draw_navigation_beacons(); };
+            check(!texture_used(key, paint), "distant beacon stays schematic");
+            sample.camera.zoom = .06 * sample.ui_scale();
+            if (interstellar) {
+                check(texture_used("stellar_gate", paint), "gate resolves before the beacon");
+                check(!texture_used(key, paint), "gate is larger than schematic beacon");
+            }
+            sample.camera.zoom = sample.ui_scale();
+            check(texture_used(key, paint), "nearby beacon uses artwork");
+            sample.camera.zoom = .0001;
+            checked = true;
+        }
+        check(local_beacon && hub, "home has both beacon types");
+        const auto faction = sample.game.civilians().strategy_faction();
+        check(faction.has_value(), "map knowledge owner");
+        bool ice = false, ore = false;
+        for (const auto& [id, deposit] : sample.game.discoveries(*faction)) {
+            const bool frozen_water = deposit.mineral == sim::Mineral::Ice;
+            auto& checked = frozen_water ? ice : ore;
+            if (checked || !deposit.remaining || deposit.region) continue;
+            const auto* system = world.find_star_system(deposit.system);
+            if (!system) continue;
+            const auto* body = sim::find_celestial_body(*system, deposit.parent);
+            check(body, "deposit parent");
+            sample.camera.viewed_system_id = deposit.system;
+            sample.camera.position = body->body.position + deposit.offset_at(body->mass, world.time());
+            check(texture_used(frozen_water ? "ice" : "ore", [&] { sample.draw_navigation_beacons(); }),
+                "surface resource uses artwork");
+            if (std::getenv("NEXUS_CAPTURE_UI")) {
+                sample.camera.position = body->body.position;
+                sample.camera.zoom = size.y * .26 / body->radius;
+                sample.panels_hidden = false;
+                frame(frozen_water ? "ice_orbit.png" : "ore_orbit.png");
+                sample.panels_hidden = true;
+                sample.camera.zoom = .0001;
+            }
+            checked = true;
+        }
+        check(ice && ore, "both resource sprites checked");
+        sample.panels_hidden = false;
+        sample.camera.viewed_system_id = home.id;
+        sample.open_system_map(home.id);
+        frame("marker_map.png");
+        check(!sample.beacon_labels.empty() && std::ranges::all_of(sample.beacon_labels, [](const auto& label) {
+            return label.beacon && !label.station;
+        }), "pilot can select beacon labels");
+        check(!texture_used("local_beacon", [&] { sample.draw_system_map(); }), "no beacon thumbnails on map");
+        check(texture_used("ore", [&] { sample.draw_system_map(); }), "system map uses resource sprite");
+        sample.observer_mode = Application::ObserverMode::Sandbox;
+        sample.draw_system_map();
+        check(sample.beacon_labels.empty(), "read-only map has no hover targets");
+        sample.observer_mode = Application::ObserverMode::Off;
+        sample.camera.enter_free_mode();
+        sample.panels_hidden = true;
+        for (const auto& galaxy : world.atlas()) {
+            for (const auto& system : galaxy.star_systems) {
+                sample.camera.viewed_system_id = system.id;
+                for (const auto& body : system.celestial_bodies) {
+                    if (body.type == sim::CelestialBodyType::Star && std::getenv("NEXUS_CAPTURE_UI")) {
+                        const bool cool = body.mass < 1.5e30;
+                        auto& seen = cool ? cool_star : hot_star;
+                        if (!seen && (cool || body.mass > 2.85e30)) {
+                            seen = true;
+                            sample.camera.position = body.body.position;
+                            sample.camera.zoom = size.y * .24 / body.radius;
+                            frame(cool ? "star_warm.png" : "star_blue.png");
+                        }
+                    }
+                    if (!body.environment.giant || giant) continue;
+                    giant = true;
+                    if (!std::getenv("NEXUS_CAPTURE_UI")) continue;
+                    sample.camera.position = body.body.position;
+                    sample.camera.zoom = size.y * .38 / body.radius;
+                    frame("orbita_giant.png");
+                }
+                for (const auto& beacon : system.navigation_beacons) {
+                    const auto* parent = sim::find_celestial_body(system, beacon.parent_body_id);
+                    check(parent, "anchor parent");
+                    std::size_t berth = 0;
+                    for (auto id : beacon.installations) {
+                        const auto* gate = world.find_gate(id);
+                        check(gate && gate->berth == berth++, "unique gate per berth");
+                        const auto center = gate->position(beacon.body.position, parent->body.position);
+                        check((center - beacon.body.position).length() > gate->diameter() * .5 + 2400.,
+                              "gate outside arrival area");
+                        auto& seen = gate->intergalactic ? galactic : stellar;
+                        if (seen) continue;
+                        seen = true;
+                        const auto& ship = world.active_spacecraft();
+                        check(gate->diameter() / ship.length >= 16., "gate and transport in metres");
+                        if (!std::getenv("NEXUS_CAPTURE_UI")) continue;
+                        sample.camera.position = center;
+                        sample.camera.zoom = size.y * .78 / gate->diameter();
+                        sample.draw_frame();
+                        // Постановочный кадр масштаба. Не меняем положение пилота в мире.
+                        sample.draw_texture_sprite(sample.hull_texture, sample.hull_loaded, center, 0,
+                            ship.length, ship.width, sf::Color::White);
+                        capture(gate->intergalactic ? "galactic_scale.png" : "stellar_scale.png");
+                    }
+                }
+            }
+        }
+        check(stellar && galactic && giant, "launch world includes both gates and giant planets");
+        check(sample.player_owns_active_ship(), "manual pilot has authority");
+        sample.handle_key(sf::Keyboard::Home);
+        sample.panels_hidden = false;
+        using Scan = sf::Keyboard::Scan;
+        const auto key = [&](sf::Keyboard::Scancode code, bool down) {
+            sf::Event event{};
+            event.type = down ? sf::Event::KeyPressed : sf::Event::KeyReleased;
+            event.key.code = sf::Keyboard::Unknown;
+            event.key.scancode = code;
+            sample.update_flight_keys(event);
+        };
+        if (sample.paused) sample.handle_key(sf::Keyboard::P);
+        sample.camera.zoom = 3;
+        const auto initial_fuel = world.active_spacecraft().fuel_mass;
+        key(Scan::W, true);
+        for (int i = 0; i < 30; ++i) sample.game.step(sample.read_controls());
+        check(world.active_spacecraft().fuel_mass < initial_fuel, "pilot main engine burns fuel");
+        sample.update_camera(.016);
+        frame("pilot_burn.png");
+        key(Scan::W, false);
+        check(!sample.read_controls().central_engine, "release stops thrust");
+        for (auto code : {Scan::Q, Scan::E, Scan::S, Scan::A, Scan::D}) key(code, true);
+        const auto held = sample.read_controls();
+        check(held.left_engine && held.right_engine && held.retro_engine && held.gimbal_left &&
+              held.gimbal_right, "physical flight controls independent of layout");
+        sf::Event lost{};
+        lost.type = sf::Event::LostFocus;
+        sample.update_flight_keys(lost);
+        check(!sample.read_controls().retro_engine && !sample.read_controls().left_engine,
+              "no stuck engines after focus loss");
+        sample.handle_key(sf::Keyboard::V);
+        sample.handle_key(sf::Keyboard::F2);
+        key(Scan::W, true);
+        sample.handle_key(sf::Keyboard::Home);
+        check(!sample.strategic_map_visible() && !sample.navigation.search_open &&
+              !sample.read_controls().central_engine, "leaving search never fires engines");
+        key(Scan::W, false);
+        const auto midpoint = [](sf::FloatRect box) {
+            return sf::Vector2i(int(box.left + box.width / 2), int(box.top + box.height / 2));
+        };
+        check(sample.session_click(midpoint(sample.jump_button_bounds())) && sample.strategic_map_visible(),
+              "jump button opens galaxy");
+        const auto* galaxy = sample.strategic_galaxy();
+        check(galaxy, "pilot galaxy");
+        for (const auto& system : galaxy->star_systems) {
+            if (system.id == home.id || !sample.interstellar_beacon_for_system(system)) continue;
+            const auto center = sample.interstellar_to_screen(system.interstellar_position_ly);
+            if (center.x < 0 || center.x >= size.x || center.y < 0 || center.y >= size.y) continue;
+            sample.handle_strategic_map_click(sf::Vector2i(center));
+            if (sample.navigation.routes.size() >= 3) break;
+        }
+        check(sample.navigation.has_preview(), "local galaxy has a reachable destination");
+        frame("orbita_jump.png");
+        if (sample.navigation.routes.size() > 1) {
+            sample.handle_key(sf::Keyboard::Down);
+            check(sample.navigation.selected == 1, "arrow changes route");
+            sample.handle_route_preview_panel_click(midpoint(sample.route_preview_option_bounds(0)));
+            check(sample.navigation.selected == 0, "click changes route");
+        }
+        if (std::getenv("NEXUS_CAPTURE_UI")) {
+            for (auto viewport : {sf::Vector2u(960, 540), sf::Vector2u(3840, 2160), size}) {
+                sample.window.setSize(viewport);
+                const auto actual = sample.window.getSize();
+                sample.window.setView(sf::View(sf::FloatRect(0, 0, float(actual.x), float(actual.y))));
+                if (viewport == size) break;
+                frame(viewport.x == 960 ? "jump_small.png" : "jump_large.png");
+                check(!sample.route_preview_panel_bounds().intersects(sample.session_tabs()) &&
+                      !sample.route_preview_cancel_bounds().intersects(sample.route_preview_confirm_bounds()),
+                      "route controls fit viewport");
+            }
+        }
+        const auto destination_beacon = *sample.navigation.destination;
+        check(sample.handle_route_preview_panel_click(midpoint(sample.route_preview_cancel_bounds())) &&
+              !sample.navigation.has_preview(), "cancel preview by mouse");
+        sample.preview_beacon(destination_beacon, false);
+        check(sample.handle_route_preview_panel_click(midpoint(sample.route_preview_confirm_bounds())) &&
+              !sample.strategic_map_visible() && world.active_spacecraft().warp_drive.active(),
+              "launch returns to cockpit");
+        sample.sky_ready = false;        sample.sky_ready = false;
+        sample.camera.viewed_system_id = world.active_spacecraft().current_system_id;
+        const auto& home_system = world.active_star_system();
+        const auto& primary = home_system.celestial_bodies[0];
+        sample.camera.position = primary.body.position;
+        sample.camera.zoom = size.y * .28 / primary.radius;
+        check(sample.draw_globe(home_system, primary) > 0, "disc fallback without shaders");
+        if (std::getenv("NEXUS_CAPTURE_UI")) {
+            sample.window.clear({6, 11, 20});
+            int index = 0;
+            const auto preview = [&](const sf::Texture& texture) {
+                const auto dimensions = sf::Vector2f(texture.getSize());
+                sf::Sprite sprite(texture);
+                sprite.setOrigin(dimensions * .5f);
+                sprite.setPosition((index % 4 + .5f) * size.x / 4, (index / 4 + .5f) * size.y / 3);
+                const auto scale = .87f * std::min(size.x / 4 / dimensions.x, size.y / 3 / dimensions.y);
+                sprite.setScale(scale, scale);
+                sample.window.draw(sprite);
+                ++index;
+            };
+            preview(sample.hull_texture);
+            preview(sample.station_texture);
+            for (auto key : {"stellar_gate", "galactic_gate", "local_beacon", "stellar_beacon",
+                             "ore", "ice", "mining_complex", "cargo_terminal", "research_station", "fuel_station"})
+                preview(sample.object_textures.at(key));
+            capture("objects.png");
+        }
     }
 
     static void custom(const char* installed) {

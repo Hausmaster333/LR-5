@@ -7,7 +7,7 @@
 
 namespace {
 const sf::Color paper(238, 233, 218);
-const sf::Color muted(165, 171, 164);
+const sf::Color muted(159, 184, 209);
 const sf::Color amber(230, 172, 102);
 }
 
@@ -99,6 +99,10 @@ void Application::fit_navigation_route() {
 
 bool Application::handle_navigation_key(sf::Keyboard::Key key) {
     if (!strategic_map_visible()) return false;
+    if (key == sf::Keyboard::Home) {
+        return_to_ship();
+        return true;
+    }
     if (key == sf::Keyboard::Escape && navigation.search_open) {
         navigation.search_open = false;
         return true;
@@ -223,8 +227,8 @@ void Application::draw_route_focus() {
     if (navigation.previous_route) draw(*navigation.previous_route, muted, true);
     if (navigation.has_preview()) {
         for (std::size_t i = 0; i < navigation.routes.size(); ++i)
-            if (i != navigation.selected) draw(navigation.routes[i], sf::Color(109, 114, 108, 160), true);
-        draw(navigation.routes[navigation.selected], paper, false);
+            if (i != navigation.selected) draw(navigation.routes[i], sf::Color(112, 165, 206, 175), true);
+        draw(navigation.routes[navigation.selected], amber, false);
     } else if (const auto* active = simulation_state.active_route()) draw(*active, paper, false);
 }
 
@@ -234,7 +238,7 @@ void Application::draw_navigation_ui() {
     const auto plate = [&](float x, float y, float w, float h) {
         sf::RectangleShape matte({std::max(0.0f, w), h});
         matte.setPosition(x, y);
-        matte.setFillColor(sf::Color(21, 24, 23, 237));
+        matte.setFillColor(sf::Color(9, 19, 34, 242));
         window.draw(matte);
     };
     const auto* system = strategic_system();
@@ -242,13 +246,14 @@ void Application::draw_navigation_ui() {
     const std::string scope = strategic_map_level == StrategicMapLevel::Universe ? "Вселенная"
         : strategic_map_level == StrategicMapLevel::Galaxy && galaxy ? galaxy->name
         : system ? system->name : "Карта";
-    plate(14 * scale, 14 * scale, size.x - 28 * scale, 52 * scale);
-    draw_text("NEXUS  /  Маршруты", 28 * scale, 21 * scale, 19 * scale, paper);
-    draw_text(scope + (paused ? "  /  Пауза" : "  /  ×" + fixed(time_warp_values[time_warp_index], 2)),
-        28 * scale, 42 * scale, 13 * scale, muted);
-    if (size.x > 750 * scale)
-        draw_text("V Полёт · G На путь · F2 Поиск · F3 Фракции · F4 Связи",
-            size.x - 475 * scale, 28 * scale, 14 * scale, muted);
+    if (!navigation.search_open && !navigation.has_preview()) {
+        draw_text(scope + "   /   Маршруты", 28 * scale, 60 * scale, 15 * scale, paper);
+        if (size.x > 800 * scale)
+            draw_text(strategic_map_level == StrategicMapLevel::StarSystem
+                    ? "Home  Полёт   ·   F2  Поиск   ·   F3  Фракции   ·   F4  Связи"
+                    : "Home  Полёт   ·   V  Система   ·   F3  Фракции   ·   F4  Связи",
+                size.x - 475 * scale, 60 * scale, 14 * scale, muted);
+    }
     if (navigation.search_open) {
         const auto found = navigation.matches(simulation_state, strategic_system());
         plate(28 * scale, 78 * scale, 400 * scale, (49 + 30 * std::max<std::size_t>(1, found.size())) * scale);
@@ -321,7 +326,10 @@ void Application::draw_navigation_ui() {
     } else if (!navigation.has_preview() && !navigation.search_open) {
         const float y = size.y - 54 * scale;
         plate(14 * scale, y, size.x - 28 * scale, 36 * scale);
-        draw_text(status_timer > 0.0 ? status_message : "Выберите маяк. Shift + клик — свободный варп.",
+        const auto hint = strategic_map_level == StrategicMapLevel::Universe ? "ЛКМ по галактике открывает её карту"
+            : strategic_map_level == StrategicMapLevel::Galaxy ? "ЛКМ по системе — варианты прыжка    ·    Shift + ЛКМ — смешанный маршрут"
+            : "ЛКМ по маяку — маршрут    ·    Shift + ЛКМ по пустому месту — сразу в варп";
+        draw_text(status_timer > 0.0 ? status_message : hint,
             28 * scale, y + 6 * scale, 15 * scale, muted);
     }
 }

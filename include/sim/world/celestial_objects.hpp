@@ -13,6 +13,7 @@ struct CelestialAppearance {
     CelestialBodyType type;
     double radius;
     RgbColor color;
+    PlanetEnvironment environment{};
 };
 
 struct BeaconParameters {
@@ -24,6 +25,7 @@ struct BeaconParameters {
     double activation_radius;
     double safe_exit_radius;
     bool jump_available;
+    std::vector<std::uint32_t> installations{};
 };
 
 struct LocalOrbit {
@@ -38,6 +40,16 @@ struct GateInstallation {
     using SnapshotStorage = void;
 
     double integrity{1};
+    std::size_t berth{};
+    bool intergalactic{};
+
+    double diameter() const noexcept { return intergalactic ? 1200. : 480.; }
+
+    Vec2 position(Vec2 beacon, Vec2 parent) const {
+        // Отсчёт вдоль орбиты, с противоположной стороны от стоянки и доков.
+        const auto radial = (beacon - parent).normalized();
+        return beacon + perpendicular(radial) * (3200. + 1800. * berth);
+    }
 };
 
 struct ParentBodyId {
@@ -62,6 +74,7 @@ struct CelestialView {
     ObjectField<ReadOnly, Vec2>& previous_position;
     ObjectField<ReadOnly, double>& previous_angle;
     const RgbColor& color;
+    const PlanetEnvironment& environment;
 };
 
 template <bool ReadOnly>
@@ -77,6 +90,7 @@ struct BeaconView {
     const double& activation_radius;
     ObjectField<ReadOnly, double>& safe_exit_radius;
     const bool& jump_available;
+    const std::vector<std::uint32_t>& installations;
 };
 
 using CelestialRead = CelestialView<true>;

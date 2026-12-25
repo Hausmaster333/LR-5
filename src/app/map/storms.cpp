@@ -110,10 +110,11 @@ void Application::draw_front(sf::Vector2f center, float radius, double strength,
         center.x - radius > size.x || center.y - radius > size.y) return;
     const float time = float(simulation_state.tick() % (600 * travel::ticks_per_second)) / travel::ticks_per_second;
     const auto power = static_cast<float>(strength);
+    if (!warning && power > 0) draw_sky_layer(SkyLayer::Storm, center, radius, 0, power);
     const sf::Color violet(172, 100, 255, 165);
     sf::VertexArray curves(sf::Lines);
     sf::VertexArray mist(sf::TriangleFan);
-    mist.append({center, {static_cast<sf::Uint8>(139 + 98 * power), 50, 223, static_cast<sf::Uint8>(153 * power)}});
+    mist.append({center, {static_cast<sf::Uint8>(139 + 98 * power), 50, 223, static_cast<sf::Uint8>((sky_ready ? 65 : 153) * power)}});
     const int layers = power > 0 ? 13 : 1;
     for (int j = 0; j < layers; ++j) {
         const auto color = j == 0 ? violet : sf::Color(185, 118, 255, static_cast<sf::Uint8>(power * (30 + j * 5)));

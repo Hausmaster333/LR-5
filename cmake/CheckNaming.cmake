@@ -21,7 +21,15 @@ set(allowed_external_identifiers
     loadFromMemory
     setUniform
     transformPoint
-    # Встроенные переменные GLSL 1.20.
+    setPixel
+    setSize
+    loadFromImage
+    blendMode
+    setRepeated
+    getScale
+    # Встроенные переменные, типы и функции GLSL 1.20.
+    sampler2D
+    texture2D
     gl_FragCoord
     gl_FragColor
     getLocalBounds

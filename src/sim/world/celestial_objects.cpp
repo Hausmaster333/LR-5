@@ -9,7 +9,7 @@ void ObjectCollection<CelestialBody, CelestialView>::publish(WorldRegistry& owne
     if (object.parent_body_id && parent == ecs::null_entity) throw std::invalid_argument("world: unknown orbital parent");
     owner.emplace<LocalOrbit>(entity, LocalOrbit{parent, object.orbit});
     owner.emplace<CelestialAppearance>(entity, CelestialAppearance{std::move(object.name), object.type,
-        object.radius, object.color});
+        object.radius, object.color, object.environment});
     object.body.mass = object.mass;
     owner.add_body(entity, object.body, object.previous_position);
 }
@@ -34,7 +34,7 @@ static CelestialView<ReadOnly> project_celestial(WorldRegistry::Access<ReadOnly>
     auto& history = owner.template get<PreviousTransform>(entity);
     const auto body = WorldRegistry::body<ReadOnly>(owner, entity);
     return {identity.id, appearance.name, appearance.type, {parent ? &parent->id : nullptr},
-        body.mass, appearance.radius, orbit.elements, body, history.position, history.angle, appearance.color};
+        body.mass, appearance.radius, orbit.elements, body, history.position, history.angle, appearance.color, appearance.environment};
 }
 
 template <bool ReadOnly>
@@ -45,7 +45,8 @@ static BeaconView<ReadOnly> project_beacon(WorldRegistry::Access<ReadOnly>& owne
     auto& history = owner.template get<PreviousTransform>(entity);
     return {identity.id, parameters.name, owner.template get<Identity>(orbit.parent).id, parameters.type,
         orbit.elements, WorldRegistry::body<ReadOnly>(owner, entity), history.position, history.angle,
-        parameters.activation_radius, parameters.safe_exit_radius, parameters.jump_available};
+        parameters.activation_radius, parameters.safe_exit_radius, parameters.jump_available,
+        parameters.installations};
 }
 
 template <>

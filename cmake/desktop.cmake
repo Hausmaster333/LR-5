@@ -24,6 +24,7 @@ add_library(space_sim_frontend STATIC
     src/app/input.cpp
     src/app/map/render.cpp
     src/app/render/scene.cpp
+    src/app/render/orbita.cpp
     src/app/render/assets.cpp
     src/app/render/effects.cpp
     src/app/render/warp_space.cpp
@@ -50,8 +51,11 @@ endif()
 
 # Приложение ищет ресурсы рядом с исполняемым файлом.
 set(runtime_assets ship.png station.png standard_missile.png homing_missile.png
+    stellar_gate.png galactic_gate.png local_beacon.png stellar_beacon.png
+    ore.png ice.png mining_complex.png cargo_terminal.png research_station.png fuel_station.png
     GolosText.ttf GolosText-OFL.txt)
 list(TRANSFORM runtime_assets PREPEND "${PROJECT_SOURCE_DIR}/assets/")
+set_property(TARGET space_sim APPEND PROPERTY LINK_DEPENDS "${runtime_assets}")
 add_custom_command(TARGET space_sim POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:space_sim>/assets"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${runtime_assets} "$<TARGET_FILE_DIR:space_sim>/assets"
